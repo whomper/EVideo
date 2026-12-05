@@ -174,7 +174,9 @@ picture has changed so much that it no longer fits (a scene change, with a whole
   makes it in the asked form), the pacing, the packets.
 - Packages: yt-dlp and ffmpeg, decided 5 Dec 2026. How yt-dlp is kept current (YouTube breaks old versions
   within weeks; Debian's package is months old) and the JavaScript runtime it now needs for YouTube are
-  AERA-Gateway's proposal (D5: the standalone build, a daily `yt-dlp -U`, Deno), put to decision by the hub.
+  decided 5 Dec 2026: yt-dlp's standalone ARM build at `/opt/videogate/bin/yt-dlp`, kept current by a daily
+  `yt-dlp -U` timer (no Gateway release for it), and Deno, installed by `install video`, for YouTube.
+  AERA-Gateway writes the install recipe; videogate.py counts on both.
 
 ## 4. The player on the Atari
 
@@ -285,14 +287,16 @@ Each phase starts once it is approved (guidelines, Who decides what); each ends 
   a list of titles); and whether the Gateway can hand a fast machine a ready 144p MP4 for Direct.
 - **D4** Saving to disk: the Gateway's stream written to a file and played from the disk, where vidbench shows
   even 320x200 `f6` and `tc16` keep up; the network then sets only how long the saving takes.
-- **D5** yt-dlp on the Pi: with the hub (3.5).
+- **D5** decided 5 Dec 2026 (3.5).
 - **D6** No accessory, a program only.
 - **D7** Sound on a plain ST (the YM, at a large share of the CPU), and the default sound quality given the
   network.
 
 **For the hub:**
-- **Q1** EPlay's session prepares `snd.c`, `sndfb.c`, `feed.c` and `ym.c` for `common/` as a patch; EVideo
-  builds no sound until it is there.
+- **Q1** EPlay's session moves the sound to `common/` (expected on AERA-Atari's main within about a week,
+  with a matrix test, `tests/snd`): `snd_take()` (ok, busy or none), `feed_start(ring, fill)`,
+  `feed_clock()`, `snd_pos()`, `snd_give()`, the FireBee's `sndfb.c` and `ym.c`. Phase 0.3 is planned on
+  that API; EVideo builds no sound until it is there.
 - **Q2** Done: `common/atari/vidcopy.S` and `vidcopy.h` (common d3c213d). EVideo sends the `f6` variant as a
   patch against common with a `vid_frame` test per format against videnc.py's frames.
 - **Q3** The NetUSBee's rate is still to come; EFTP's 75 KB/s is the planning figure. Auto measures the link
