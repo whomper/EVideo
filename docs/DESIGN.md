@@ -172,9 +172,9 @@ picture has changed so much that it no longer fits (a scene change, with a whole
   byte against videnc.py's on the same frames (8).
 - **videogate.py** (standard Python): the requests, aeragate's rules, yt-dlp, the pipes, the sound (ffmpeg
   makes it in the asked form), the pacing, the packets.
-- Packages: yt-dlp and ffmpeg, decided 5 Dec 2026. **Open (D5):** how yt-dlp is kept current
-  (YouTube breaks old versions within weeks; Debian's package is months old), and the JavaScript runtime
-  yt-dlp now needs for YouTube.
+- Packages: yt-dlp and ffmpeg, decided 5 Dec 2026. How yt-dlp is kept current (YouTube breaks old versions
+  within weeks; Debian's package is months old) and the JavaScript runtime it now needs for YouTube are
+  AERA-Gateway's proposal (D5: the standalone build, a daily `yt-dlp -U`, Deno), put to decision by the hub.
 
 ## 4. The player on the Atari
 
@@ -279,21 +279,21 @@ Each phase starts once it is approved (guidelines, Who decides what); each ends 
 - **D2** Colours on a 16-colour or 4-colour screen: the video takes pens 0-15 while its window is on top (the
   desktop's colours change while it plays) or keeps the screen's own palette (no change, a poorer picture).
   `f8` (all 256 pens) only full screen, or never.
+- Mock-ups for D1-D4, D6, D7: `docs/mockups/` (Hatari shots of EPlay's window and the family's Settings
+  dialog, changed; a throwaway copy, never released).
 - **D3** Finding a video: an address typed or pasted only, or a search through the Gateway (yt-dlp's search:
   a list of titles); and whether the Gateway can hand a fast machine a ready 144p MP4 for Direct.
 - **D4** Saving to disk: the Gateway's stream written to a file and played from the disk, where vidbench shows
   even 320x200 `f6` and `tc16` keep up; the network then sets only how long the saving takes.
-- **D5** yt-dlp on the Pi: kept current by `update-pi.sh` from yt-dlp's own releases, and a JavaScript
-  runtime for YouTube (a new Pi package).
+- **D5** yt-dlp on the Pi: with the hub (3.5).
 - **D6** No accessory, a program only.
 - **D7** Sound on a plain ST (the YM, at a large share of the CPU), and the default sound quality given the
   network.
 
 **For the hub:**
-- **Q1** What of EPlay's sound code moves to `common/` (`snd.c`, `sndfb.c`, `feed.c`, `ym.c`, their headers),
-  in what shape, and who moves it: EVideo builds no sound until it is there.
-- **Q2** vidbench's `vidcopy.S` and the `.VID` frame layout into `common/` (proposed: `common/atari/vidcopy.S`,
-  with the `f6` variant and `vid_frame`'s tests), so EVideo links the family's copy and vidbench measures the
-  code that ships; videnc.py stays the reference `aeravid` is checked against.
-- **Q3** The NetUSBee's rate, and the CT63's, FireBee's and V4SA's networks, when known: they set Auto and
-  the defaults.
+- **Q1** EPlay's session prepares `snd.c`, `sndfb.c`, `feed.c` and `ym.c` for `common/` as a patch; EVideo
+  builds no sound until it is there.
+- **Q2** Done: `common/atari/vidcopy.S` and `vidcopy.h` (common d3c213d). EVideo sends the `f6` variant as a
+  patch against common with a `vid_frame` test per format against videnc.py's frames.
+- **Q3** The NetUSBee's rate is still to come; EFTP's 75 KB/s is the planning figure. Auto measures the link
+  itself, from the preroll's rate (3.4), not from a table of machines.
