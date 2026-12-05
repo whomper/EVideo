@@ -1,0 +1,299 @@
+# EVideo: design (draft 1, 5 Dec 2026)
+
+EVideo is the AERA video viewer: a GEM program that plays a video from the internet in a window, on every
+Atari the family runs on. It is a new program in the family (decided 5 Dec 2026; AERA-Atari's guidelines,
+section 8). This document is the design the work follows; what a user sees is marked **open**, with its
+number in section 10, where it is a proposal and not yet decided.
+
+Contents: 1 the two routes, 2 what the measurements say, 3 the stream format and the Gateway's protocol,
+4 the player on the Atari, 5 the settings, 6 the machines, 7 sound, 8 tests, 9 the phase plan, 10 open
+questions.
+
+## 1. The two routes
+
+Decided 5 Dec 2026: the user picks the route in Settings.
+
+| | Through the Gateway | Direct |
+|---|---|---|
+| Machines | every Atari: ST, STE, TT, Falcon, the fast ones | CT63, FireBee, V4SA |
+| Who fetches | the Gateway's `video` service on the Pi, port 8780, with yt-dlp | the Atari, over HTTP(S) (TLS.OVL / TLSFB.OVL) or from its disk |
+| Who decodes | ffmpeg on the Pi | FFmpeg 7.1 (LGPL; h264 + aac) on the Atari, as an overlay |
+| What reaches the Atari | the picture already in the screen's own format, as the 16-pixel groups that changed (section 3), and sound as the machine plays it | an MP4 (H.264 + AAC) |
+| The Atari's work | copy bytes to the screen and the sound ring | decode, convert colour, copy |
+| What limits it | the network (2) | the CPU (2) |
+
+**Direct cannot play YouTube.** yt-dlp is what finds a YouTube video's streams: Python, kept up to date
+weekly against YouTube's changes, and since 2025 with a JavaScript runtime for YouTube's signatures. None of that
+runs on an Atari. Direct therefore plays what needs no yt-dlp: an MP4 on the Atari's disk, and an MP4 at a
+plain HTTP(S) address (the Internet Archive, a PeerTube instance's file link, a file on the home
+network). YouTube and the other sites yt-dlp knows go through the Gateway. **Open (D3):** Direct's scope
+is that; and whether the Gateway should also hand a fast machine a ready MP4 (section 10, D3).
+
+## 2. What the measurements say
+
+From AERA-Atari's `common/tests/vidbench` (videnc.py makes a .VID as the Gateway would; VIDBENCH.TTP shows it
+on the Atari) and the hub's QEMU counts of FFmpeg 7.1.
+
+**Through the Gateway, the Atari's CPU is never the limit; the network is.** At 12.5 frames a second, with an
+ordered (Bayer 4x4) dither and a lossy delta threshold (a group is sent only when it differs from what the
+screen shows by more than 8 a gun, on average); both are essential: a Floyd-Steinberg dither's dots crawl, and
+exact deltas resend every group whose dots flipped between two near colours.
+
+| Format | Picture | KB/s at 12.5 fps |
+|---|---|---|
+| mono (1 plane) | 320x200 | 56 |
+| st4 (4 planes) | 320x200 | 186 |
+| f8 (8 planes) | 320x200 | 376 |
+| tc16 (RGB565) | 320x200 | 720 |
+| st4 | 160x96 | 45 |
+| f8 | 160x96 | 88 |
+
+What the network gives is not measured yet for EVideo (the NetUSBee's rate is being asked for). The family's
+one figure: EFTP's downloads on a real Falcon with a NetUSBee went from 40 to 75 KB/s with STinG's Delay at
+10 (guidelines 7.1). If that holds, through the Gateway the picture is **mono 320x200 or a 160x96 colour
+picture at 12.5 fps**, plus the sound (7), and larger or more colourful pictures need a lower frame rate or
+the disk (section 10, D4). The design does not depend on the figure: the user sets size, colours and rate,
+and the Gateway paces itself to what the link takes (3.4).
+
+**Direct, the CPU is the limit** (instructions a second, counted under QEMU):
+
+| Stream | Decode | With colour conversion |
+|---|---|---|
+| 144p H.264 | 57-72 M | ~74-88 M |
+| 240p H.264 | 153-196 M | ~198-239 M |
+| 360p H.264 | 248-346 M | (not on a CT63 or FireBee) |
+| AAC sound | ~12 M | |
+
+So: a CT63 (68060 at 95 MHz) 144p only; a FireBee 144p comfortably, 240p only with corners cut (skipped
+deblocking, no B-frames); a V4SA 144p and likely 240p. The H.264 decoder is about 1 MB of code, so it is an
+overlay (`VDEC.OVL`), loaded only when Direct is chosen, as TLS.OVL is.
+
+## 3. The stream format and the Gateway's protocol (EVideo's own)
+
+EVideo owns the protocol and the `video` service's code; AERA-Gateway's session commits, installs and
+releases it (guidelines 7.3). The service lives in this repo at `video/videogate.py` with its tests, and
+AERA-Gateway takes it with a `tools/sync-video.sh` of a named EVideo commit, as it takes EPlay's radiogate.
+
+### 3.1 Requests
+
+HTTP/1.0 requests, one a connection, as radiogate's:
+
+```
+GET /version                       -> "videogate 1.0, ffmpeg 6.1, yt-dlp 2026.11.30"
+GET /info?url=URL                  -> text/plain, one "key<TAB>value" a line, UTF-8:
+                                      title, channel, duration (s), width, height, fps, live (0/1)
+GET /play?url=URL&fmt=F&w=W&h=H&fps=R&snd=S&at=SECONDS&kbs=K
+                                   -> 200, Content-Type: application/x-aera-video, then the stream (3.2)
+```
+
+`/play`'s parameters (all checked; out of range is 400 with one line saying why):
+
+| Name | Values | Meaning |
+|---|---|---|
+| `fmt` | `mono`, `st2`, `st4`, `f6`, `f8`, `tc16`, `c8`, `c16` | the screen's own format (3.3) |
+| `w`, `h` | w a multiple of 16, 16-640; h 8-480 | the picture in the screen's pixels |
+| `fps` | 100 x frames a second, 200-2500 | 12.5 fps is 1250 |
+| `snd` | `none`, `u8m`, `s8m`, `s8s`, `s16s`, with `@RATE` | the sound as the machine's hardware plays it (7) |
+| `at` | seconds | where to start: seeking is a new `/play` |
+| `kbs` | KB/s, 8-4000 | the most the Atari wants a second; the Gateway lowers the threshold's quality before it goes over (3.4) |
+
+Errors are radiogate's way: a status and one line "videogate: why" (400 a parameter, 403 not from the home
+network, 404 no such video, 502 the site doesn't answer or yt-dlp failed, 503 too many at once). The rules
+are aeragate's: the home network only, or `--allow`; never back home without `--allow-local`; the log names
+who watched which host, how long and how much, never the address's path or the title.
+
+### 3.2 The stream
+
+After the HTTP header, a series of packets, big-endian as the 68000 reads them. Each packet:
+
+```
+u8  type      'H' head, 'P' palette, 'V' video frame, 'A' sound, 'W' working, 'E' end
+u8  flags     V: bit 0 a whole picture (every group sent)
+u16 0
+u32 length    the bytes after this 8-byte header; always even, so every packet starts word-aligned
+```
+
+| Type | Body |
+|---|---|
+| `H` (first, once) | u16 version 1, u16 format, u16 w, u16 h, u16 fps x 100, u16 sound kind, u32 sound rate (Hz), u32 duration (ms, 0 live or unknown), u16 title length, the title in the Atari character set (the Gateway converts; what has no Atari letter becomes `?`) |
+| `P` | u16 first pen, u16 count, then count x (R, G, B), 8 bits each; applies from the next `V` |
+| `V` | u32 time (ms from `at`), u16 runs, then each run: u16 skip (groups from the last run's end, in row order), u16 count, count x group bytes: exactly vidbench's `.VID` frame, so `vidcopy.S` is the copy |
+| `A` | u32 time (ms), then the samples as the head says, ready for the DMA (7) |
+| `W` | u16 per mille or 0xFFFF, then a short text: the Gateway's Working phase (fetching, converting), before the first `V` |
+| `E` (last) | u16 0 the video ended, 1 an error, then a line of text; the Gateway then closes |
+
+Packets come in time order; sound runs ahead of the picture by the lead (3.4). The Atari skips a packet type it
+doesn't know, by its length, so the format can grow (no compatibility code meanwhile: guidelines, top).
+
+### 3.3 Formats
+
+A group is 16 pixels, whatever the format, so one copy loop serves them all (`vidcopy.S`, the shift giving
+the group's bytes).
+
+| `fmt` | Screen | Group bytes | Pens |
+|---|---|---|---|
+| `mono` | ST high, TT and Falcon mono, any 1-plane screen | 2 | a set bit is black |
+| `st2` | ST medium (2 interleaved planes) | 4 | 4: the screen's own, or set while playing (D2) |
+| `st4` | ST low, TT medium, Falcon 16 colours (4 interleaved planes) | 8 | 16: as `st2` (D2) |
+| `f6` | 256 colours, interleaved (Falcon, TT low) | 12, written into an 8-plane group with planes 6 and 7 set | 64: pens 192-255, the family's picture pens (guidelines 5.2, `picpens.c`) |
+| `f8` | 256 colours, the whole palette | 16 | 256 (only full screen, D2) |
+| `tc16` | Falcon true colour | 32 | none: RGB565 |
+| `c8`, `c16` | a graphics card's packed pixels (CT63's Radeon, FireBee's, V4SA's SAGA), as NVDI/EdDI's `vq_scrninfo` describes | 16, 32 | 64 pens 192-255 / none |
+
+`f6` is new beside vidbench's formats (its copy writes six words, then two of all ones: a variant of
+`vidcopy.S`'s loop, as 12 is no power of two): on a 256-colour screen the video takes the family's 64 picture pens
+and leaves the desktop's colours alone, and sends 12 bytes a group instead of 16 (a quarter less than `f8`).
+The palette is the clip's own, chosen by the Gateway over the first seconds and sent again (`P`) only when the
+picture has changed so much that it no longer fits (a scene change, with a whole picture after it).
+
+### 3.4 Pacing, and what happens when the network can't keep up
+
+- The Gateway sends the first two seconds as fast as the link takes them (the preroll), then in real time.
+- It encodes each frame against what the Atari has been sent, not against the source; so when the socket
+  won't take a frame within its time, the frame is **left out** and the next one carries the change: the
+  picture stays right, the frame rate drops. The Atari never drops a frame (it has to show every delta).
+- `kbs` caps the rate: the Gateway raises the delta threshold (8, then 12, 16...) and then halves the frame
+  rate before it goes over it. `kbs` defaults to what the preroll measured.
+- The sound is never left out: it goes first, and the picture's frames give way to it.
+- Pause: the Atari stops reading; TCP holds the Gateway; after 10 minutes paused the Gateway closes, and the
+  Atari resumes with a new `/play` at the time it stopped.
+- One encoder runs a stream; `--jobs` (2) streams at once; ffmpeg and the encoder at a low priority, with
+  `--memory`, as radiogate.
+
+### 3.5 What runs on the Pi
+
+- **yt-dlp** finds the streams (the lowest that's at least the asked size), **ffmpeg** decodes, scales to
+  `w` x `h` (with the pixel aspect of the Atari's mode), and dithers: `paletteuse=dither=bayer` (the same
+  ordered dither as videnc.py) for the palette formats, a Bayer step before RGB565, a threshold for mono.
+- **`aeravid`**, a small C program built on the Pi from `video/aeravid.c` as aerapens and aerapdf are (gcc and
+  make, which the Gateway already installs for `web` and `pdf`): it reads ffmpeg's raw frames and does what
+  standard Python is too slow for at 12.5 fps (64 000 pixels a frame): the planes, the groups, the
+  threshold's error against what was sent, the runs. Its output is the stream's `V` packets, checked byte for
+  byte against videnc.py's on the same frames (8).
+- **videogate.py** (standard Python): the requests, aeragate's rules, yt-dlp, the pipes, the sound (ffmpeg
+  makes it in the asked form), the pacing, the packets.
+- Packages: yt-dlp and ffmpeg, decided 5 Dec 2026. **Open (D5):** how yt-dlp is kept current
+  (YouTube breaks old versions within weeks; Debian's package is months old), and the JavaScript runtime
+  yt-dlp now needs for YouTube.
+
+## 4. The player on the Atari
+
+- **One program, `EVIDEO.PRG`, 68000 code**, for every machine (guidelines 7.4's pattern): the Gateway route
+  in the program, the Direct route in overlays loaded only when chosen: `VDEC.OVL` (FFmpeg's H.264 and AAC,
+  68060/68080 code; `VDECFB.OVL` for the FireBee's ColdFire) and the family's `TLS.OVL` / `TLSFB.OVL` for
+  HTTPS. An ST never loads them. No accessory: a player wants the machine's memory (D6).
+- **The window:** a family main window (WINDOWS.md), the picture in its work area at the top left, a
+  status line (time, duration, the phase: guideline 7.3's three phases while the Gateway fetches). Drawn as
+  vidbench draws, straight into the screen, when the window is on top and its rectangle list is the whole
+  work area; otherwise into an off-screen copy in the screen's format and out through the rectangle list
+  with `vro_cpyfm`. The off-screen copy is kept always, so a redraw never asks the Gateway again.
+- **The ring:** the packets go from the network into a ring (ST-1: 128 KB; 4 MB and more: 512 KB), so the
+  copy to the screen never waits for STinG and STinG never waits for the screen. The sound's DMA reads its
+  own ring (7) and is the clock: a frame is shown when the sound has reached its time (no sound: the 200 Hz
+  clock).
+- **Keys** (proposed; open, D1, with the mock-ups): Space pause, Left/Right 10 s back and on (a new
+  `/play`), Clr/Home stop (as EPlay, D53), Esc stop, ^O open a file (Direct), ^U open an address.
+- **Untrusted input:** every count and length in the stream is checked against the head and the window
+  (a run past the picture, a palette past 256, a sound packet past the ring): host tests under ASan and a
+  fuzz target (guidelines 7.1).
+
+## 5. The settings
+
+Decided 5 Dec 2026: the user sets the picture's size, colours, frame rate and sound, and the route. Built with
+common's `settings.c` engine (guidelines 6.1); the page names, words and defaults are **open** (D1), with
+the mock-ups. Proposed:
+
+- **Picture:** Size (a pop-up: Auto, 160x96, 240x144, 320x200, 640x400 where the screen has it); Colours
+  (The screen's / Grey / Black and white); Frame rate (Auto, 6.25, 10, 12.5, 25).
+  "Auto" picks the largest size and rate that fit the rate the preroll measured.
+- **Sound:** Sound (Off / On); Quality (a pop-up of what the machine plays: 8-bit mono 12.5 kHz up to 16-bit
+  stereo 49 kHz).
+- **Gateway:** the route, Through the Gateway / Direct (decoded on this Atari), Direct greyed on a machine
+  that can't (a 68000, a 68030); under it the Gateway's Address and Port (8780).
+
+The family's Gateway page has the tick "Direct connection: TLS on this Atari"; EVideo's Direct means more
+(fetch and decode here), so its words differ (D1).
+
+## 6. The machines
+
+| Machine | Route | Screen format | Sound | What to expect (12.5 fps, network to be measured) |
+|---|---|---|---|---|
+| ST, ST-1 | Gateway | `mono` (high), `st2` (medium), `st4` (low) | none at first (D7) | mono 320x200; colour 160x96 |
+| STE | Gateway | as the ST | 8-bit DMA | as the ST, with sound |
+| TT | Gateway | `st4`, `f6`, `mono` | 8-bit DMA | 160x96 colour; 320x200 at a lower rate |
+| Falcon, stock | Gateway | `st4`, `f6`, `tc16` | 16-bit DMA | 160x96 colour; 320x200 at a lower rate |
+| Falcon, accelerated | Gateway | as the Falcon | 16-bit, the FDI | the network decides, not the CPU |
+| CT63 | Gateway, Direct | its graphics card: `c8`, `c16`; the Falcon's modes | the Falcon's | Direct: 144p |
+| FireBee | Gateway, Direct | its modes: `c8`, `c16`, the Falcon's | XBIOS (EPlay's FireBee path) | Direct: 144p, 240p with corners cut |
+| V4SA | Gateway, Direct | SAGA: `c8`, `c16` | its own | Direct: 144p, likely 240p |
+
+The program is judged on the stock machines (guidelines, Speed): the ST and the stock Falcon must play the
+Gateway's stream at the chosen rate with GEM still answering. The fast machines' networks (CT63's,
+FireBee's, V4SA's) are unmeasured; their rate decides what the Gateway route gives them.
+
+## 7. Sound
+
+- Played as the machine's hardware takes it, made so by ffmpeg on the Pi: the STE's and TT's 8-bit DMA
+  (signed, mono or stereo, 12 517 or 25 033 Hz), the Falcon's 16-bit DMA (stereo, 12 292, 24 585 or 49 170
+  Hz), the FireBee's XBIOS. Its cost on the network: 8-bit mono at 12.5 kHz is 12 KB/s; 16-bit stereo at
+  24.6 kHz is 96 KB/s, more than the picture (D7).
+- **EPlay's playback code, through `common/`** (decided 5 Dec 2026; never copied): its `snd.c` (the matrix,
+  Locksnd, the 8-bit DMA, putting everything back), `sndfb.c` (the XBIOS path), `feed.c` (Timer A's tick
+  refilling the ring while GEM is busy) and `ym.c`. Which of these move to `common/`, and in what form, is the
+  hub's question first (10, Q1). EVideo needs from them: take the sound (or hear "busy"), a ring it writes
+  ahead of the DMA, the DMA's position as the clock, and give everything back (guidelines 5.13).
+- The plain ST has only the YM: a sample through its volumes costs a large share of an 8 MHz 68000 at 8 kHz.
+  Measured before it is offered (D7).
+
+## 8. Tests
+
+- `make test` (host): the stream's parser and the copy (C, built for the host) against packets made by
+  `aeravid` and by vidbench's videnc.py, the screen's sum compared as vidbench does; every bad count and
+  length refused; ASan; a fuzz target and its `found/` replayed. videogate's tests with a stand-in yt-dlp
+  and real ffmpeg (as test_radiogate.py), the HTTP errors, aeragate's rules.
+- Hatari rigs (`common/tools/machines.py`): the player against a stand-in videogate on `ST:mono`,
+  `ST-1:mono`, `STE`, `Falcon-4:16`, `Falcon-4:256` (f6, NVDI), `Falcon:65536`, `TT:ttmed`, the FireBee
+  stand-in; the window obscured and uncovered mid-play (the redraw path); the sound's lock held by a stand-in
+  (busy means silent). The speed rows: frames shown against frames sent, and GEM's answer time while playing.
+- The regression gate's core six (TEST-MATRIX.md) from the first release.
+- Direct: the overlay's decoder under QEMU (`-cpu m68060`, `cfv4e`) against FFmpeg's own output on the host,
+  frame for frame.
+
+## 9. The phase plan
+
+Each phase starts once it is approved (guidelines, Who decides what); each ends with a phase report.
+
+| Phase | What | Ends with |
+|---|---|---|
+| 0.1 | this design; the repo; the mock-ups | decisions D1-D7 |
+| 0.2 | the Gateway route, picture only: videogate (`/version`, `/info`, `/play`), `aeravid`, the player in a window on every machine and screen format, Settings' Picture and Gateway pages, an address typed in | videogate handed to AERA-Gateway; EVideo 0.2 released after the Gateway's release |
+| 0.3 | sound: EPlay's code from `common/`, the DMA as the clock, Settings' Sound page | 0.3 released |
+| 0.4 | pause and seeking, Auto from the measured rate, and what D3 and D4 decide (search, saving to disk) | 0.4 released |
+| 0.5 | Direct on CT63, FireBee and V4SA: VDEC.OVL at 144p, MP4 files and HTTP(S) addresses, the graphics cards' formats | 0.5 released |
+| 0.6 | 240p where it keeps up (FireBee with corners cut, V4SA) | 1.0 proposed |
+
+## 10. Open questions
+
+**Decisions open** (each put with the mock-ups or a short context):
+- **D1** Settings: the pages, words and defaults (5); the route's words ("Through the Gateway" / "Direct").
+- **D2** Colours on a 16-colour or 4-colour screen: the video takes pens 0-15 while its window is on top (the
+  desktop's colours change while it plays) or keeps the screen's own palette (no change, a poorer picture).
+  `f8` (all 256 pens) only full screen, or never.
+- **D3** Finding a video: an address typed or pasted only, or a search through the Gateway (yt-dlp's search:
+  a list of titles); and whether the Gateway can hand a fast machine a ready 144p MP4 for Direct.
+- **D4** Saving to disk: the Gateway's stream written to a file and played from the disk, where vidbench shows
+  even 320x200 `f6` and `tc16` keep up; the network then sets only how long the saving takes.
+- **D5** yt-dlp on the Pi: kept current by `update-pi.sh` from yt-dlp's own releases, and a JavaScript
+  runtime for YouTube (a new Pi package).
+- **D6** No accessory, a program only.
+- **D7** Sound on a plain ST (the YM, at a large share of the CPU), and the default sound quality given the
+  network.
+
+**For the hub:**
+- **Q1** What of EPlay's sound code moves to `common/` (`snd.c`, `sndfb.c`, `feed.c`, `ym.c`, their headers),
+  in what shape, and who moves it: EVideo builds no sound until it is there.
+- **Q2** vidbench's `vidcopy.S` and the `.VID` frame layout into `common/` (proposed: `common/atari/vidcopy.S`,
+  with the `f6` variant and `vid_frame`'s tests), so EVideo links the family's copy and vidbench measures the
+  code that ships; videnc.py stays the reference `aeravid` is checked against.
+- **Q3** The NetUSBee's rate, and the CT63's, FireBee's and V4SA's networks, when known: they set Auto and
+  the defaults.
