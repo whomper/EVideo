@@ -295,7 +295,11 @@ Each phase starts once it is approved (guidelines, Who decides what); each ends 
 **For the hub:**
 - **Q1** EPlay's session moves the sound to `common/` (expected on AERA-Atari's main within about a week,
   with a matrix test, `tests/snd`): `snd_take()` (ok, busy or none), `feed_start(ring, fill)`,
-  `feed_clock()`, `snd_pos()`, `snd_give()`, the FireBee's `sndfb.c` and `ym.c`. Phase 0.3 is planned on
+  `feed_clock()`, `snd_pos()`, `snd_give()`, the FireBee's `sndfb.c` and `ym.c`; for EVideo's stream:
+  `snd_played()` (32-bit frames, the clock), `snd_formats()` and `snd_rate_list()` (what the Gateway is asked
+  for), `snd_open_raw(rate, form, frames)` with `snd_raw_ptr`, `snd_room` and `snd_wrote` (the ring, filled
+  in the DMA's own form), `snd_pause()` and `snd_resume()` (0: busy), `snd_quiet(lead)` with the
+  `snd_underruns` and `snd_silent` counters (the stream's own position is `snd_played() - snd_silent`). Phase 0.3 is planned on
   that API; EVideo builds no sound until it is there.
 - **Q2** Done: `common/atari/vidcopy.S` and `vidcopy.h` (common d3c213d). EVideo sends the `f6` variant as a
   patch against common with a `vid_frame` test per format against videnc.py's frames.
