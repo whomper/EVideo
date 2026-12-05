@@ -293,8 +293,8 @@ Each phase starts once it is approved (guidelines, Who decides what); each ends 
   network.
 
 **For the hub:**
-- **Q1** EPlay's session moves the sound to `common/` (expected on AERA-Atari's main within about a week,
-  with a matrix test, `tests/snd`): `snd_take()` (ok, busy or none), `feed_start(ring, fill)`,
+- **Q1** Done: the sound layer is in `common/` (common 6034355, AERA-Atari 7cb2583), with its matrix test
+  `tests/snd` (RAWT.PRG, run.py); EVideo syncs it when 0.3 starts: `snd_take()` (ok, busy or none), `feed_start(ring, fill)`,
   `feed_clock()`, `snd_pos()`, `snd_give()`, the FireBee's `sndfb.c` and `ym.c`; for EVideo's stream:
   `snd_played()` (32-bit frames, the clock), `snd_formats()` and `snd_rate_list()` (what the Gateway is asked
   for), `snd_open_raw(rate, form, frames)` with `snd_raw_ptr`, `snd_room` and `snd_wrote` (the ring, filled
