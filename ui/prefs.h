@@ -1,0 +1,32 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 AERA | Erez Yaary */
+/*
+ * prefs.h - EVideo's settings: EVIDEO.INF beside the program (a program
+ * only: guidelines 6.1), and the Settings dialog (common's settings.c).
+ */
+#ifndef PREFS_H
+#define PREFS_H
+
+/* Picture, as Settings names them (decided 6 Dec 2026) */
+enum { SIZE_AUTO, SIZE_160, SIZE_240, SIZE_320, SIZE_640 };
+enum { COL_SCREEN, COL_GREY, COL_BW };
+enum { FPS_AUTO, FPS_625, FPS_10, FPS_125, FPS_25 };
+
+void prefs_read(void);		/* EVIDEO.INF, once, at the start (NATFEATS= too) */
+void prefs_flush(void);		/* written back if anything changed: at quit */
+void prefs_dialog(void);	/* Options > Settings... */
+
+int prefs_size(void);
+int prefs_colours(void);
+int prefs_fps(void);
+int prefs_own_colours(void);	/* the video's own colours on 16 and 4 (D2) */
+const char *prefs_gate(void);	/* the Gateway's address, "" none */
+unsigned short prefs_port(void);
+const char *prefs_last(void);	/* the last address played */
+void prefs_set_last(const char *url);
+int prefs_log(void);
+void prefs_set_log(int on);
+int prefs_window(short *x, short *y);	/* 1 when a place is kept */
+void prefs_set_window(short x, short y);
+
+#endif

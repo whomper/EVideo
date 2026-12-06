@@ -1,0 +1,325 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 AERA | Erez Yaary */
+/*
+ * prefs.c - EVIDEO.INF and the Settings dialog (guidelines 6.1).
+ *
+ * The INF is plain text beside EVIDEO.PRG: a setting's ; notes, its
+ * NAME=value line, an empty line. It is read once and written back only
+ * when something changed (decided 12 Nov 2026), keeping every comment and
+ * every line EVideo doesn't know, through futil.c's pf_save (written to
+ * EVIDEO.IN$, then renamed over EVIDEO.INF).
+ *
+ * Settings has the pages decided 6 Dec 2026: Picture and Gateway (Sound
+ * comes with the sound, 0.3). No explanations in the dialog (decided 3
+ * Dec 2026): they are the help file's.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "ui.h"
+#include "plat.h"
+#include "alert.h"
+#include "settings.h"
+#include "prefs.h"
+
+#define INF_MAX 8192
+#define PREFS_URL_MAX 400
+
+static struct {
+	short size, colours, fps, own, log, direct;
+	char gate[64];
+	char port[6];
+	char last[PREFS_URL_MAX];
+	short wx, wy, have_window;
+} o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0 };
+
+static char path[200];
+static char *inf;		/* the file as read: written back with its lines changed */
+static long inf_len;
+static int dirty;
+
+/* ---- the file ---- */
+
+/* a line's value for KEY=, or 0 */
+static const char *get(const char *key, char *out, int n)
+{
+	const char *p = inf;
+	size_t kl = strlen(key);
+	if (!p)
+		return 0;
+	while (*p) {
+		const char *e = p;
+		while (*e && *e != '\r' && *e != '\n')
+			e++;
+		if (*p != ';' && !strncmp(p, key, kl) && p[kl] == '=') {
+			int k = 0;
+			p += kl + 1;
+			while (p < e && k < n - 1)
+				out[k++] = *p++;
+			out[k] = 0;
+			return out;
+		}
+		p = e;
+		while (*p == '\r' || *p == '\n')
+			p++;
+	}
+	return 0;
+}
+
+static int num(const char *key, int lo, int hi, int def)
+{
+	char v[16];
+	int n;
+	if (!get(key, v, sizeof(v)) || v[0] < '0' || v[0] > '9')
+		return def;
+	n = atoi(v);
+	return n < lo || n > hi ? def : n;
+}
+
+void prefs_read(void)
+{
+	const char *dir = app_dir();
+	char v[PREFS_URL_MAX];
+	snprintf(path, sizeof(path), "%sEVIDEO.INF", dir);
+	inf = pf_load(path, &inf_len);
+	if (!inf)
+		return;
+	nf_on = num("NATFEATS", 0, 1, 0);	/* (the rigs' alone: guidelines 1.2) */
+	o.size = (short)num("SIZE", 0, 4, SIZE_AUTO);
+	o.colours = (short)num("COLOURS", 0, 2, COL_SCREEN);
+	o.fps = (short)num("FPS", 0, 4, FPS_AUTO);
+	o.own = (short)num("OWNCOLOURS", 0, 1, 1);
+	o.log = (short)num("LOG", 0, 1, 0);
+	if (get("GATE", v, sizeof(o.gate)))
+		strcpy(o.gate, v);
+	if (get("GATEPORT", v, sizeof(o.port)))
+		strcpy(o.port, v);
+	if (get("ADDRESS", v, sizeof(o.last)))
+		strcpy(o.last, v);
+	if (get("WINDOW", v, 32) && strchr(v, ',')) {
+		o.wx = (short)atoi(v);
+		o.wy = (short)atoi(strchr(v, ',') + 1);
+		o.have_window = 1;
+	}
+}
+
+/* one setting's paragraph for a key the file hasn't got yet */
+static const char *note(const char *key)
+{
+	if (!strcmp(key, "GATE"))
+		return "; The Gateway's address (its video service, port GATEPORT)";
+	if (!strcmp(key, "GATEPORT"))
+		return "; The Gateway's video service's port: 8780";
+	if (!strcmp(key, "SIZE"))
+		return "; The picture's size: 0 Auto, 1 160x96, 2 240x144, 3 320x200, 4 640x400";
+	if (!strcmp(key, "COLOURS"))
+		return "; Colours: 0 the screen's, 1 grey, 2 black and white";
+	if (!strcmp(key, "FPS"))
+		return "; Frames a second: 0 Auto, 1 6.25, 2 10, 3 12.5, 4 25";
+	if (!strcmp(key, "OWNCOLOURS"))
+		return "; With 16 or 4 colours, the video's own while its window is on top: 1 yes, 0 no";
+	if (!strcmp(key, "ADDRESS"))
+		return "; The last video's address";
+	if (!strcmp(key, "WINDOW"))
+		return "; The window's place: x,y";
+	if (!strcmp(key, "LOG"))
+		return "; Write a log (EVIDEO.LOG): 1 yes, 0 no";
+	return 0;
+}
+
+/* KEY=value into the file's text: the line replaced, or a new paragraph */
+static void put(char **text, long *len, const char *key, const char *val)
+{
+	char *p = *text, *n;
+	size_t kl = strlen(key);
+	long nl;
+	while (p && *p) {
+		char *e = p;
+		while (*e && *e != '\r' && *e != '\n')
+			e++;
+		if (*p != ';' && !strncmp(p, key, kl) && p[kl] == '=') {
+			long a = (long)(p - *text) + (long)kl + 1, b = (long)(e - *text);
+			nl = *len - (b - a) + (long)strlen(val);
+			n = malloc((size_t)nl + 1);
+			if (!n)
+				return;
+			memcpy(n, *text, (size_t)a);
+			strcpy(n + a, val);
+			memcpy(n + a + strlen(val), *text + b, (size_t)(*len - b) + 1);
+			free(*text);
+			*text = n;
+			*len = nl;
+			return;
+		}
+		p = e;
+		while (*p == '\r' || *p == '\n')
+			p++;
+	}
+	{
+		const char *c = note(key);
+		nl = *len + (long)strlen(val) + (long)kl + (c ? (long)strlen(c) : 0) + 8;
+		n = malloc((size_t)nl + 1);
+		if (!n)
+			return;
+		snprintf(n, (size_t)nl + 1, "%s%s%s%s%s=%s\r\n\r\n", *text ? *text : "", c ? c : "", c ? "\r\n" : "",
+			 "", key, val);
+		free(*text);
+		*text = n;
+		*len = (long)strlen(n);
+	}
+}
+
+void prefs_flush(void)
+{
+	char *t;
+	long n;
+	char v[32];
+	if (!dirty || !path[0])
+		return;
+	n = inf ? inf_len : 0;
+	t = malloc((size_t)n + 1);
+	if (!t)
+		return;
+	if (inf)
+		memcpy(t, inf, (size_t)n + 1);
+	else
+		t[0] = 0;
+	put(&t, &n, "GATE", o.gate);
+	put(&t, &n, "GATEPORT", o.port);
+#define PUTN(k, x) do { snprintf(v, sizeof(v), "%d", (int)(x)); put(&t, &n, k, v); } while (0)
+	PUTN("SIZE", o.size);
+	PUTN("COLOURS", o.colours);
+	PUTN("FPS", o.fps);
+	PUTN("OWNCOLOURS", o.own);
+	PUTN("LOG", o.log);
+	put(&t, &n, "ADDRESS", o.last);
+	if (o.have_window) {
+		snprintf(v, sizeof(v), "%d,%d", o.wx, o.wy);
+		put(&t, &n, "WINDOW", v);
+	}
+	if (pf_save(path, t, (long)strlen(t)) == 0) {
+		free(inf);
+		inf = t;
+		inf_len = (long)strlen(t);
+		dirty = 0;
+	} else
+		free(t);
+}
+
+/* ---- the values ---- */
+
+int prefs_size(void) { return o.size; }
+int prefs_colours(void) { return o.colours; }
+int prefs_fps(void) { return o.fps; }
+int prefs_own_colours(void) { return o.own; }
+const char *prefs_gate(void) { return o.gate; }
+const char *prefs_last(void) { return o.last; }
+int prefs_log(void) { return o.log; }
+
+unsigned short prefs_port(void)
+{
+	long p = atol(o.port);
+	return (unsigned short)(p > 0 && p <= 65535 ? p : 8780);
+}
+
+void prefs_set_last(const char *url)
+{
+	if (strcmp(url, o.last)) {
+		snprintf(o.last, sizeof(o.last), "%s", url);
+		dirty = 1;
+	}
+}
+
+void prefs_set_log(int on)
+{
+	if (o.log != on) {
+		o.log = (short)on;
+		dirty = 1;
+	}
+}
+
+int prefs_window(short *x, short *y)
+{
+	if (!o.have_window || o.wx < desk_x || o.wy < desk_y || o.wx >= desk_x + desk_w - 32 || o.wy >= desk_y + desk_h - 32)
+		return 0;
+	*x = o.wx, *y = o.wy;
+	return 1;
+}
+
+void prefs_set_window(short x, short y)
+{
+	if (!o.have_window || x != o.wx || y != o.wy) {
+		o.wx = x, o.wy = y, o.have_window = 1;
+		dirty = 1;
+	}
+}
+
+/* ---- the dialog ---- */
+
+static const char *const size_l[] = { "Auto", "160 x 96", "240 x 144", "320 x 200", "640 x 400" };
+static const char *const col_l[] = { "The screen's", "Grey", "Black and white" };
+static const char *const fps_l[] = { "Auto", "6.25", "10", "12.5", "25" };
+static const char *const route_l[] = { "Gateway", "Direct" };
+static short f_port;
+
+static void page_picture(SETTINGS *s, short x, short y, void *user)
+{
+	short p;
+	(void)y, (void)user;
+	set_text(s, x, set_y(s, 0), "Size:");
+	p = set_popup(s, (short)(x + 18), set_y(s, 0), 13, size_l, 5, &o.size);
+	if (scr_h < 400)
+		set_popup_enable(s, p, SIZE_640, 0);
+	set_text(s, x, set_y(s, 1), "Colours:");
+	set_popup(s, (short)(x + 18), set_y(s, 1), 17, col_l, 3, &o.colours);
+	set_text(s, x, set_y(s, 2), "Frames a second:");
+	set_popup(s, (short)(x + 18), set_y(s, 2), 8, fps_l, 5, &o.fps);
+	set_tick(s, x, set_y(s, 4), "The video's own colours", &o.own);
+}
+
+static void page_gateway(SETTINGS *s, short x, short y, void *user)
+{
+	short r;
+	(void)y, (void)user;
+	set_text(s, x, set_y(s, 0), "Play through:");
+	r = set_radio(s, (short)(x + 18), set_y(s, 0), 10, route_l, 2, &o.direct);
+	if (r)
+		set_radio_enable(s, r, 1, 0);	/* (Direct comes with 0.5, on the fast machines) */
+	set_text(s, x, set_y(s, 2), "Through the Gateway:");
+	set_text(s, x, set_y(s, 3), "Address:");
+	set_long(s, (short)(x + 10), set_y(s, 3), o.gate, 30, (short)(sizeof(o.gate) - 1), 0);
+	set_text(s, x, set_y(s, 4), "Port:");
+	f_port = set_field(s, (short)(x + 10), set_y(s, 4), o.port, 5, '9');
+}
+
+static int check(SETTINGS *s, void *user)
+{
+	long p = atol(o.port);
+	(void)user;
+	if (!o.port[0] || (p > 0 && p <= 65535))
+		return 1;
+	alert(1, "[1][The port is a number from 1 to 65535.|The Gateway's video service listens|on 8780.][ OK ]");
+	set_show(s, 1);
+	set_focus(s, f_port);
+	return 0;
+}
+
+void prefs_dialog(void)
+{
+	static const SET_PAGE pages[] = { { "Picture", page_picture }, { "Gateway", page_gateway } };
+	SET_DEF d;
+	char before[sizeof(o)];
+	memcpy(before, &o, sizeof(o));
+	memset(&d, 0, sizeof(d));
+	d.title = "Settings";
+	d.pages = pages;
+	d.npages = 2;
+	d.height = 14;
+	d.check = check;
+	if (!settings_dialog(&d))
+		return;
+	if (!o.port[0])
+		strcpy(o.port, "8780");
+	if (memcmp(before, &o, sizeof(o)))
+		dirty = 1;
+}

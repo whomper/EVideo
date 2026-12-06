@@ -1,17 +1,73 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 AERA | Erez Yaary
 # EVideo.
-#   make            the Atari program (binary/; phase 0.2, docs/DESIGN.md)
+#   make            binary/EVIDEO.PRG: 68000 code for every Atari, on
+#                   common's runtime (freestanding; the header written by
+#                   common/tools/elf2tos.py)
 #   make test       the stream's reader (src/avs.c, under ASan, against
 #                   aeravid's streams and damaged ones); the Gateway's
-#                   video service on this computer: aeravid
-#                   against vidbench's videnc.py (needs ffmpeg, numpy and
-#                   Pillow) and videogate with a stand-in yt-dlp (ffmpeg)
-B      := build
-H      := $(B)/host
+#                   video service on this computer: aeravid against
+#                   vidbench's videnc.py (needs ffmpeg, numpy and Pillow)
+#                   and videogate with a stand-in yt-dlp (ffmpeg); the
+#                   68000 build's odd accesses (common's oddaccess.py)
+CROSS   ?= m68k-linux-gnu-
+CC      := $(CROSS)gcc
+GCCINC  := $(shell $(CC) -print-file-name=include 2>/dev/null)
+B       := build
+H       := $(B)/host
+O       := $(B)/atari
+INC     := -Isrc -Iui -Iatari -Icommon/src -Icommon/atari -Icommon/ui
+CFLAGS  := -m68000 -O2 -fomit-frame-pointer -ffreestanding -fno-builtin -fno-pic -fno-pie \
+           -fno-tree-loop-distribute-patterns -fno-store-merging -fdisable-tree-bswap \
+           -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -Wall -Wno-pointer-sign \
+           -nostdinc -isystem $(GCCINC) -Icommon/atari/include $(INC)
+OWNWARN := -Wextra -Wno-unused-parameter -Werror
+LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/atari/link.ld \
+           -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments
 
-all:
-	@echo "EVideo: no Atari program yet (phase 0.2 under way)"
+OWN     := main draw prefs urldlg strip player
+OWNA    := plat_tos
+OWNS    := avs
+CSRC    := util futil conn charset bidi
+CATARI  := libc tos gem net_tos sting
+CUI     := mbar alert dialog field clip text settings dlgbuild popup click busy picpens eye av
+OBJS    := $(O)/crt0.o $(O)/nf.o $(O)/sting_s.o $(O)/vidcopy_s.o \
+           $(addprefix $(O)/,$(addsuffix .o,$(OWN) $(OWNA) $(OWNS) $(CSRC) $(CATARI) $(CUI))) $(O)/gem_emu.o
+HDRS    := $(wildcard src/*.h ui/*.h atari/*.h common/src/*.h common/atari/*.h common/atari/include/*.h common/ui/*.h)
+
+all: binary/EVIDEO.PRG
+
+binary/EVIDEO.PRG: $(O)/evideo.elf common/tools/elf2tos.py | binary
+	python3 common/tools/elf2tos.py $< $@
+VERSION_STR := $(shell cat VERSION)
+$(O)/version.c: FORCE | $(O)
+	@printf '/* written by the Makefile: do not edit */\nconst char app_version[] = "%s";\n' "$(VERSION_STR)" > $@.new
+	@if cmp -s $@.new $@; then rm $@.new; else mv $@.new $@; fi
+FORCE:
+$(O)/version.o: $(O)/version.c
+	$(CC) $(CFLAGS) -c -o $@ $<
+$(O)/evideo.elf: $(OBJS) $(O)/version.o common/atari/link.ld
+	$(CC) $(LDFLAGS) -o $@ $(OBJS) $(O)/version.o -lgcc
+$(O)/%.o: ui/%.c $(HDRS) | $(O)
+	$(CC) $(CFLAGS) $(OWNWARN) -c -o $@ $<
+$(O)/%.o: atari/%.c $(HDRS) | $(O)
+	$(CC) $(CFLAGS) $(OWNWARN) -c -o $@ $<
+$(O)/%.o: src/%.c $(HDRS) | $(O)
+	$(CC) $(CFLAGS) $(OWNWARN) -c -o $@ $<
+$(O)/%.o: common/src/%.c $(HDRS) | $(O)
+	$(CC) $(CFLAGS) -c -o $@ $<
+$(O)/%.o: common/atari/%.c $(HDRS) | $(O)
+	$(CC) $(CFLAGS) -c -o $@ $<
+$(O)/%.o: common/ui/%.c $(HDRS) | $(O)
+	$(CC) $(CFLAGS) -c -o $@ $<
+$(O)/crt0.o: common/atari/crt0.S | $(O)
+	$(CC) -m68000 -c -o $@ $<
+$(O)/nf.o: common/atari/nf.S | $(O)
+	$(CC) -m68000 -c -o $@ $<
+$(O)/%_s.o: common/atari/%.S | $(O)
+	$(CC) -m68000 -c -o $@ $<
+$(O) $(H) binary:
+	mkdir -p $@
 
 $(H)/aeravid: video/aeravid.c | $(H)
 	cc -O2 -Wall -Wextra -Werror -o $@ $<
@@ -19,12 +75,13 @@ $(H)/aeravid-asan: video/aeravid.c | $(H)
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $<
 $(H)/test_avs: tests/host/test_avs.c src/avs.c src/avs.h | $(H)
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -o $@ tests/host/test_avs.c src/avs.c
-$(H):
-	mkdir -p $@
 
 test: $(H)/aeravid $(H)/aeravid-asan $(H)/test_avs
 	python3 video/test_aeravid.py $(H)/aeravid-asan
 	python3 tests/host/test_avs.py $(H)/test_avs $(H)/aeravid
 	python3 video/test_videogate.py $(H)/aeravid
+	@if [ -f $(O)/evideo.elf ]; then python3 common/tools/oddaccess.py $(O)/evideo.elf; fi
 
-.PHONY: all test
+clean:
+	rm -rf $(B) binary
+.PHONY: all test clean FORCE

@@ -61,6 +61,10 @@ int avs_check_frame(const AVS_PKT *p, const AVS_HEAD *h, unsigned long *ms);
    common's vid_frame has no loop for the format */
 void avs_apply(const AVS_PKT *p, const AVS_HEAD *h, unsigned char *pic, long stride);
 
+/* the same for f6, where the picture's groups are the screen's 16 bytes:
+   each group's six planes, planes 6 and 7 all ones (pens 192-255) */
+void avs_apply6(const AVS_PKT *p, const AVS_HEAD *h, unsigned char *pic, long stride);
+
 /* the end packet: 0 ended, 1 failed; its text (up to n-1 characters) */
 int avs_end(const AVS_PKT *p, char *text, int n);
 

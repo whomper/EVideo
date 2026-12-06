@@ -1,0 +1,412 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 AERA | Erez Yaary */
+/*
+ * main.c - EVideo: the menus, the window, the events (docs/DESIGN.md 4).
+ * The window holds the picture at the top of its work area and the strip
+ * of controls under it (decided 6 Dec 2026); its work area starts on a
+ * multiple of 16 pixels across, so a frame's groups go straight into the
+ * screen's words.
+ */
+#include <stdio.h>
+#include <string.h>
+#include "ui.h"
+#include "text.h"
+#include "mbar.h"
+#include "alert.h"
+#include "dialog.h"
+#include "iconify.h"
+#include "player.h"
+#include "strip.h"
+#include "prefs.h"
+#include "busy.h"
+#include "plat.h"
+
+short vdi_h, cw, ch, scr_w, scr_h, desk_x, desk_y, desk_w, desk_h, planes;
+short gl_wchar, gl_hchar, ap_id;
+extern const char app_version[];
+
+enum { C_ABOUT = 1, C_OPEN, C_QUIT, C_PLAY, C_STOP, C_BACK, C_ON, C_SETTINGS, C_LOG, C_GUIDE, C_KEYS };
+
+static const MBAR_ITEM m_desk[] = {
+	{ "About EVideo...", 0, C_ABOUT },
+	{ 0, 0, 0 }
+};
+static const MBAR_ITEM m_file[] = {
+	{ "Open address...", "\x01^O", C_OPEN },
+	{ "-", 0, 0 },
+	{ "Quit", "^Q", C_QUIT },
+	{ 0, 0, 0 }
+};
+static const MBAR_ITEM m_play[] = {
+	{ "Play/Pause", "Space", C_PLAY },
+	{ "Stop", "ClrHome", C_STOP },
+	{ "10 s back", "\x04", C_BACK },
+	{ "10 s on", "\x03", C_ON },
+	{ 0, 0, 0 }
+};
+static const MBAR_ITEM m_options[] = {
+	{ "Settings...", "^,", C_SETTINGS },
+	{ "-", 0, 0 },
+	{ "Write a log", 0, C_LOG },
+	{ 0, 0, 0 }
+};
+static const MBAR_ITEM m_help[] = {
+	{ "EVideo help", "Help", C_GUIDE },
+	{ "Keys...", 0, C_KEYS },
+	{ 0, 0, 0 }
+};
+static const MBAR_TITLE bar[] = {
+	{ " EVideo ", m_desk },
+	{ " File ", m_file },
+	{ " Play ", m_play },
+	{ " Options ", m_options },
+	{ " Help ", m_help },
+	{ 0, 0 }
+};
+
+#define KIND (NAME | CLOSER | MOVER | INFO)
+
+static MBAR mb;
+static short wh = -1, quit;
+static GRECT work;		/* the window's work area */
+static char title[AVS_TITLE_MAX + 16];
+static char info[90], info_set[90];
+
+void status(const char *s)
+{
+	char line[110];
+	snprintf(info, sizeof(info), " %s", s);
+	snprintf(line, sizeof(line), "EVIDEO status: %s\n", s);
+	nf_debug(line);
+	if (wh > 0 && strcmp(info, info_set)) {
+		strcpy(info_set, info);
+		wind_set_str(wh, WF_INFO, info_set);
+	}
+}
+
+/* the window's title: " EVideo " or " EVideo - TITLE " (WINDOWS.md) */
+void main_title(const char *t)
+{
+	if (t && *t)
+		snprintf(title, sizeof(title), " EVideo - %.100s ", t);
+	else
+		strcpy(title, " EVideo ");
+	if (wh > 0)
+		wind_set_str(wh, WF_NAME, title);
+}
+
+/* the work area's place: x on a multiple of 16 (the groups straight into
+   the screen's words), the window on the desk */
+static void place(short *bx, short *by, short ww, short wwh)
+{
+	short x, y, w, h, wx, wy, d;
+	wind_calc(WC_BORDER, KIND, *bx, *by, ww, wwh, &x, &y, &w, &h);
+	wind_calc(WC_WORK, KIND, x, y, w, h, &wx, &wy, &d, &d);
+	(void)wy;
+	x += ((wx + 15) & ~15) - wx;
+	if (x + w > desk_x + desk_w)
+		x -= 16 * ((x + w - desk_x - desk_w + 15) / 16);
+	if (y + h > desk_y + desk_h)
+		y = desk_y + desk_h - h;
+	if (y < desk_y)
+		y = desk_y;
+	*bx = x, *by = y;
+}
+
+/* the window's work size: the picture and the strip under it */
+static void work_size(short *w, short *h)
+{
+	short pw, ph;
+	player_size(&pw, &ph);
+	*w = pw > strip_min_width() ? pw : strip_min_width();
+	*h = ph + strip_height();
+}
+
+static void layout(void)
+{
+	GRECT pic, st;
+	wind_get(wh, WF_WORKXYWH, &work.x, &work.y, &work.w, &work.h);
+	pic = work;
+	pic.h = work.h - strip_height();
+	st = work;
+	st.y = pic.y + pic.h;
+	st.h = strip_height();
+	player_layout(&pic);
+	strip_layout(&st);
+}
+
+/* the window again at the picture's size, where it is */
+void main_resize(void)
+{
+	short x, y, w, h, ww, wwh, bx, by;
+	if (wh <= 0)
+		return;
+	work_size(&ww, &wwh);
+	wind_get(wh, WF_CURRXYWH, &x, &y, &w, &h);
+	wind_calc(WC_BORDER, KIND, 0, 0, ww, wwh, &bx, &by, &w, &h);
+	bx = x, by = y;
+	place(&bx, &by, ww, wwh);
+	wind_calc(WC_BORDER, KIND, 0, 0, ww, wwh, &x, &y, &w, &h);
+	wind_set(wh, WF_CURRXYWH, bx, by, w, h);
+	layout();
+}
+
+static void open_window(void)
+{
+	short ww, wwh, x, y, w, h, bx, by;
+	work_size(&ww, &wwh);
+	wind_calc(WC_BORDER, KIND, 0, 0, ww, wwh, &x, &y, &w, &h);
+	bx = desk_x + (desk_w - w) / 2;
+	by = desk_y + (desk_h - h) / 3;
+	if (prefs_window(&x, &y)) {
+		bx = x;
+		by = y;
+	}
+	place(&bx, &by, ww, wwh);
+	wh = wind_create(KIND, desk_x, desk_y, desk_w, desk_h);
+	if (wh <= 0) {
+		alert(1, "[3][EVideo: no window is free.|Close one and start it again.][ Quit ]");
+		quit = 1;
+		return;
+	}
+	main_title(0);
+	wind_set_str(wh, WF_INFO, " ");
+	wind_open(wh, bx, by, w, h);
+	info_set[0] = 0;
+	status(info[0] ? info + 1 : "File > Open address... to play a video.");
+	layout();
+}
+
+/* the window's rectangles over area (0: all of it) */
+void main_redraw(const GRECT *area)
+{
+	GRECT r, a = area ? *area : work;
+	if (wh <= 0)
+		return;
+	wind_update(BEG_UPDATE);
+	graf_mouse(M_OFF, 0);
+	wind_get(wh, WF_FIRSTXYWH, &r.x, &r.y, &r.w, &r.h);
+	while (r.w && r.h) {
+		GRECT c = r;
+		if (rc_intersect(&a, &c)) {
+			draw_forget();
+			clip_on(&c);
+			player_draw(&c);
+			strip_draw(&c, STRIP_ALL);
+			clip_off();
+		}
+		wind_get(wh, WF_NEXTXYWH, &r.x, &r.y, &r.w, &r.h);
+	}
+	graf_mouse(M_ON, 0);
+	wind_update(END_UPDATE);
+}
+
+/* 1 when the picture lies whole on the screen, the window on top: frames
+   then go straight into the screen */
+int main_whole(const GRECT *pic)
+{
+	short top, d, x, y, w, h;
+	if (wh <= 0)
+		return 0;
+	wind_get(0, WF_TOP, &top, &d, &d, &d);
+	if (top != wh)
+		return 0;
+	wind_get(wh, WF_FIRSTXYWH, &x, &y, &w, &h);
+	return x <= pic->x && y <= pic->y && x + w >= pic->x + pic->w && y + h >= pic->y + pic->h;
+}
+
+short main_window(void)
+{
+	return wh;
+}
+
+static void do_cmd(int c)
+{
+	switch (c) {
+	case C_ABOUT:
+		alert(1, "[1][EVideo %s|Video through the Gateway.|AERA | Erez Yaary][ OK ]", app_version);
+		break;
+	case C_OPEN:
+		player_open_dialog();
+		break;
+	case C_QUIT:
+		quit = 1;
+		break;
+	case C_PLAY:
+		player_pause();
+		break;
+	case C_STOP:
+		player_stop();
+		break;
+	case C_BACK:
+		player_skip(-10);
+		break;
+	case C_ON:
+		player_skip(10);
+		break;
+	case C_SETTINGS:
+		prefs_dialog();
+		break;
+	case C_LOG:
+		prefs_set_log(!prefs_log());
+		menu_icheck(mb.tree, mbar_object(&mb, C_LOG), prefs_log());
+		break;
+	case C_GUIDE:
+	case C_KEYS:
+		alert(1, "[1][Space plays and pauses, Left and|Right go 10 s back and on,|Clr Home stops, ^Q quits.][ OK ]");
+		break;
+	}
+}
+
+static void on_key(const AEVENT *e)
+{
+	short a = KEY_ASCII(e->kreturn), s = KEY_SCAN(e->kreturn);
+	int ctl = (e->kstate & K_CTRL) != 0, sh = (e->kstate & (K_LSHIFT | K_RSHIFT)) != 0;
+	if (ctl && (s == 0x10 || s == 0x16))		/* ^Q, ^U: quit (closing the only window) */
+		do_cmd(C_QUIT);
+	else if (ctl && sh && s == 0x18)		/* Shift+^O */
+		do_cmd(C_OPEN);
+	else if (ctl && s == 0x33)			/* ^, */
+		do_cmd(C_SETTINGS);
+	else if (a == ' ')
+		do_cmd(C_PLAY);
+	else if (s == 0x47)				/* Clr Home */
+		do_cmd(C_STOP);
+	else if (s == 0x4b)
+		do_cmd(C_BACK);
+	else if (s == 0x4d)
+		do_cmd(C_ON);
+	else if (s == 0x62)				/* Help */
+		do_cmd(C_GUIDE);
+	else if (s == 0x01 || s == 0x61)		/* Esc, Undo: stop a video that is still coming */
+		player_stop();
+}
+
+static void on_message(const short *m)
+{
+	switch (m[0]) {
+	case MN_SELECTED:
+		do_cmd(mbar_command(&mb, m[4]));
+		menu_tnormal(mb.tree, m[3], 1);
+		break;
+	case WM_REDRAW:
+		if (m[3] == wh) {
+			GRECT a;
+			a.x = m[4], a.y = m[5], a.w = m[6], a.h = m[7];
+			main_redraw(&a);
+		}
+		break;
+	case WM_TOPPED:
+	case WM_NEWTOP:
+		if (m[3] == wh) {
+			wind_set(wh, WF_TOP, wh, 0, 0, 0);
+			player_topped(1);
+		}
+		break;
+	case 30:	/* WM_UNTOPPED (AES 4) */
+		if (m[3] == wh)
+			player_topped(0);
+		break;
+	case WM_CLOSED:
+		if (m[3] == wh)
+			quit = 1;
+		break;
+	case WM_MOVED:
+		if (m[3] == wh) {
+			short x = m[4], y = m[5], ww, wwh, d;
+			work_size(&ww, &wwh);
+			place(&x, &y, ww, wwh);
+			wind_set(wh, WF_CURRXYWH, x, y, m[6], m[7]);
+			wind_get(wh, WF_CURRXYWH, &x, &y, &d, &d);
+			prefs_set_window(x, y);
+			layout();
+		}
+		break;
+	case AP_TERM:
+		quit = 1;
+		break;
+	}
+}
+
+/* one turn of events: the player's own between them (its frames, the network) */
+static void turn(unsigned long wait)
+{
+	short m[8];
+	AEVENT e;
+	evnt_multi_(MU_KEYBD | MU_MESAG | MU_BUTTON | MU_TIMER, 1, 1, 1, wait, m, &e);
+	if (e.which & MU_MESAG)
+		on_message(m);
+	if (e.which & MU_KEYBD)
+		on_key(&e);
+	if ((e.which & MU_BUTTON) && wh > 0 && wind_find(e.mx, e.my) == wh)
+		strip_click(e.mx, e.my);
+}
+
+/* a call that waits (connecting) keeps the window drawn */
+void ev_idle(void)
+{
+	busy_idle();
+}
+
+int main(void)
+{
+	short work_out[57], d;
+	ap_id = appl_init();
+	if (ap_id < 0)
+		return 1;
+	prefs_read();
+	vdi_h = graf_handle(&gl_wchar, &gl_hchar, &d, &d);
+	cw = gl_wchar;
+	ch = gl_hchar;
+	vdi_h = v_opnvwk_(vdi_h, work_out);
+	if (vdi_h <= 0) {
+		form_alert(1, "[3][EVideo can't open its screen:|the VDI has no memory for it.][ Quit ]");
+		appl_exit();
+		return 1;
+	}
+	scr_w = work_out[0] + 1;
+	scr_h = work_out[1] + 1;
+	player_pixel(work_out[3], work_out[4]);
+	vq_extnd(vdi_h, 1, work_out);
+	planes = work_out[4];
+	if (!screen_check("EVideo", scr_w)) {
+		v_clsvwk(vdi_h);
+		appl_exit();
+		return 1;
+	}
+	key_state_init();
+	vst_alignment(vdi_h, 0, 5);
+	text_font(vdi_h, 1, cw, ch);
+	wind_get(0, WF_WORKXYWH, &desk_x, &desk_y, &desk_w, &desk_h);
+	pf_idle = ev_idle;
+	if (mbar_build(&mb, bar, gl_wchar, gl_hchar, scr_w, scr_h)) {
+		form_alert(1, "[3][EVideo: not enough memory.][ Quit ]");
+		v_clsvwk(vdi_h);
+		appl_exit();
+		return 1;
+	}
+	menu_icheck(mb.tree, mbar_object(&mb, C_LOG), prefs_log());
+	menu_bar(mb.tree, 1);
+	graf_mouse(ARROW, 0);
+	player_init();
+	strip_init();
+	open_window();
+	nf_debug("EVIDEO ready\n");
+	while (!quit) {
+		turn(player_wait());
+		player_step();
+	}
+	player_stop();
+	player_exit();
+	prefs_flush();
+	if (wh > 0) {
+		wind_close(wh);
+		wind_delete(wh);
+	}
+	menu_bar(mb.tree, 0);
+	mbar_free(&mb);
+	v_clsvwk(vdi_h);
+	nf_debug("EVIDEO done\n");
+	appl_exit();
+	return 0;
+}

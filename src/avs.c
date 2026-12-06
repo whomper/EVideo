@@ -162,6 +162,28 @@ void avs_apply(const AVS_PKT *p, const AVS_HEAD *h, unsigned char *pic, long str
 	}
 }
 
+void avs_apply6(const AVS_PKT *p, const AVS_HEAD *h, unsigned char *pic, long stride)
+{
+	const unsigned char *s = p->body + 6;
+	unsigned runs = be16(p->body + 4), i;
+	unsigned long pos = 0;
+	for (i = 0; i < runs; i++) {
+		unsigned long cnt;
+		unsigned char *d;
+		pos += be16(s);
+		cnt = be16(s + 2);
+		s += 4;
+		d = pic + (long)(pos / (unsigned long)h->upr) * stride + (long)(pos % (unsigned long)h->upr) * 16;
+		pos += cnt;
+		while (cnt--) {
+			memcpy(d, s, 12);
+			d[12] = d[13] = d[14] = d[15] = 0xff;
+			d += 16;
+			s += 12;
+		}
+	}
+}
+
 int avs_end(const AVS_PKT *p, char *text, int n)
 {
 	unsigned long i, k = 0;

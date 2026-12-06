@@ -1,0 +1,727 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 AERA | Erez Yaary */
+/*
+ * player.c - a video through the Gateway (docs/DESIGN.md 3, 4).
+ *
+ * The request goes to videogate as one HTTP/1.0 GET; what comes back is
+ * read without waiting (net_read) into a ring at every turn of events,
+ * the packets taken out of it whole (avs.c checks each before it is
+ * used), and each frame applied at its time: always to the picture kept
+ * off the screen (in the screen's own format, so a redraw is one copy and
+ * never asks the Gateway again), and straight into the screen as well
+ * when the window is on top with the picture whole (common's vid_frame:
+ * the copy alone). The clock is the 200 Hz one until the sound comes
+ * (0.3).
+ *
+ * Colours: on 256 colours the picture takes the family's picture pens
+ * 192-255 while its window is on top (picpens.c, guidelines 5.2); on 16
+ * and 4, the screen's pens when "The video's own colours" is ticked
+ * (decided 6 Dec 2026), else the Gateway is sent the screen's colours
+ * and dithers to them. Given back the moment the window isn't on top.
+ */
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include "ui.h"
+#include "plat.h"
+#include "util.h"
+#include "alert.h"
+#include "busy.h"
+#include "picpens.h"
+#include "vidcopy.h"
+#include "avs.h"
+#include "player.h"
+#include "strip.h"
+#include "prefs.h"
+#include "urldlg.h"
+
+#define Logbase() ((unsigned char *)trap14_w(3))
+#define RING_MIN (96L << 10)
+#define RING_MAX (512L << 10)
+#define PIC_DEFAULT_W 320
+#define PIC_DEFAULT_H 200
+
+extern int conn_stop;
+
+static int state = PS_IDLE;
+static int fmt;				/* the screen's format (AVS_*): 0 none EVideo plays on */
+static short gbs, shift;		/* a screen group's bytes, and their log2 */
+static short pix_w = 1, pix_h = 1;	/* the screen's pixel, its width over its height */
+static GRECT area, pic;			/* the picture's area in the window, the picture in it */
+
+static unsigned char *ring;
+static long cap, rd, wr;
+static int sock = -1, got_header;
+static char url[URL_MAX];
+static unsigned long at_ms;		/* where this request started in the video */
+
+static AVS_HEAD head;
+static int have_head;
+static unsigned char *off;		/* the picture off the screen, the screen's format */
+static long off_stride;
+static unsigned long base, last_pts, paused_at, last_turn, last_second;
+static int any_frame, ended;
+
+static short pal_n, pal_first, pal_rgb[256][3];	/* the stream's palette (VDI's 0-1000) */
+static int pal_held;
+static short saved16[16][3];
+
+/* ---- the screen ---- */
+
+static short *linea(void)
+{
+	register short *a0 __asm__("a0");
+	__asm__ volatile(".word 0xa000" : "=r"(a0) : : "d0", "d1", "d2", "a1", "a2", "memory", "cc");
+	return a0;
+}
+
+static long bytes_line(void)
+{
+	return linea()[-1];	/* BYTES_LIN */
+}
+
+void player_pixel(short w_um, short h_um)
+{
+	pix_w = w_um > 0 ? w_um : 1;
+	pix_h = h_um > 0 ? h_um : 1;
+}
+
+void player_init(void)
+{
+	long free_ = (long)Malloc(-1L);
+	switch (planes) {
+	case 1: fmt = AVS_MONO; gbs = 2; shift = 1; break;
+	case 2: fmt = AVS_ST2; gbs = 4; shift = 2; break;
+	case 4: fmt = AVS_ST4; gbs = 8; shift = 3; break;
+	case 8: fmt = AVS_F6; gbs = 16; shift = 4; break;
+	case 16: fmt = AVS_TC16; gbs = 32; shift = 5; break;
+	default: fmt = 0; break;
+	}
+	cap = free_ / 4;
+	if (cap > RING_MAX)
+		cap = RING_MAX;
+	if (cap < RING_MIN)
+		cap = RING_MIN;
+	ring = malloc((size_t)cap);
+	if (!ring)
+		cap = 0;
+}
+
+void player_exit(void)
+{
+	if (pal_held)
+		player_topped(0);
+	free(ring);
+	ring = 0;
+}
+
+int player_state(void)
+{
+	return state;
+}
+
+unsigned long player_pos_ms(void)
+{
+	return at_ms + last_pts;
+}
+
+unsigned long player_len_ms(void)
+{
+	return have_head && head.duration_ms ? at_ms + head.duration_ms : 0;
+}
+
+/* the picture's area: the picture's size, or the default before one */
+void player_size(short *w, short *h)
+{
+	if (have_head) {
+		*w = (short)head.w;
+		*h = (short)head.h;
+	} else {
+		/* (pixels half as wide, ST medium's: twice as many across) */
+		*w = (short)(pix_w * 2 <= pix_h ? 2 * PIC_DEFAULT_W : PIC_DEFAULT_W);
+		*h = PIC_DEFAULT_H;
+	}
+}
+
+void player_layout(const GRECT *r)
+{
+	area = *r;
+	pic.w = have_head ? (short)head.w : 0;
+	pic.h = have_head ? (short)head.h : 0;
+	pic.x = (short)(area.x + (((area.w - pic.w) / 2) & ~15));
+	pic.y = area.y;
+}
+
+/* ---- drawing ---- */
+
+static void copy_rect(const GRECT *c)
+{
+	MFDB src, dst;
+	short pxy[8];
+	GRECT r = pic;
+	if (!off || !rc_intersect(c, &r))
+		return;
+	memset(&src, 0, sizeof(src));
+	memset(&dst, 0, sizeof(dst));
+	src.fd_addr = off;
+	src.fd_w = (short)head.w;
+	src.fd_h = (short)head.h;
+	src.fd_wdwidth = (short)(head.w / 16);
+	src.fd_stand = 0;
+	src.fd_nplanes = planes;
+	pxy[0] = r.x - pic.x;
+	pxy[1] = r.y - pic.y;
+	pxy[2] = pxy[0] + r.w - 1;
+	pxy[3] = pxy[1] + r.h - 1;
+	pxy[4] = r.x;
+	pxy[5] = r.y;
+	pxy[6] = r.x + r.w - 1;
+	pxy[7] = r.y + r.h - 1;
+	vro_cpyfm(vdi_h, 3, pxy, &src, &dst);
+}
+
+void player_draw(const GRECT *clip)
+{
+	GRECT c = *clip, a = area;
+	if (!rc_intersect(&area, &c))
+		return;
+	(void)a;
+	if (!off) {
+		GRECT g = c;
+		fill(&g, 1);
+		return;
+	}
+	/* the area around the picture black, the picture copied */
+	{
+		GRECT s[4];
+		int i;
+		s[0] = area, s[0].h = (short)(pic.y - area.y);
+		s[1] = area, s[1].y = (short)(pic.y + pic.h), s[1].h = (short)(area.y + area.h - s[1].y);
+		s[2] = pic, s[2].x = area.x, s[2].w = (short)(pic.x - area.x);
+		s[3] = pic, s[3].x = (short)(pic.x + pic.w), s[3].w = (short)(area.x + area.w - s[3].x);
+		for (i = 0; i < 4; i++) {
+			GRECT k = c;
+			if (s[i].w > 0 && s[i].h > 0 && rc_intersect(&s[i], &k))
+				fill(&k, 1);
+		}
+	}
+	copy_rect(&c);
+}
+
+/* ---- colours ---- */
+
+static const short inv4[16] = { 0, 2, 3, 6, 4, 7, 5, 8, 9, 10, 11, 14, 12, 15, 13, 1 };	/* hardware -> VDI pen */
+static const short inv2[4] = { 0, 2, 3, 1 };
+
+static short pen_of(int hw)
+{
+	return planes == 4 ? inv4[hw & 15] : planes == 2 ? inv2[hw & 3] : (short)hw;
+}
+
+/* the stream's colours on the screen (the window on top), or the screen's back */
+void player_topped(int on)
+{
+	int i;
+	if (on && pal_n && !pal_held) {
+		if (fmt == AVS_F6) {
+			pal_held = picpens_take(vdi_h, pal_n, (const short (*)[3])pal_rgb);
+		} else if ((fmt == AVS_ST4 || fmt == AVS_ST2) && prefs_own_colours()) {
+			for (i = 0; i < pal_n && i < 16; i++) {
+				vq_color(vdi_h, pen_of(i), saved16[i]);
+				vs_color(vdi_h, pen_of(i), pal_rgb[i]);
+			}
+			pal_held = 1;
+		}
+	} else if (!on && pal_held) {
+		if (fmt == AVS_F6)
+			picpens_give(vdi_h);
+		else
+			for (i = 0; i < pal_n && i < 16; i++)
+				vs_color(vdi_h, pen_of(i), saved16[i]);
+		pal_held = 0;
+	}
+}
+
+/* ---- the request ---- */
+
+static void say(const char *what)
+{
+	char l[120];
+	snprintf(l, sizeof(l), "EVIDEO %s\n", what);
+	nf_debug(l);
+}
+
+static void close_sock(void)
+{
+	if (sock >= 0)
+		net_close(sock);
+	sock = -1;
+}
+
+static void enc(char *d, size_t n, const char *s)
+{
+	static const char hex[] = "0123456789ABCDEF";
+	size_t k = 0;
+	for (; *s && k + 4 < n; s++) {
+		unsigned char c = (unsigned char)*s;
+		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || strchr("-._~", c))
+			d[k++] = (char)c;
+		else {
+			d[k++] = '%';
+			d[k++] = hex[c >> 4];
+			d[k++] = hex[c & 15];
+		}
+	}
+	d[k] = 0;
+}
+
+/* the asked size in the screen's pixels: the setting, else 320x200 in
+   mono and 160x96 in colour (the network's planning rate: Auto measures
+   it from 0.4) */
+static void asked(short *w, short *h)
+{
+	static const short sw[] = { 0, 160, 240, 320, 640 }, sh[] = { 0, 96, 144, 200, 400 };
+	int s = prefs_size();
+	if (s == 0)
+		s = fmt == AVS_MONO ? 3 : 1;
+	*w = sw[s];
+	*h = sh[s];
+	if (pix_w * 2 <= pix_h)		/* (pixels half as wide: twice as many across) */
+		*w = (short)(*w * 2);
+	if (*w > desk_w - 32)
+		*w = (short)((desk_w - 32) & ~15);
+	if (*h > desk_h - 80)
+		*h = (short)(desk_h - 80);
+}
+
+static const char *fmt_name(void)
+{
+	switch (fmt) {
+	case AVS_MONO: return "mono";
+	case AVS_ST2: return "st2";
+	case AVS_ST4: return "st4";
+	case AVS_F6: return "f6";
+	case AVS_TC16: return "tc16";
+	}
+	return "";
+}
+
+static int start(void)
+{
+	static char req[1024], e[URL_MAX * 3];
+	char err[100];
+	static const short fps[] = { 1250, 625, 1000, 1250, 2500 };
+	short w, h;
+	long n, k;
+	const char *gate = prefs_gate();
+	if (!gate[0]) {
+		alert(1, "[1][Where is the Gateway?|Give its address in|Options > Settings..., Gateway.][ OK ]");
+		return 0;
+	}
+	if (!net_init()) {
+		alert(1, "[3][There is no network: start STinG|or MiNTnet first.][ OK ]");
+		return 0;
+	}
+	asked(&w, &h);
+	enc(e, sizeof(e), url);
+	n = snprintf(req, sizeof(req), "GET /play?url=%s&fmt=%s&w=%d&h=%d&fps=%d&at=%lu&par=%d", e, fmt_name(), w, h,
+		     fps[prefs_fps()], at_ms / 1000, (int)(100L * pix_w / pix_h));
+	if (prefs_colours() == COL_GREY)
+		n += snprintf(req + n, sizeof(req) - (size_t)n, "&col=grey");
+	else if (prefs_colours() == COL_BW)
+		n += snprintf(req + n, sizeof(req) - (size_t)n, "&col=bw");
+	if ((fmt == AVS_ST4 || fmt == AVS_ST2) && !prefs_own_colours()) {
+		/* the screen's colours, for the Gateway to dither to */
+		int i, np = fmt == AVS_ST4 ? 16 : 4;
+		n += snprintf(req + n, sizeof(req) - (size_t)n, "&pal=");
+		for (i = 0; i < np; i++) {
+			short c[3];
+			vq_color(vdi_h, pen_of(i), c);
+			n += snprintf(req + n, sizeof(req) - (size_t)n, "%02x%02x%02x", c[0] * 255 / 1000, c[1] * 255 / 1000,
+				      c[2] * 255 / 1000);
+		}
+	}
+	n += snprintf(req + n, sizeof(req) - (size_t)n, " HTTP/1.0\r\nHost: %s\r\n\r\n", gate);
+	state = PS_CONNECTING;
+	strip_update(STRIP_ALL);
+	status("Connecting to the Gateway...");
+	conn_stop = 0;
+	busy_bee(1);
+	sock = net_open(gate, prefs_port(), err, sizeof(err));
+	busy_bee(0);
+	if (sock < 0) {
+		state = PS_IDLE;
+		strip_update(STRIP_ALL);
+		status(!strcmp(err, "stopped") ? "Stopped." : "The Gateway doesn't answer.");
+		if (strcmp(err, "stopped"))
+			alert(1, "[1][The Gateway doesn't answer:|%.40s.|Is it on, with its video service?][ OK ]", err);
+		return 0;
+	}
+	for (k = 0; k < n;) {
+		long s = net_write(sock, req + k, n - k);
+		if (s < 0) {
+			close_sock();
+			state = PS_IDLE;
+			status("The Gateway closed the connection.");
+			return 0;
+		}
+		k += s;
+		if (!s && pf_idle)
+			pf_idle();
+	}
+	rd = wr = 0;
+	got_header = 0;
+	have_head = 0;
+	any_frame = ended = 0;
+	last_pts = 0;
+	state = PS_WAITING;
+	status("The Gateway is fetching the video...");
+	say("request sent");
+	return 1;
+}
+
+void player_play(const char *u, unsigned long from)
+{
+	player_stop();
+	if (!fmt) {
+		alert(1, "[1][EVideo plays on screens of 2, 4,|16 or 256 colours, true colour|and monochrome.][ OK ]");
+		return;
+	}
+	if (!ring) {
+		alert(1, "[3][EVideo: not enough memory|for the video.][ OK ]");
+		return;
+	}
+	snprintf(url, sizeof(url), "%s", u);
+	at_ms = from;
+	start();
+}
+
+void player_open_dialog(void)
+{
+	char u[URL_MAX];
+	if (!url_dialog(u, sizeof(u)))
+		return;
+	prefs_set_last(u);
+	player_play(u, 0);
+}
+
+void player_stop(void)
+{
+	close_sock();
+	if (state != PS_IDLE && state != PS_ENDED) {
+		state = PS_IDLE;
+		status("Stopped.");
+		strip_update(STRIP_ALL);
+	}
+}
+
+void player_pause(void)
+{
+	unsigned long now = tos_ms();
+	if (state == PS_PLAYING) {
+		state = PS_PAUSED;
+		paused_at = now;
+		status("Paused.");
+	} else if (state == PS_PAUSED) {
+		state = PS_PLAYING;
+		base += now - paused_at;
+	} else if ((state == PS_IDLE || state == PS_ENDED) && url[0])
+		player_play(url, state == PS_ENDED ? 0 : player_pos_ms());
+	else if (state == PS_IDLE && prefs_last()[0])
+		player_play(prefs_last(), 0);
+	strip_update(STRIP_PLAY);
+}
+
+void player_seek(unsigned long ms)
+{
+	if (!url[0] || state == PS_CONNECTING)
+		return;
+	if (player_len_ms() && ms > player_len_ms())
+		ms = player_len_ms() - 1000;
+	player_play(url, ms);
+}
+
+void player_skip(int seconds)
+{
+	long t = (long)player_pos_ms() + seconds * 1000L;
+	if (state < PS_WAITING)
+		return;
+	player_seek(t < 0 ? 0 : (unsigned long)t);
+}
+
+/* ---- the stream ---- */
+
+static void fail(const char *why)
+{
+	close_sock();
+	state = PS_IDLE;
+	strip_update(STRIP_ALL);
+	status(why);
+	alert(1, "[1][%.120s][ OK ]", why);
+}
+
+static int got_head(const AVS_PKT *p)
+{
+	const char *why;
+	long need;
+	if (avs_head(p, &head, &why)) {
+		fail(why);
+		return 0;
+	}
+	if (head.format != fmt) {
+		fail("The Gateway sent another picture format than asked for.");
+		return 0;
+	}
+	need = (long)(head.w / 16) * gbs * head.h;
+	free(off);
+	off_stride = (long)(head.w / 16) * gbs;
+	off = malloc((size_t)need);
+	if (!off) {
+		fail("Not enough memory for the picture.");
+		return 0;
+	}
+	/* the picture as the Gateway thinks the Atari has it: all zeros (f6:
+	   pens 192, planes 6 and 7 set) */
+	memset(off, 0, (size_t)need);
+	if (fmt == AVS_F6) {
+		long i;
+		for (i = 12; i < need; i += 16)
+			off[i] = off[i + 1] = off[i + 2] = off[i + 3] = 0xff;
+	}
+	have_head = 1;
+	main_title(head.title);
+	main_resize();
+	main_redraw(0);
+	return 1;
+}
+
+static void got_palette(const AVS_PKT *p)
+{
+	int first, count, i;
+	const unsigned char *rgb;
+	if (avs_palette(p, &first, &count, &rgb))
+		return;
+	pal_first = (short)first;
+	pal_n = (short)(count > 64 ? 64 : count);
+	for (i = 0; i < pal_n; i++) {
+		pal_rgb[i][0] = (short)((rgb[i * 3] * 1000L + 127) / 255);
+		pal_rgb[i][1] = (short)((rgb[i * 3 + 1] * 1000L + 127) / 255);
+		pal_rgb[i][2] = (short)((rgb[i * 3 + 2] * 1000L + 127) / 255);
+	}
+	if (pal_held) {
+		player_topped(0);
+	}
+	{
+		short top, d;
+		wind_get(0, WF_TOP, &top, &d, &d, &d);
+		if (top == main_window())
+			player_topped(1);
+	}
+}
+
+/* a checked frame: into the picture off the screen, and into the screen */
+static void show(const AVS_PKT *p)
+{
+	const unsigned char *src = p->body + 4;
+	short mx, my, d;
+	if (fmt == AVS_F6)
+		avs_apply6(p, &head, off, off_stride);
+	else
+		vid_frame(src, off, off_stride, head.w / 16, shift);
+	if (main_whole(&pic)) {
+		unsigned char *scr = Logbase() + (long)pic.y * bytes_line() + (long)(pic.x / 16) * gbs;
+		int hide;
+		graf_mkstate(&mx, &my, &d, &d);
+		hide = mx >= pic.x - 16 && mx < pic.x + pic.w && my >= pic.y - 16 && my < pic.y + pic.h;
+		wind_update(BEG_UPDATE);
+		if (hide)
+			graf_mouse(M_OFF, 0);
+		if (fmt == AVS_F6)
+			avs_apply6(p, &head, scr, bytes_line());
+		else
+			vid_frame(src, scr, bytes_line(), head.w / 16, shift);
+		if (hide)
+			graf_mouse(M_ON, 0);
+		wind_update(END_UPDATE);
+	} else
+		main_redraw(&pic);
+}
+
+static void second(void)
+{
+	char s[80];
+	unsigned long t = player_pos_ms() / 1000, l = player_len_ms() / 1000;
+	if (l)
+		snprintf(s, sizeof(s), "Playing: %lu:%02lu of %lu:%02lu", t / 60, t % 60, l / 60, l % 60);
+	else
+		snprintf(s, sizeof(s), "Playing: %lu:%02lu", t / 60, t % 60);
+	status(s);
+	strip_update(STRIP_TIME);
+}
+
+/* the packets whole in the ring, as far as their time has come */
+static void packets(void)
+{
+	unsigned long now = tos_ms();
+	while (rd < wr) {
+		AVS_PKT p;
+		long k = avs_next(ring + rd, (unsigned long)(wr - rd), (unsigned long)cap - 16, &p);
+		if (k < 0) {
+			fail("The video's stream is damaged.");
+			return;
+		}
+		if (k == 0)
+			break;
+		if (!have_head) {
+			if (!got_head(&p))
+				return;
+		} else if (p.type == 'P')
+			got_palette(&p);
+		else if (p.type == 'W') {
+			if (state == PS_WAITING && p.len > 2) {
+				char t[60];
+				unsigned long i;
+				for (i = 2; i < p.len && i - 2 < sizeof(t) - 1 && p.body[i]; i++)
+					t[i - 2] = (char)p.body[i];
+				t[i - 2] = 0;
+				status(t);
+			}
+		} else if (p.type == 'V') {
+			unsigned long ms;
+			if (avs_check_frame(&p, &head, &ms)) {
+				fail("The video's stream is damaged.");
+				return;
+			}
+			if (!any_frame) {
+				base = now - ms;
+				any_frame = 1;
+				state = PS_PLAYING;
+				strip_update(STRIP_ALL);
+				last_second = 0;
+			}
+			if (ms > now - base)
+				break;		/* (not its time yet) */
+			show(&p);
+			last_pts = ms;
+		} else if (p.type == 'E') {
+			char t[100];
+			int st = avs_end(&p, t, sizeof(t));
+			close_sock();
+			ended = 1;
+			state = PS_ENDED;
+			strip_update(STRIP_ALL);
+			status(st ? t : "The end.");
+			if (st)
+				alert(1, "[1][%.100s][ OK ]", t);
+			say(st ? "failed" : "ended");
+		}
+		rd += k;
+	}
+	if (rd == wr)
+		rd = wr = 0;
+	else if (rd > cap / 2) {
+		memmove(ring, ring + rd, (size_t)(wr - rd));
+		wr -= rd;
+		rd = 0;
+	}
+}
+
+/* the HTTP answer's head: 200, or the service's one line why */
+static int header(void)
+{
+	long i;
+	for (i = 3; i < wr; i++)
+		if (ring[i - 3] == '\r' && ring[i - 2] == '\n' && ring[i - 1] == '\r' && ring[i] == '\n')
+			break;
+	if (i >= wr)
+		return 0;
+	if (wr < 12 || memcmp(ring + 9, "200", 3)) {
+		/* the service's answer: "videogate: why", once the connection ends */
+		return -1;
+	}
+	memmove(ring, ring + i + 1, (size_t)(wr - i - 1));
+	wr -= i + 1;
+	rd = 0;
+	got_header = 1;
+	return 1;
+}
+
+static void refused(void)
+{
+	char why[120];
+	long i, k = 0, j;
+	for (i = 3; i < wr; i++)
+		if (ring[i - 3] == '\r' && ring[i - 2] == '\n' && ring[i - 1] == '\r' && ring[i] == '\n')
+			break;
+	for (j = i + 1; j < wr && k < (long)sizeof(why) - 1; j++) {
+		char c = (char)ring[j];
+		if (c == '\r' || c == '\n')
+			break;
+		why[k++] = c >= 32 ? c : '?';
+	}
+	why[k] = 0;
+	if (!strncmp(why, "videogate: ", 11))
+		memmove(why, why + 11, strlen(why + 11) + 1);
+	if (why[0] >= 'a' && why[0] <= 'z')
+		why[0] = (char)(why[0] - 32);
+	fail(k ? why : "The Gateway refused the video.");
+}
+
+void player_step(void)
+{
+	unsigned long now = tos_ms();
+	if (last_turn && now - last_turn > 300 && state == PS_PLAYING)
+		base += now - last_turn - 20;	/* (a menu or a dialog held the turns: the video waited) */
+	last_turn = now;
+	if (sock >= 0 && state != PS_PAUSED) {
+		int tries;
+		for (tries = 0; tries < 8 && wr < cap; tries++) {
+			long n = net_read(sock, ring + wr, cap - wr);
+			if (n > 0)
+				wr += n;
+			else {
+				if (n < 0) {
+					close_sock();
+					if (!got_header && wr) {
+						refused();
+						return;
+					}
+					if (!ended && state != PS_IDLE && rd == wr) {
+						state = PS_ENDED;
+						status(any_frame ? "The Gateway closed the connection." : "The Gateway closed the connection.");
+						strip_update(STRIP_ALL);
+						return;
+					}
+				}
+				break;
+			}
+		}
+		if (!got_header) {
+			int h = header();
+			if (h < 0) {
+				/* wait for the whole answer */
+				return;
+			}
+			if (!h)
+				return;
+		}
+	}
+	if (got_header && (state == PS_WAITING || state == PS_PLAYING || (state == PS_ENDED && rd < wr)))
+		packets();
+	if (state == PS_PLAYING) {
+		/* nothing more come and the frame's time past: the clock waits for the Gateway */
+		if (rd == wr && sock >= 0 && now - base > last_pts + 500)
+			base = now - last_pts - 500;
+		if (now - last_second >= 1000) {
+			last_second = now;
+			second();
+		}
+	}
+}
+
+unsigned long player_wait(void)
+{
+	if (state == PS_PLAYING || state == PS_WAITING || (sock >= 0 && state != PS_PAUSED))
+		return 10;
+	return 1000;
+}
