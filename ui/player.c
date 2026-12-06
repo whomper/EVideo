@@ -6,12 +6,18 @@
  * The request goes to videogate as one HTTP/1.0 GET; what comes back is
  * read without waiting (net_read) into a ring at every turn of events,
  * the packets taken out of it whole (avs.c checks each before it is
- * used), and each frame applied at its time: always to the picture kept
+ * used) and kept in memory (vidcache.c, its time made the video's own),
+ * and each frame played from there at its time: always to the picture kept
  * off the screen (in the screen's own format, so a redraw is one copy and
  * never asks the Gateway again), and straight into the screen as well
  * when the window is on top with the picture whole (common's vid_frame and vid_frame6:
  * the copy alone). The clock is the 200 Hz one until the sound comes
  * (0.3).
+ *
+ * A jump to a place still in memory plays from there at once: the
+ * picture kept last before it, and the frames after it applied unseen up
+ * to the place (decided 6 Dec 2026, DESIGN.md 4); elsewhere a new
+ * request, the picture on the screen until the new one comes.
  *
  * Colours: on 256 colours the picture takes the family's picture pens
  * 192-255 while its window is on top (picpens.c, guidelines 5.2); on 16
@@ -36,6 +42,8 @@
 #include "urldlg.h"
 #include "bgwork.h"
 #include "evlog.h"
+#include "vidcache.h"
+#include "bigbuf.h"
 
 #define Logbase() ((unsigned char *)trap14_w(3))
 #define RING_MIN (96L << 10)
@@ -65,6 +73,11 @@ static long off_stride;
 static unsigned long base, last_pts, paused_at, last_turn, last_second;
 static int any_frame, ended;
 static long n_shown, n_late;		/* (the rigs: frames shown, and shown later than a frame's time) */
+
+static long play_pos;			/* the next packet to play, in the memory (vidcache) */
+static int seeking;			/* a jump in memory: frames applied unseen up to seek_to */
+static unsigned long seek_to;
+static long budget;			/* the memory's share for the video kept (vidcache) */
 
 static short pal_n, pal_first, pal_rgb[256][3];	/* the stream's palette (VDI's 0-1000) */
 static int pal_held;
@@ -108,6 +121,22 @@ static int fresh;			/* the stream's first frame not shown yet */
 static unsigned long turn_ms = BG_SLICE_000;	/* (see TURN_MS) */
 #define TURN_MS turn_ms
 
+/* the video's memory: a chunk of TT RAM where there is some, else ST
+   RAM (common's bigbuf), all of it or none */
+static void *cache_alloc(long n)
+{
+	long got;
+	int tt;
+	void *p = big_alloc(n, &got, &tt);
+	if (p && got < n) {
+		big_free(p);
+		return 0;
+	}
+	if (p && tt)
+		vc_set_tt(1);
+	return p;
+}
+
 void player_init(void)
 {
 	long free_ = (long)Malloc(-1L);
@@ -129,12 +158,27 @@ void player_init(void)
 	ring = malloc((size_t)cap);
 	if (!ring)
 		cap = 0;
+	/* the video kept: half the TT RAM where there is a megabyte of it,
+	   else a third of the ST RAM left; never under two chunks (a frame's
+	   whole picture fits in one) */
+	{
+		long tfree = (long)Mxalloc(-1L, 1), sfree = (long)Malloc(-1L);
+		if (tfree == -32 || tfree < 0)
+			tfree = 0;	/* (TOS 1: no Mxalloc, no TT RAM) */
+		budget = tfree >= (1L << 20) ? tfree / 2 : sfree / 3;
+		if (budget > (long)VC_CHUNKS * VC_CHUNK)
+			budget = (long)VC_CHUNKS * VC_CHUNK;
+		if (budget < 2 * VC_CHUNK)
+			budget = 2 * VC_CHUNK;
+	}
+	vc_setup(cache_alloc, big_free);
 }
 
 void player_exit(void)
 {
 	if (pal_held)
 		player_topped(0);
+	vc_free();
 	free(ring);
 	ring = 0;
 }
@@ -146,7 +190,7 @@ int player_state(void)
 
 unsigned long player_pos_ms(void)
 {
-	return at_ms + last_pts;
+	return last_pts;		/* (the video's own time: at_ms, then the frame shown) */
 }
 
 unsigned long player_len_ms(void)
@@ -366,8 +410,10 @@ static int start(void)
 	}
 	asked(&w, &h);
 	enc(e, sizeof(e), url);
-	n = snprintf(req, sizeof(req), "GET /play?url=%s&fmt=%s&w=%d&h=%d&fps=%d&at=%lu&par=%d", e, fmt_name(), w, h,
-		     fps[prefs_fps()], at_ms / 1000, (int)(100L * pix_w / pix_h));
+	n = snprintf(req, sizeof(req), "GET /play?url=%s&fmt=%s&w=%d&h=%d&fps=%d&at=%lu.%03lu&par=%d", e, fmt_name(), w,
+		     h, fps[prefs_fps()], at_ms / 1000, at_ms % 1000, (int)(100L * pix_w / pix_h));
+	if (budget >= (1L << 20))
+		n += snprintf(req + n, sizeof(req) - (size_t)n, "&ahead=10");	/* (memory for it: a reserve) */
 	if (prefs_colours() == COL_GREY)
 		n += snprintf(req + n, sizeof(req) - (size_t)n, "&col=grey");
 	else if (prefs_colours() == COL_BW)
@@ -414,9 +460,11 @@ static int start(void)
 	rd = wr = 0;
 	got_header = 0;
 	have_head = 0;
-	any_frame = ended = 0;
+	any_frame = ended = seeking = 0;
 	n_shown = n_late = 0;
-	last_pts = 0;
+	last_pts = at_ms;
+	vc_reset(budget, at_ms);	/* (a new stream: what was kept goes) */
+	play_pos = 0;
 	state = PS_WAITING;
 	status("The Gateway is fetching the video...");
 	{
@@ -444,7 +492,7 @@ void player_play(const char *u, unsigned long from)
 		total_ms = 0;		/* (another video: its length not known yet) */
 	snprintf(url, sizeof(url), "%s", u);
 	at_ms = from;
-	last_pts = 0;		/* (the position shown from the jump's own while it connects) */
+	last_pts = from;	/* (the position shown from the jump's own while it connects) */
 	start();
 }
 
@@ -478,10 +526,53 @@ void player_pause(void)
 		state = PS_PLAYING;
 		base += now - paused_at;
 	} else if ((state == PS_IDLE || state == PS_ENDED) && url[0])
-		player_play(url, state == PS_ENDED ? 0 : player_pos_ms());
+		player_seek(state == PS_ENDED ? 0 : player_pos_ms());	/* (from memory where it is there) */
 	else if (state == PS_IDLE && prefs_last()[0])
 		player_play(prefs_last(), 0);
 	strip_update(STRIP_PLAY);
+}
+
+/* the picture as the Gateway's stream starts it: all zeros (f6: pens 192,
+   planes 6 and 7 set) */
+static void blank_off(void)
+{
+	memset(off, 0, (size_t)off_need);
+	if (fmt == AVS_F6) {
+		long i;
+		for (i = 12; i < off_need; i += 16)
+			off[i] = off[i + 1] = off[i + 2] = off[i + 3] = 0xff;
+	}
+}
+
+/* a jump in memory: the picture kept before ms, then the frames up to it
+   unseen (packets()); 0 when ms isn't kept */
+static int seek_kept(unsigned long ms)
+{
+	long pos;
+	unsigned long at;
+	const unsigned char *pic;
+	if (!have_head || !off || vc_find(ms, &pos, &at, &pic))
+		return 0;
+	if (pic)
+		memcpy(off, pic, (size_t)off_need);
+	else
+		blank_off();
+	play_pos = pos;
+	vc_playing(pos);
+	seek_to = ms;
+	seeking = 1;
+	last_pts = ms;
+	any_frame = ended = 0;
+	fresh = 1;		/* (the picture whole on the screen with the first frame) */
+	state = PS_PLAYING;
+	strip_update(STRIP_ALL);
+	{
+		char l[60];
+		snprintf(l, sizeof(l), "jump in memory to %lu.%lu s (from %lu.%lu s)", ms / 1000, ms % 1000 / 100,
+			 at / 1000, at % 1000 / 100);
+		say(l);
+	}
+	return 1;
 }
 
 void player_seek(unsigned long ms)
@@ -490,6 +581,8 @@ void player_seek(unsigned long ms)
 		return;
 	if (total_ms && ms + 1000 > total_ms)
 		ms = total_ms > 1000 ? total_ms - 1000 : 0;
+	if (seek_kept(ms))
+		return;
 	player_play(url, ms);
 }
 
@@ -550,14 +643,7 @@ static int got_head(const AVS_PKT *p)
 	}
 	off_stride = (long)(head.w / 16) * gbs;
 	fresh = 1;
-	/* the picture as the Gateway thinks the Atari has it: all zeros (f6:
-	   pens 192, planes 6 and 7 set) */
-	memset(off, 0, (size_t)need);
-	if (fmt == AVS_F6) {
-		long i;
-		for (i = 12; i < need; i += 16)
-			off[i] = off[i + 1] = off[i + 2] = off[i + 3] = 0xff;
-	}
+	blank_off();		/* (the picture as the Gateway thinks the Atari has it) */
 	have_head = 1;
 	if (head.duration_ms)
 		total_ms = at_ms + head.duration_ms;
@@ -640,23 +726,29 @@ static void second(void)
 	strip_update(STRIP_TIME);
 }
 
-/* the packets whole in the ring, as far as their time has come */
-static int packets(int did)
+static unsigned long be32(const unsigned char *b)
 {
-	unsigned long now = tos_ms();
-	int shown = 0;
+	return (unsigned long)b[0] << 24 | (unsigned long)b[1] << 16 | (unsigned long)b[2] << 8 | b[3];
+}
+
+/* the packets whole in the ring, taken: the head, the palette and the
+   Gateway's words used at once; each frame checked, its time made the
+   video's own, and kept with the end in memory (vidcache) to be played.
+   Stops where memory has no room yet: the ring fills, and the reads wait */
+static void take(void)
+{
 	while (rd < wr) {
 		AVS_PKT p;
 		long k = avs_next(ring + rd, (unsigned long)(wr - rd), (unsigned long)cap - 16, &p);
 		if (k < 0) {
 			fail("The video's stream is damaged.");
-			return shown;
+			return;
 		}
 		if (k == 0)
 			break;
 		if (!have_head) {
 			if (!got_head(&p))
-				return shown;
+				return;
 		} else if (p.type == 'P')
 			got_palette(&p);
 		else if (p.type == 'W') {
@@ -670,15 +762,80 @@ static int packets(int did)
 			}
 		} else if (p.type == 'V') {
 			unsigned long ms;
-			/* (its time first: a frame not due yet isn't checked again each turn) */
-			if (any_frame && p.len >= 4 &&
-			    ((unsigned long)p.body[0] << 24 | (unsigned long)p.body[1] << 16 |
-			     (unsigned long)p.body[2] << 8 | p.body[3]) > now - base)
-				break;
+			unsigned char *t = ring + rd + 8;
 			if (avs_check_frame(&p, &head, &ms)) {
 				fail("The video's stream is damaged.");
-				return shown;
+				return;
 			}
+			ms += at_ms;
+			t[0] = (unsigned char)(ms >> 24), t[1] = (unsigned char)(ms >> 16);
+			t[2] = (unsigned char)(ms >> 8), t[3] = (unsigned char)ms;
+			if (vc_put(ring + rd, k, ms))
+				break;		/* (no room yet: the frames played first) */
+		} else if (p.type == 'E') {
+			if (vc_put(ring + rd, k, VC_NONE))
+				break;
+			vc_ended();
+		}
+		rd += k;
+		if (tos_ms() - turn_t0 >= TURN_MS)
+			break;
+	}
+	if (rd == wr)
+		rd = wr = 0;
+	else if (rd > cap / 2) {
+		memmove(ring, ring + rd, (size_t)(wr - rd));
+		wr -= rd;
+		rd = 0;
+	}
+}
+
+/* a jump in memory: the frames from the picture kept up to the place,
+   applied to the picture off the screen unseen, as many as fit in the
+   turn. 1 while there are more */
+static int replay(void)
+{
+	while (seeking) {
+		const unsigned char *b;
+		AVS_PKT p;
+		long n = vc_get(play_pos, &b);
+		if (n <= 0 || avs_next(b, (unsigned long)n, (unsigned long)n, &p) != n)
+			return n == 0;	/* (n 0: not come yet; else gone: played from here) */
+		if (p.type != 'V' || be32(p.body) >= seek_to) {
+			seeking = 0;	/* (the frame at the place, or the end: played as they come) */
+			break;
+		}
+		if (fmt == AVS_F6)
+			vid_frame6(p.body + 4, off, off_stride, head.w / 16);
+		else
+			vid_frame(p.body + 4, off, off_stride, head.w / 16, shift);
+		play_pos += n;
+		vc_playing(play_pos);
+		if (tos_ms() - turn_t0 >= TURN_MS)
+			return 1;
+	}
+	return 0;
+}
+
+/* the frames kept, as far as their time has come */
+static int packets(int did)
+{
+	unsigned long now = tos_ms();
+	int shown = 0;
+	if (seeking && replay())
+		return 1;
+	for (;;) {
+		const unsigned char *b;
+		AVS_PKT p;
+		long n = vc_get(play_pos, &b);
+		if (n == 0)
+			break;
+		if (n < 0 || avs_next(b, (unsigned long)n, (unsigned long)n, &p) != n) {
+			fail("The video kept in memory is damaged.");
+			return shown;
+		}
+		if (p.type == 'V') {
+			unsigned long ms = be32(p.body);
 			if (!any_frame) {
 				base = now - ms;
 				any_frame = 1;
@@ -700,10 +857,18 @@ static int packets(int did)
 			shown = 1;
 			n_shown++;
 			last_pts = ms;
-		} else if (p.type == 'E') {
+			play_pos += n;
+			vc_playing(play_pos);
+			/* the picture kept each few seconds, for a jump back */
+			if (vc_snap_due(ms))
+				vc_snap(play_pos, ms, off, off_need);
+			continue;
+		}
+		play_pos += n;
+		vc_playing(play_pos);
+		if (p.type == 'E') {
 			char t[100];
 			int st = avs_end(&p, t, sizeof(t));
-			close_sock();
 			ended = 1;
 			state = PS_ENDED;
 			strip_update(STRIP_ALL);
@@ -716,15 +881,8 @@ static int packets(int did)
 				say(l);
 			}
 			say(st ? "failed" : "ended");
+			break;
 		}
-		rd += k;
-	}
-	if (rd == wr)
-		rd = wr = 0;
-	else if (rd > cap / 2) {
-		memmove(ring, ring + rd, (size_t)(wr - rd));
-		wr -= rd;
-		rd = 0;
 	}
 	return shown;
 }
@@ -810,12 +968,6 @@ static int reading(unsigned long now, int busy)
 					refused();
 					return 1;
 				}
-				if (!ended && state != PS_IDLE && rd == wr) {
-					state = PS_ENDED;
-					status(any_frame ? "The Gateway closed the connection." : "The Gateway closed the connection.");
-					strip_update(STRIP_ALL);
-					return 1;
-				}
 			}
 			break;
 		}
@@ -826,6 +978,7 @@ static int reading(unsigned long now, int busy)
 void player_step(void)
 {
 	unsigned long now = tos_ms();
+	/* (paused: no reads; the Gateway's clock waits for an Atari that doesn't read) */
 	int busy = 0, owed = skipped, net = sock >= 0 && state != PS_PAUSED;
 	turn_t0 = now;
 	if (last_turn && now - last_turn > 300 && state == PS_PLAYING)
@@ -850,19 +1003,27 @@ void player_step(void)
 			return;
 		busy = 1;
 	}
-	if (got_header && (state == PS_WAITING || state == PS_PLAYING || (state == PS_ENDED && rd < wr)))
+	if (got_header && rd < wr && state != PS_IDLE && state != PS_PAUSED)
+		take();
+	if (state == PS_WAITING || state == PS_PLAYING)
 		busy |= packets(busy);
 	if (net && !owed && sock >= 0 && reading(now, busy))
 		return;
-	if (sock >= 0 && state != PS_PAUSED && !got_header) {
+	if (sock >= 0 && !got_header) {
 		int h = header();
 		if (h <= 0)
 			return;		/* (h < 0: the whole answer not here yet) */
 	}
-	if (state == PS_PLAYING) {
-		/* nothing more come and the frame's time past: the clock waits for the Gateway */
-		if (rd == wr && sock >= 0 && now - base > last_pts + 500)
-			base = now - last_pts - 500;
+	if ((state == PS_PLAYING || state == PS_WAITING) && !seeking && play_pos >= vc_end() && rd == wr) {
+		if (sock >= 0) {
+			/* nothing more come and the frame's time past: the clock waits for the Gateway */
+			if (state == PS_PLAYING && now - base > last_pts + 500)
+				base = now - last_pts - 500;
+		} else if (!ended) {
+			state = PS_ENDED;
+			status("The Gateway closed the connection.");
+			strip_update(STRIP_ALL);
+		}
 	}
 }
 

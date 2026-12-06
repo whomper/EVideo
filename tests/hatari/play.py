@@ -29,11 +29,13 @@ ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDe
 ap.add_argument("work")
 ap.add_argument("machine")
 ap.add_argument("--rate", type=int, default=120000, help="the serial bridge's bytes a second")
-ap.add_argument("--secs", type=int, default=8, help="the test card's length")
+ap.add_argument("--secs", type=int, help="the test card's length (8; with --ui 40)")
 ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":95"))
 ap.add_argument("--nvdi", action="store_true", help="NVDI 5 too (the reference configuration on Falcon-4:256)")
 ap.add_argument("--ui", action="store_true", help="also: Settings' pages, Open address, pause, 10 s on, a dialog over the picture")
 a = ap.parse_args()
+if a.secs is None:
+    a.secs = 40 if a.ui else 8
 
 work = os.path.abspath(a.work)
 shutil.rmtree(work, ignore_errors=True)
@@ -70,6 +72,20 @@ def away():
     """the pointer to the screen's bottom right corner (not the menu bar: TOS drops a menu under it)"""
     g = dict(l.split("=") for l in r.xdo("getwindowgeometry", "--shell", r.win()).split())
     r.xdo("mousemove", str(int(g["X"]) + int(g["WIDTH"]) - 3), str(int(g["Y"]) + int(g["HEIGHT"]) - 3))
+
+
+def count(text):
+    return len([l for l in lines() if text in l])
+
+
+def wait_count(text, n, secs):
+    """more lines with text than n, within secs"""
+    end = time.time() + secs
+    while time.time() < end:
+        if count(text) > n:
+            return True
+        time.sleep(0.3)
+    return False
 
 
 def wait_for(text, secs):
@@ -116,10 +132,22 @@ try:
         print(r.shot("paused"))
         r.key("space")
         time.sleep(1)
-        n = len([l for l in lines() if "request sent" in l])
+        # the video kept in memory (0.4, decided 6 Dec 2026): 10 s back from 0:05 goes to the start
+        # from memory, at once, without asking the Gateway again
+        wait_for("EVIDEO status: Playing: 0:05", 60)
+        n, nm, npl = count("request sent"), count("jump in memory"), count("status: Playing")
+        r.key("Left")
+        check(wait_count("jump in memory", nm, 10) and wait_count("status: Playing", npl, 10) and
+              count("request sent") == n, "Left from 0:05: from memory, no new request, playing on")
+        time.sleep(2)
+        away()
+        print(r.shot("after-left-memory"))
+        # past what has come (20 s on): a new request
+        n = count("request sent")
         r.key("Right")
-        check(wait_for("EVIDEO status: Playing: 0:1", 60) or len([l for l in lines() if "request sent" in l]) > n,
-              "Right: 10 s on, a new request")
+        time.sleep(0.5)
+        r.key("Right")
+        check(wait_count("request sent", n, 30), "Right twice, past what has come: a new request")
         # Left, 10 s back: the picture stays on the screen while the Gateway is asked again (0.3 drew it
         # black, and the times went to 0:00), then plays on
         wait_for("EVIDEO status: Playing", 60)
@@ -147,7 +175,7 @@ try:
         check(most(pd) < 95, "Left: the picture kept on the screen while the Gateway answers "
               "(the commonest colour %d%% of it, %d%% before)" % (most(pd), most(pb)))
         check(wait_for("EVIDEO status: Playing", 60) and len([l for l in lines() if "request sent" in l]) > n,
-              "Left: 10 s back, a new request, playing again")
+              "Left: 10 s back, before what is kept: a new request, playing again")
         # a dialog over the playing picture, then closed: the picture drawn again from the copy kept off
         # the screen (the AES's WM_REDRAW), and the video goes on from where it waited
         n = len([l for l in lines() if l.startswith("EVIDEO settings")])

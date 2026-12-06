@@ -8,7 +8,8 @@
 #                   hcp: common/tools/build-hcp.sh DIR)
 #   make dist       dist/evideo-x.y.zip and evideo-x.y-firebee.zip, as on the Releases page
 #   make test       the stream's reader (src/avs.c, under ASan, against
-#                   aeravid's streams and damaged ones); the Gateway's
+#                   aeravid's streams and damaged ones); the video kept in
+#                   memory (src/vidcache.c, under ASan); the Gateway's
 #                   video service on this computer: aeravid against
 #                   vidbench's videnc.py (needs ffmpeg, numpy and Pillow)
 #                   and videogate with a stand-in yt-dlp (ffmpeg); the
@@ -37,9 +38,9 @@ LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/ata
 
 OWN     := main draw prefs urldlg strip player about evlog
 OWNA    := plat_tos
-OWNS    := avs
+OWNS    := avs vidcache
 CSRC    := util futil conn charset bidi
-CATARI  := libc tos gem crash net_tos sting vidcopy_cf
+CATARI  := libc tos gem crash net_tos sting vidcopy_cf bigbuf
 CUI     := mbar alert dialog field clip text settings dlgbuild popup click busy picpens eye av aboutbox aboutline help transport cpucheck
 OBJS    := $(O)/crt0.o $(O)/nf.o $(O)/crash_s.o $(O)/sting_s.o $(O)/vidcopy_s.o \
            $(addprefix $(O)/,$(addsuffix .o,$(OWN) $(OWNA) $(OWNS) $(CSRC) $(CATARI) $(CUI))) $(O)/gem_emu.o
@@ -128,7 +129,11 @@ $(H)/aeravid-asan: video/aeravid.c | $(H)
 $(H)/test_avs: tests/host/test_avs.c src/avs.c src/avs.h | $(H)
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -o $@ tests/host/test_avs.c src/avs.c
 
-test: $(H)/aeravid $(H)/aeravid-asan $(H)/test_avs
+$(H)/test_vidcache: tests/host/test_vidcache.c src/vidcache.c src/vidcache.h | $(H)
+	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -o $@ tests/host/test_vidcache.c src/vidcache.c
+
+test: $(H)/aeravid $(H)/aeravid-asan $(H)/test_avs $(H)/test_vidcache
+	$(H)/test_vidcache
 	python3 video/test_aeravid.py $(H)/aeravid-asan
 	python3 tests/host/test_avs.py $(H)/test_avs $(H)/aeravid
 	python3 video/test_videogate.py $(H)/aeravid
