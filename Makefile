@@ -25,12 +25,12 @@ OWNWARN := -Wextra -Wno-unused-parameter -Werror
 LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/atari/link.ld \
            -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments
 
-OWN     := main draw prefs urldlg strip player
+OWN     := main draw prefs urldlg strip player about
 OWNA    := plat_tos
 OWNS    := avs
 CSRC    := util futil conn charset bidi
 CATARI  := libc tos gem net_tos sting
-CUI     := mbar alert dialog field clip text settings dlgbuild popup click busy picpens eye av
+CUI     := mbar alert dialog field clip text settings dlgbuild popup click busy picpens eye av aboutbox aboutline
 OBJS    := $(O)/crt0.o $(O)/nf.o $(O)/sting_s.o $(O)/vidcopy_s.o \
            $(addprefix $(O)/,$(addsuffix .o,$(OWN) $(OWNA) $(OWNS) $(CSRC) $(CATARI) $(CUI))) $(O)/gem_emu.o
 HDRS    := $(wildcard src/*.h ui/*.h atari/*.h common/src/*.h common/atari/*.h common/atari/include/*.h common/ui/*.h)

@@ -24,6 +24,7 @@
 short vdi_h, cw, ch, scr_w, scr_h, desk_x, desk_y, desk_w, desk_h, planes;
 short gl_wchar, gl_hchar, ap_id;
 extern const char app_version[];
+void dlg_about(void);
 
 enum { C_ABOUT = 1, C_OPEN, C_QUIT, C_PLAY, C_STOP, C_BACK, C_ON, C_SETTINGS, C_LOG, C_GUIDE, C_KEYS };
 
@@ -229,7 +230,7 @@ static void do_cmd(int c)
 {
 	switch (c) {
 	case C_ABOUT:
-		alert(1, "[1][EVideo %s|Video through the Gateway.|AERA | Erez Yaary][ OK ]", app_version);
+		dlg_about();
 		break;
 	case C_OPEN:
 		player_open_dialog();
