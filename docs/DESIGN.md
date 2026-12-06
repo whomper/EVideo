@@ -319,8 +319,8 @@ the family's Settings dialog, changed; a throwaway copy, never released):
 - **The Performance window** (decided 6 Dec 2026): as EPlay's (its meters with a 10 s peak), in a regular view
   and a small one (one line; a click switches, and the INF keeps which), with the processor's share in EVideo's turns, the frames a second shown against the video's and
   those late, the video ready ahead (seconds, the cyan bar), and the picture's size and colours with the
-  network's rate. A mock-up from EPlay's real window comes first; its engine goes through the hub (common/ or
-  not).
+  network's rate. Its mock-up (docs/mockups/0.4-performance, from EPlay's real window) approved as shown
+  (6 Dec 2026); its engine goes to common/ui/loadwin.c, drafted from EPlay's.
 - **The video kept in memory** (decided 6 Dec 2026, in 0.4 with the Performance window and sound): the stream as
   it comes is kept, in TT RAM where there is some, with a whole picture every few seconds, so that 10 s back
   and any jump to a part already come are at once (the nearest whole picture, then the frames from it); a
