@@ -32,6 +32,7 @@ ap.add_argument("--prg", default=os.path.join(ROOT, "build", "atari-prof", "evid
 ap.add_argument("--rate", type=int, default=120000, help="the serial bridge's bytes a second")
 ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":93"))
 ap.add_argument("--nvdi", action="store_true")
+ap.add_argument("--log", action="store_true", help="Write a log on (LOG=1): evideo.log written as it goes")
 a = ap.parse_args()
 
 work = os.path.abspath(a.work)
@@ -44,7 +45,7 @@ fifo = os.path.join(work, "cmd.fifo")
 r.extra += ["--cmd-fifo", fifo]
 shutil.copy(a.prg, os.path.join(work, "evideo.prg"))
 r.put(os.path.join(work, "evideo.prg"))
-r.write("evideo.inf", "NATFEATS=1\n\nGATE=127.0.0.1\n\nGATEPORT=%d\n\nADDRESS=%s\n" % (gate.port, page))
+r.write("evideo.inf", "NATFEATS=1\n\n" + ("LOG=1\n\n" if a.log else "") + "GATE=127.0.0.1\n\nGATEPORT=%d\n\nADDRESS=%s\n" % (gate.port, page))
 
 
 def lines():
