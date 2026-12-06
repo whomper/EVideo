@@ -6,7 +6,7 @@
 #                   common/tools/elf2tos.py)
 #   make help       binary/evideo.hyp and .REF from docs/GUIDE.md (HCP=path to
 #                   hcp: common/tools/build-hcp.sh DIR)
-#   make dist       dist/: each file and evideo-x.y.zip, as on the Releases page
+#   make dist       dist/evideo-x.y.zip and evideo-x.y-firebee.zip, as on the Releases page
 #   make test       the stream's reader (src/avs.c, under ASan, against
 #                   aeravid's streams and damaged ones); the Gateway's
 #                   video service on this computer: aeravid against
@@ -100,7 +100,8 @@ fb: binary/evideofb.prg
 binary/evideofb.prg: $(O)/evideo.elf common/tools/mkfirebee.py | binary
 	python3 common/tools/mkfirebee.py --elf $(O)/evideo.elf --outdir $(B)/cf/ $@
 
-# what the Releases page has: each file, and all of them in evideo-x.y.zip;
+# what the Releases page has, and nothing else (the guidelines, 7.4: a file
+# that isn't a zip turns off EUpdate's unpacking): evideo-x.y.zip and
 # evideo-x.y-firebee.zip, the FireBee's, the same names (its evideo.prg the
 # ColdFire build)
 DIST    := binary/evideo.prg binary/evideo.hyp binary/evideo.ref
@@ -108,7 +109,6 @@ ICONS   := icons/evideo.rsc icons/evideonv.rsc icons/evideo.icn icons/evideomk.i
 dist: all fb help
 	rm -rf dist
 	mkdir -p dist/zip/icons dist/zipfb/icons
-	cp $(DIST) $(ICONS) dist/
 	cp $(DIST) dist/zip/
 	cp $(ICONS) dist/zip/icons/
 	cp binary/evideofb.prg dist/zipfb/evideo.prg
