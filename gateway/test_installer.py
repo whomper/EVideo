@@ -316,6 +316,49 @@ class RunTest(unittest.TestCase):
             pi.run("/no/such/program")
 
 
+class ImageTest(unittest.TestCase):
+    def test_nothing_started(self):
+        """while the Docker image is built (AERA_GATEWAY_IMAGE=1) no systemd
+        runs: the units are enabled, nothing is started or waited for"""
+        ran = []
+
+        def run(cmd, **kw):
+            ran.append(tuple(cmd))
+            return subprocess.CompletedProcess(cmd, 0, "", None)
+        with unittest.mock.patch.object(ag, "IMAGE", True), unittest.mock.patch.object(ag.subprocess, "run", run):
+            pi = ag.Pi()
+            pi.run("systemctl", "enable", "--now", "videogate-update.timer")
+            pi.run("systemctl", "disable", "--now", "webgate-js.socket")
+            self.assertTrue(ag.up(pi, "webgate", ["8280"]))
+            self.assertTrue(ag.Translate().memory_ok(pi))
+        self.assertEqual(ran, [("systemctl", "enable", "videogate-update.timer"),
+                               ("systemctl", "disable", "webgate-js.socket")])
+
+
+class RenameTest(unittest.TestCase):
+    def test_across_layers(self):
+        """a folder from a Docker image's layer, renamed in its container
+        (overlayfs says EXDEV): copied and removed instead"""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        os.makedirs(os.path.join(d, "a", "in"))
+        with open(os.path.join(d, "a", "in", "f"), "w") as f:
+            f.write("kept")
+        real = os.rename
+
+        def rename(a, b):
+            if os.path.isdir(a):
+                raise OSError(ag.errno.EXDEV, "Invalid cross-device link")
+            return real(a, b)
+        with unittest.mock.patch.object(ag.os, "rename", rename):
+            ag.Pi(d).rename("/a", "/b")
+            with self.assertRaises(FileNotFoundError):
+                ag.Pi(d).rename("/nowhere", "/c")
+        with open(os.path.join(d, "b", "in", "f")) as f:
+            self.assertEqual(f.read(), "kept")
+        self.assertFalse(os.path.exists(os.path.join(d, "a")))
+
+
 class WriteTest(unittest.TestCase):
     """A file with keys in it is never open to others, not even while
     it is being written."""
@@ -1055,6 +1098,16 @@ class DavFtpTest(Base):
         self.assertIsNone(self.unit("translategate"))
         self.assertEqual(self.run_ag("install", "translate", "--languages", "en"), 2)
 
+    def test_translate_in_the_image(self):
+        """the Docker image's build (AERA_GATEWAY_IMAGE=1, decided 6 Dec 2026):
+        the engine, but not the languages nor the memory of the computer
+        that builds it; those are the first start's, where it runs"""
+        self.pi.write("/proc/meminfo", "MemTotal:        1948304 kB\n")
+        with unittest.mock.patch.object(ag, "IMAGE", True):
+            self.assertEqual(self.run_ag("install", "translate"), 0, self.err)
+        self.assertEqual(self.fetched, [])
+        self.assertIn("/opt/translategate/venv/bin/python3", self.execstart("translategate"))
+
     def test_translate_too_many_languages(self):
         self.assertEqual(self.run_ag("install", "translate", "--languages", "en,he,de"), 0, self.err)
         # he 230 + de 287 + ru 336 + es 355 = 1208 MB: more than translatelangs.CAP_MB
@@ -1169,6 +1222,13 @@ class ClaudeTest(Base):
         self.assertIn("--port 8780 --allow 192.168.1.60 --allow-local --aeravid", self.execstart("videogate"))
         self.assertEqual(len(self.downloads), 2)
         self.assertEqual(len([c for c in self.pi.cmds if c[0] == "cc"]), 1)
+        # an update writes the unit again: its own lines once, whatever else is carried
+        self.pi.write(ag.unit_path("videogate"), self.unit("videogate").replace(
+            "Restart=always", "Environment=HTTPS_PROXY=http://192.168.1.2:3128\nRestart=always"))
+        self.assertEqual(self.run_ag("install", "video"), 0, self.err)
+        self.assertEqual(self.run_ag("install", "video"), 0, self.err)
+        for line in ("Environment=HOME=/var/lib/videogate", "Environment=HTTPS_PROXY=http://192.168.1.2:3128"):
+            self.assertEqual(self.unit("videogate").splitlines().count(line), 1, self.unit("videogate"))
         # remove: the service, the timer, the tools and their user
         self.assertEqual(self.run_ag("remove", "video"), 0, self.err)
         self.assertIsNone(self.unit("videogate"))
@@ -1215,6 +1275,11 @@ class ClaudeTest(Base):
             v.download(url, "file://" + os.path.join(d, "bad"), "yt-dlp_linux_aarch64", out)
         with self.assertRaises(ag.Failed):
             v.download(url, "file://" + os.path.join(d, "SUMS"), "yt-dlp_linux_armv7l", out)
+        self.assertFalse(os.path.exists(out))
+        # no network, a refused certificate: a failure of the install, said so, not a traceback
+        with self.assertRaises(ag.Failed) as e:
+            v.download(url, "file://" + os.path.join(d, "nowhere"), "yt-dlp_linux_aarch64", out)
+        self.assertIn("Couldn't download", str(e.exception))
         self.assertFalse(os.path.exists(out))
 
     def test_radio(self):
