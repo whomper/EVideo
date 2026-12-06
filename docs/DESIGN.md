@@ -321,6 +321,12 @@ the family's Settings dialog, changed; a throwaway copy, never released):
   those late, the video ready ahead (seconds, the cyan bar), and the picture's size and colours with the
   network's rate. A mock-up from EPlay's real window comes first; its engine goes through the hub (common/ or
   not).
+- **The video kept in memory** (decided 6 Dec 2026, in 0.4 with the Performance window and sound): the stream as
+  it comes is kept, in TT RAM where there is some, with a whole picture every few seconds, so that 10 s back
+  and any jump to a part already come are at once (the nearest whole picture, then the frames from it); a
+  video come whole plays as if it were on the disk. On a machine of 4 MB the last minute or two are kept,
+  and a jump before them asks the Gateway again. A jump keeps the picture on the screen and the position
+  and length shown, never a black picture and counters at 0 (a fault of 0.3).
 
 **For the hub:**
 - **Q1** Done: the sound layer is in `common/` (common 6034355, AERA-Atari 7cb2583), with its matrix test
