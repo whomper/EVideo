@@ -172,6 +172,11 @@ static void open_window(void)
 	main_title(0);
 	wind_set_str(wh, WF_INFO, " ");
 	wind_open(wh, bx, by, w, h);
+	{
+		char l[60];
+		snprintf(l, sizeof(l), "EVIDEO window %d %d %d %d\n", bx, by, w, h);
+		nf_debug(l);
+	}
 	info_set[0] = 0;
 	status(info[0] ? info + 1 : "File > Open address... to play a video.");
 	layout();
@@ -320,6 +325,11 @@ static void on_message(const short *m)
 			wind_get(wh, WF_CURRXYWH, &x, &y, &d, &d);
 			prefs_set_window(x, y);
 			layout();
+			{
+				char l[60];
+				snprintf(l, sizeof(l), "EVIDEO window %d %d moved\n", x, y);
+				nf_debug(l);
+			}
 		}
 		break;
 	case AP_TERM:

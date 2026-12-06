@@ -54,6 +54,7 @@ static long cap, rd, wr;
 static int sock = -1, got_header;
 static char url[URL_MAX];
 static unsigned long at_ms;		/* where this request started in the video */
+static unsigned long total_ms;		/* the video's length, known since its first head (0 unknown, live) */
 
 static AVS_HEAD head;
 static int have_head;
@@ -61,6 +62,7 @@ static unsigned char *off;		/* the picture off the screen, the screen's format *
 static long off_stride;
 static unsigned long base, last_pts, paused_at, last_turn, last_second;
 static int any_frame, ended;
+static long n_shown, n_late;		/* (the rigs: frames shown, and shown later than a frame's time) */
 
 static short pal_n, pal_first, pal_rgb[256][3];	/* the stream's palette (VDI's 0-1000) */
 static int pal_held;
@@ -127,7 +129,7 @@ unsigned long player_pos_ms(void)
 
 unsigned long player_len_ms(void)
 {
-	return have_head && head.duration_ms ? at_ms + head.duration_ms : 0;
+	return total_ms;
 }
 
 /* the picture's area: the picture's size, or the default before one */
@@ -390,6 +392,7 @@ static int start(void)
 	got_header = 0;
 	have_head = 0;
 	any_frame = ended = 0;
+	n_shown = n_late = 0;
 	last_pts = 0;
 	state = PS_WAITING;
 	status("The Gateway is fetching the video...");
@@ -408,6 +411,8 @@ void player_play(const char *u, unsigned long from)
 		alert(1, "[3][EVideo: not enough memory|for the video.][ OK ]");
 		return;
 	}
+	if (strcmp(url, u))
+		total_ms = 0;		/* (another video: its length not known yet) */
 	snprintf(url, sizeof(url), "%s", u);
 	at_ms = from;
 	start();
@@ -453,8 +458,8 @@ void player_seek(unsigned long ms)
 {
 	if (!url[0] || state == PS_CONNECTING)
 		return;
-	if (player_len_ms() && ms > player_len_ms())
-		ms = player_len_ms() - 1000;
+	if (total_ms && ms + 1000 > total_ms)
+		ms = total_ms > 1000 ? total_ms - 1000 : 0;
 	player_play(url, ms);
 }
 
@@ -506,6 +511,8 @@ static int got_head(const AVS_PKT *p)
 			off[i] = off[i + 1] = off[i + 2] = off[i + 3] = 0xff;
 	}
 	have_head = 1;
+	if (head.duration_ms)
+		total_ms = at_ms + head.duration_ms;
 	main_title(head.title);
 	main_resize();
 	main_redraw(0);
@@ -618,7 +625,10 @@ static void packets(void)
 			}
 			if (ms > now - base)
 				break;		/* (not its time yet) */
+			if (now - base > ms + 80)
+				n_late++;
 			show(&p);
+			n_shown++;
 			last_pts = ms;
 		} else if (p.type == 'E') {
 			char t[100];
@@ -630,6 +640,11 @@ static void packets(void)
 			status(st ? t : "The end.");
 			if (st)
 				alert(1, "[1][%.100s][ OK ]", t);
+			{
+				char l[80];
+				snprintf(l, sizeof(l), "frames shown %ld, late %ld", n_shown, n_late);
+				say(l);
+			}
 			say(st ? "failed" : "ended");
 		}
 		rd += k;

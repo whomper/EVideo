@@ -169,15 +169,33 @@ static int in(const GRECT *b, short x, short y)
 	return x >= b->x && x < b->x + b->w && y >= b->y && y < b->y + b->h;
 }
 
+/* the button let go: where the pointer is then (selected on press, done on release: guidelines 5.8) */
+static void release(short *x, short *y)
+{
+	short b = 1, k;
+	while (b & 1) {
+		graf_mkstate(x, y, &b, &k);
+		if (b & 1)
+			evnt_timer_(20);
+	}
+}
+
 void strip_click(short x, short y)
 {
-	if (in(&b_play, x, y))
+	const GRECT *hit = in(&b_play, x, y) ? &b_play : in(&b_back, x, y) ? &b_back : in(&b_on, x, y) ? &b_on :
+			   in(&w_bar, x, y) ? &w_bar : 0;
+	if (!hit)
+		return;
+	release(&x, &y);
+	if (!in(hit, x, y))
+		return;			/* (let go elsewhere: nothing) */
+	if (hit == &b_play)
 		player_pause();
-	else if (in(&b_back, x, y))
+	else if (hit == &b_back)
 		player_skip(-10);
-	else if (in(&b_on, x, y))
+	else if (hit == &b_on)
 		player_skip(10);
-	else if (in(&w_bar, x, y) && player_len_ms()) {
+	else if (player_len_ms()) {
 		unsigned long len = player_len_ms();
 		player_seek((unsigned long)((long)(x - w_bar.x) * (long)(len / 100) / (w_bar.w ? w_bar.w : 1)) * 100);
 	}

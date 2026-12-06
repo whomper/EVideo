@@ -35,7 +35,7 @@ ap.add_argument("machine")
 ap.add_argument("--rate", type=int, default=120000, help="the serial bridge's bytes a second")
 ap.add_argument("--secs", type=int, default=8, help="the test card's length")
 ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":95"))
-ap.add_argument("--keep", action="store_true", help="the work folder left for a look")
+ap.add_argument("--ui", action="store_true", help="also: Settings' pages, Open address, pause, 10 s on, a dialog over the picture")
 a = ap.parse_args()
 
 work = os.path.abspath(a.work)
@@ -63,6 +63,8 @@ gate = tv.Gate(gw, ["--allow-local"])
 
 r = speed.Rig(os.path.join(work, "atari"), a.machine, display=a.display)
 r.extra += r.m.network(a.rate)
+fifo = os.path.join(work, "cmd.fifo")
+r.extra += ["--cmd-fifo", fifo]
 r.put(os.path.join(ROOT, "binary", "EVIDEO.PRG"))
 r.write("EVIDEO.INF", "NATFEATS=1\n\nGATE=127.0.0.1\n\nGATEPORT=%d\n\nADDRESS=%s\n" % (gate.port, page))
 failed = 0
@@ -76,6 +78,13 @@ def check(ok, what):
 
 def lines():
     return [l for l in r.console().splitlines() if l.startswith("EVIDEO")]
+
+
+def undo():
+    """the ST's Undo key (Cancel; in a field Esc empties it: guidelines 3.5), through Hatari's command FIFO"""
+    with open(fifo, "w") as f:
+        f.write("hatari-event keypress 0x61\n")
+    time.sleep(2)
 
 
 def away():
@@ -96,18 +105,63 @@ def wait_for(text, secs):
 try:
     r.start("C:\\EVIDEO.PRG", ready="EVIDEO ready", boot=180)
     desc = r.describe()
+    if a.ui:
+        away()
+        r.still(most=10)
+        print(r.shot("idle"))
+        r.key("ctrl+comma")
+        check(wait_for("EVIDEO settings", 30), "Settings opened")
+        time.sleep(2)
+        print(r.shot("settings-picture"))
+        x, y, w, h = [int(v) for v in [l for l in lines() if l.startswith("EVIDEO settings")][-1].split()[2:6]]
+        cwp, chp = 8, (16 if r.m.screen not in ("med", "low") else 8)
+        r.click(x + 3 * cwp, y + 4 * chp + chp // 2 + chp // 2)
+        time.sleep(2)
+        away()
+        print(r.shot("settings-gateway"))
+        undo()
+        r.key("ctrl+shift+o")
+        time.sleep(3)
+        print(r.shot("open-address"))
+        undo()
     r.key("space")
     check(wait_for("request sent", 60), "the request went to the Gateway")
     check(wait_for("EVIDEO status: Playing", 120), "frames came and play")
     time.sleep(2)
     away()
     print(r.shot("playing"))
+    if a.ui:
+        r.key("space")
+        check(wait_for("EVIDEO status: Paused", 20), "Space pauses")
+        time.sleep(1)
+        print(r.shot("paused"))
+        r.key("space")
+        time.sleep(1)
+        n = len([l for l in lines() if "request sent" in l])
+        r.key("Right")
+        check(wait_for("EVIDEO status: Playing: 0:1", 60) or len([l for l in lines() if "request sent" in l]) > n,
+              "Right: 10 s on, a new request")
+        # a dialog over the playing picture, then closed: the picture drawn again from the copy kept off
+        # the screen (the AES's WM_REDRAW), and the video goes on from where it waited
+        n = len([l for l in lines() if l.startswith("EVIDEO settings")])
+        r.key("ctrl+comma")
+        end = time.time() + 20
+        while time.time() < end and len([l for l in lines() if l.startswith("EVIDEO settings")]) <= n:
+            time.sleep(0.5)
+        check(len([l for l in lines() if l.startswith("EVIDEO settings")]) > n, "Settings over the playing video")
+        time.sleep(2)
+        undo()
+        time.sleep(2)
+        away()
+        print(r.shot("redrawn"))
     ended = wait_for("EVIDEO ended", a.secs * 6 + 60)
     check(ended, "it played to the end")
     time.sleep(2)
     print(r.shot("ended"))
     st = [l for l in lines() if l.startswith("EVIDEO status")]
     check(not any("damaged" in l or "doesn't" in l for l in lines()), "no frame refused, no error")
+    fl = [l for l in lines() if "frames shown" in l]
+    print("  " + (fl[-1] if fl else "no frame count"))
     print("  " + " | ".join(st[-4:]))
     r.key("ctrl+q")
     check(wait_for("EVIDEO done", 30), "quit")

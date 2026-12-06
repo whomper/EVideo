@@ -304,6 +304,16 @@ static int check(SETTINGS *s, void *user)
 	return 0;
 }
 
+/* (the rigs: where the dialog is, to click its pages) */
+static void drawn(OBJECT *tree, short band)
+{
+	char l[60];
+	(void)band;
+	snprintf(l, sizeof(l), "EVIDEO settings %d %d %d %d\n", tree[0].ob_x, tree[0].ob_y, tree[0].ob_width,
+		 tree[0].ob_height);
+	nf_debug(l);
+}
+
 void prefs_dialog(void)
 {
 	static const SET_PAGE pages[] = { { "Picture", page_picture }, { "Gateway", page_gateway } };
@@ -316,6 +326,7 @@ void prefs_dialog(void)
 	d.npages = 2;
 	d.height = 14;
 	d.check = check;
+	settings_drawn = drawn;
 	if (!settings_dialog(&d))
 		return;
 	if (!o.port[0])
