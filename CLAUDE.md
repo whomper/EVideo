@@ -50,6 +50,10 @@ These come from AERA-Atari's repo template and are the same in every app's CLAUD
   out on its own at once, with only that fix. Nothing known is left in a queue behind a release: a
   candidate takes every known fault and pending item this session can finish within a few days, and its
   message to the hub lists what was left out and why (the hub checks that list before its go).
+- **A feature ships whole** (decided 6 Dec 2026; guidelines 1.2): a body of work is never split across
+  releases to get part of it out sooner, and no session proposes such a split. A feature goes out complete,
+  with the fixes made meanwhile, in one release; only a data-loss, security or crash fault still goes out on
+  its own.
 - **Releases go out without asking the owner** (decided 23 Oct 2026; guidelines 1.2). Release when
   a body of work on `main` is ready:
   - this repo's checks pass;
