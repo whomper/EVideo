@@ -14,20 +14,16 @@ MACHINE as machines.py names it (ST:mono, Falcon-4:256, Falcon-4:16, TT:ttmed ..
 Exit 1 when it didn't play to the end, or a frame was refused.
 """
 import argparse
-import json
 import os
 import shutil
-import stat
-import subprocess
 import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..", "..")
 sys.path.insert(0, os.path.join(ROOT, "common", "tests", "speed"))
-sys.path.insert(0, os.path.join(ROOT, "video"))
 import speed  # noqa: E402
-import test_videogate as tv  # noqa: E402
+import card  # noqa: E402
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("work")
@@ -41,26 +37,8 @@ a = ap.parse_args()
 
 work = os.path.abspath(a.work)
 shutil.rmtree(work, ignore_errors=True)
+gate, page, srv = card.gateway(work, a.secs)
 gw = os.path.join(work, "gate")
-www = os.path.join(gw, "www")
-os.makedirs(www)
-clip = os.path.join(www, "card.mkv")
-subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
-                "testsrc2=size=640x360:rate=25:duration=%d" % a.secs, "-c:v", "ffv1", clip], check=True)
-srv, wport = tv.serve(www)
-page = "http://127.0.0.1:%d/watch?v=card" % wport
-known = {page: {"title": "Test card", "channel": "AERA", "duration": a.secs, "width": 640, "height": 360,
-                "fps": 25, "is_live": False, "url": "http://127.0.0.1:%d/card.mkv" % wport}}
-with open(os.path.join(gw, "known.json"), "w") as f:
-    json.dump(known, f)
-yt = os.path.join(gw, "yt-dlp")
-with open(yt, "w") as f:
-    f.write(tv.STANDIN % os.path.join(gw, "known.json"))
-os.chmod(yt, os.stat(yt).st_mode | stat.S_IEXEC)
-aeravid = os.path.join(ROOT, "build", "host", "aeravid")
-subprocess.run(["make", "-s", "-C", ROOT, "build/host/aeravid"], check=True)
-tv.AERAVID = aeravid
-gate = tv.Gate(gw, ["--allow-local"])
 
 r = speed.Rig(os.path.join(work, "atari"), a.machine, nvdi=a.nvdi, display=a.display)
 r.extra += r.m.network(a.rate)

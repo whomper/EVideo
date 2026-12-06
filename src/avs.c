@@ -111,7 +111,8 @@ int avs_palette(const AVS_PKT *p, int *first, int *count, const unsigned char **
 int avs_check_frame(const AVS_PKT *p, const AVS_HEAD *h, unsigned long *ms)
 {
 	const unsigned char *b = p->body;
-	unsigned long at = 6, pos = 0, total = (unsigned long)h->upr * (unsigned long)h->h;
+	unsigned long at = 6, pos = 0, total = (unsigned long)h->upr * (unsigned long)h->h, col = 0;
+	unsigned long upr = h->upr;
 	unsigned runs, i;
 	if (p->type != 'V' || p->len < 6)
 		return -1;
@@ -125,13 +126,19 @@ int avs_check_frame(const AVS_PKT *p, const AVS_HEAD *h, unsigned long *ms)
 		cnt = be16(b + at + 2);
 		pos += skip;
 		/* (inside the picture, and inside its row: vid_frame copies a run
-		   along one line of the screen) */
-		if (cnt == 0 || pos >= total || cnt > (unsigned long)h->upr - pos % (unsigned long)h->upr)
+		   along one line of the screen. The column kept as it goes, rows
+		   taken off one at a time: a division a run is the 68000's
+		   slowest, 25 ms a turn on an ST) */
+		col += skip;
+		while (col >= upr && pos < total)
+			col -= upr;
+		if (cnt == 0 || pos >= total || cnt > upr - col)
 			return -1;
 		at += 4 + cnt * (unsigned long)h->gbytes;
 		if (at > p->len)
 			return -1;
 		pos += cnt;
+		col += cnt;
 	}
 	/* the packet may be one byte longer than its runs (made even); no more */
 	return at == p->len || at + 1 == p->len ? 0 : -1;

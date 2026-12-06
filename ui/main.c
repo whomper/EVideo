@@ -17,6 +17,7 @@
 #include "iconify.h"
 #include "player.h"
 #include "strip.h"
+#include "crash.h"
 #include "prefs.h"
 #include "busy.h"
 #include "help.h"
@@ -361,8 +362,10 @@ static void on_message(const short *m)
 	}
 }
 
-/* one turn of events: the player's own between them (its frames, the network) */
-static void turn(unsigned long wait)
+/* one turn of events: the player's own between them (its frames, the
+   network); 1 when an event came, whose turn it then is alone (a key's
+   answer not held up by a frame: the guidelines' Speed) */
+static int turn(unsigned long wait)
 {
 	short m[8];
 	AEVENT e;
@@ -373,6 +376,16 @@ static void turn(unsigned long wait)
 		on_key(&e);
 	if ((e.which & MU_BUTTON) && wh > 0 && wind_find(e.mx, e.my) == wh)
 		strip_click(e.mx, e.my);
+	return (e.which & (MU_KEYBD | MU_MESAG | MU_BUTTON)) != 0;
+}
+
+/* a crash: the screen's colours given back before EVideo goes (the
+   video's pens, the strip's in true colour: guidelines 5.2) */
+static void crash_quit(const char *what)
+{
+	(void)what;
+	player_topped(0);
+	strip_exit();
 }
 
 /* a call that waits (connecting) keeps the window drawn */
@@ -410,6 +423,8 @@ int main(void)
 	key_state_init();
 	vst_alignment(vdi_h, 0, 5);
 	text_font(vdi_h, 1, cw, ch);
+	crash_install(app_dir(), "EVideo", app_version);
+	crash_cleanup = crash_quit;
 	wind_get(0, WF_WORKXYWH, &desk_x, &desk_y, &desk_w, &desk_h);
 	pf_idle = ev_idle;
 	if (mbar_build(&mb, bar, gl_wchar, gl_hchar, scr_w, scr_h)) {
@@ -425,13 +440,14 @@ int main(void)
 	player_init();
 	strip_init();
 	open_window();
+	crash_offer("EVideo", "in EVideo's folder");
 	nf_debug("EVIDEO ready\n");
-	while (!quit) {
-		turn(player_wait());
-		player_step();
-	}
+	while (!quit)
+		if (!turn(player_wait()))
+			player_step();
 	player_stop();
 	player_exit();
+	strip_exit();
 	prefs_flush();
 	if (wh > 0) {
 		wind_close(wh);

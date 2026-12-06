@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 AERA | Erez Yaary */
 /*
- * strip.h - the slim strip of controls under the picture (decided 6 Dec
- * 2026): one row of Play/Pause, 10 s back and on, the position bar with
- * its times, the volume.
+ * strip.h - the strip of controls under the picture (decided 6 Dec 2026):
+ * EPlay's controls (common's transport.c): Previous, 10 s back, Play/Pause,
+ * 10 s forward, Next, the position with its times, the volume.
  */
 #ifndef STRIP_H
 #define STRIP_H
@@ -11,9 +11,11 @@
 
 #define STRIP_PLAY 1
 #define STRIP_TIME 2
+#define STRIP_NAV 4
 #define STRIP_ALL 0xff
 
 void strip_init(void);
+void strip_exit(void);				/* the screen's pens back */
 short strip_height(void);
 short strip_min_width(void);
 void strip_layout(const GRECT *r);

@@ -34,6 +34,7 @@
 #include "strip.h"
 #include "prefs.h"
 #include "urldlg.h"
+#include "bgwork.h"
 
 #define Logbase() ((unsigned char *)trap14_w(3))
 #define RING_MIN (96L << 10)
@@ -88,9 +89,14 @@ void player_pixel(short w_um, short h_um)
 	pix_h = h_um > 0 ? h_um : 1;
 }
 
+static unsigned long turn_ms = BG_SLICE_000;	/* (see TURN_MS) */
+#define TURN_MS turn_ms
+
 void player_init(void)
 {
 	long free_ = (long)Malloc(-1L);
+	if (get_cookie(0x5F435055L) >= 20)	/* '_CPU' */
+		turn_ms = BG_SLICE_030;
 	switch (planes) {
 	case 1: fmt = AVS_MONO; gbs = 2; shift = 1; break;
 	case 2: fmt = AVS_ST2; gbs = 4; shift = 2; break;
@@ -471,6 +477,13 @@ void player_skip(int seconds)
 	player_seek(t < 0 ? 0 : (unsigned long)t);
 }
 
+/* a turn's work between event calls: the family's slice of background
+   work (bgwork.h: 40 ms on a 68020 or better, 80 on a 68000, under the
+   guidelines' job times of 50 and 100), set at the start by the _CPU
+   cookie. Frames stop when the next would pass it, reads too */
+static unsigned long turn_t0, read_ms, frame_ms;
+static int skipped;		/* the last turn left its read out */
+
 /* ---- the stream ---- */
 
 static void fail(const char *why)
@@ -584,21 +597,22 @@ static void second(void)
 }
 
 /* the packets whole in the ring, as far as their time has come */
-static void packets(void)
+static int packets(int did)
 {
 	unsigned long now = tos_ms();
+	int shown = 0;
 	while (rd < wr) {
 		AVS_PKT p;
 		long k = avs_next(ring + rd, (unsigned long)(wr - rd), (unsigned long)cap - 16, &p);
 		if (k < 0) {
 			fail("The video's stream is damaged.");
-			return;
+			return shown;
 		}
 		if (k == 0)
 			break;
 		if (!have_head) {
 			if (!got_head(&p))
-				return;
+				return shown;
 		} else if (p.type == 'P')
 			got_palette(&p);
 		else if (p.type == 'W') {
@@ -612,9 +626,14 @@ static void packets(void)
 			}
 		} else if (p.type == 'V') {
 			unsigned long ms;
+			/* (its time first: a frame not due yet isn't checked again each turn) */
+			if (any_frame && p.len >= 4 &&
+			    ((unsigned long)p.body[0] << 24 | (unsigned long)p.body[1] << 16 |
+			     (unsigned long)p.body[2] << 8 | p.body[3]) > now - base)
+				break;
 			if (avs_check_frame(&p, &head, &ms)) {
 				fail("The video's stream is damaged.");
-				return;
+				return shown;
 			}
 			if (!any_frame) {
 				base = now - ms;
@@ -625,9 +644,16 @@ static void packets(void)
 			}
 			if (ms > now - base)
 				break;		/* (not its time yet) */
+			if ((shown || did) && tos_ms() - turn_t0 + frame_ms >= TURN_MS)
+				break;		/* (the rest the next turn, 10 ms on: the events in between) */
 			if (now - base > ms + 80)
 				n_late++;
-			show(&p);
+			{
+				unsigned long t = tos_ms();
+				show(&p);
+				frame_ms = tos_ms() - t;	/* (the next frame's time guessed by this one's) */
+			}
+			shown = 1;
 			n_shown++;
 			last_pts = ms;
 		} else if (p.type == 'E') {
@@ -656,6 +682,7 @@ static void packets(void)
 		wr -= rd;
 		rd = 0;
 	}
+	return shown;
 }
 
 /* the HTTP answer's head: 200, or the service's one line why */
@@ -699,61 +726,100 @@ static void refused(void)
 	fail(k ? why : "The Gateway refused the video.");
 }
 
+/* the turn's reads: while the slowest lately still fits in the turn, one
+   at least in a turn that did nothing else (busy 0), and never left out of
+   two turns running. 1: the stream is over (player_step returns) */
+static int reading(unsigned long now, int busy)
+{
+	int reads = 0;
+	while (wr < cap) {
+		unsigned long t = tos_ms();
+		long n;
+		if ((busy || reads) && t - now + read_ms >= TURN_MS) {
+			if (!reads)
+				skipped = 1;	/* (the next turn reads first) */
+			break;
+		}
+		if (!reads)
+			skipped = 0;
+		reads++;
+		n = net_read(sock, ring + wr, cap - wr);
+		t = tos_ms() - t;
+		/* (the reads' time: the slowest lately, a slow one remembered for
+		   a while) */
+		read_ms = t > read_ms ? t : read_ms - (read_ms + 7) / 8;
+		if (n > 0)
+			wr += n;
+		else {
+			if (n < 0) {
+				close_sock();
+				if (!got_header && wr) {
+					refused();
+					return 1;
+				}
+				if (!ended && state != PS_IDLE && rd == wr) {
+					state = PS_ENDED;
+					status(any_frame ? "The Gateway closed the connection." : "The Gateway closed the connection.");
+					strip_update(STRIP_ALL);
+					return 1;
+				}
+			}
+			break;
+		}
+	}
+	return 0;
+}
+
 void player_step(void)
 {
 	unsigned long now = tos_ms();
+	int busy = 0, owed = skipped, net = sock >= 0 && state != PS_PAUSED;
+	turn_t0 = now;
 	if (last_turn && now - last_turn > 300 && state == PS_PLAYING)
 		base += now - last_turn - 20;	/* (a menu or a dialog held the turns: the video waited) */
 	last_turn = now;
-	if (sock >= 0 && state != PS_PAUSED) {
-		int tries;
-		for (tries = 0; tries < 8 && wr < cap; tries++) {
-			long n = net_read(sock, ring + wr, cap - wr);
-			if (n > 0)
-				wr += n;
-			else {
-				if (n < 0) {
-					close_sock();
-					if (!got_header && wr) {
-						refused();
-						return;
-					}
-					if (!ended && state != PS_IDLE && rd == wr) {
-						state = PS_ENDED;
-						status(any_frame ? "The Gateway closed the connection." : "The Gateway closed the connection.");
-						strip_update(STRIP_ALL);
-						return;
-					}
-				}
-				break;
-			}
-		}
-		if (!got_header) {
-			int h = header();
-			if (h < 0) {
-				/* wait for the whole answer */
-				return;
-			}
-			if (!h)
-				return;
-		}
+	/* the second's time on the info line and the strip: a turn of its own
+	   (55 ms on an 8 MHz ST, the AES drawing the info line) */
+	if (state == PS_PLAYING && now - last_second >= 1000) {
+		last_second = now;
+		second();
+		return;
+	}
+	/* the frames due and the network, in a turn no longer than TURN_MS:
+	   the frames first, then the reads in what is left; a turn whose
+	   frames left no room for a read, the next reads first and shows a
+	   frame only where it still fits. (A stack that does its work in the
+	   calls, STinG through a serial line as the rig's FAKESTNG, spends a
+	   call's time on what arrived: 8 reads a turn were 400 ms on an 8 MHz
+	   ST; the guidelines' Speed) */
+	if (net && owed) {
+		if (reading(now, 0))
+			return;
+		busy = 1;
 	}
 	if (got_header && (state == PS_WAITING || state == PS_PLAYING || (state == PS_ENDED && rd < wr)))
-		packets();
+		busy |= packets(busy);
+	if (net && !owed && sock >= 0 && reading(now, busy))
+		return;
+	if (sock >= 0 && state != PS_PAUSED && !got_header) {
+		int h = header();
+		if (h <= 0)
+			return;		/* (h < 0: the whole answer not here yet) */
+	}
 	if (state == PS_PLAYING) {
 		/* nothing more come and the frame's time past: the clock waits for the Gateway */
 		if (rd == wr && sock >= 0 && now - base > last_pts + 500)
 			base = now - last_pts - 500;
-		if (now - last_second >= 1000) {
-			last_second = now;
-			second();
-		}
 	}
 }
 
 unsigned long player_wait(void)
 {
-	if (state == PS_PLAYING || state == PS_WAITING || (sock >= 0 && state != PS_PAUSED))
+	/* (while the stream comes: no wait, the AES's event call alone between
+	   turns, as a turn is short and the network needs the time) */
+	if (sock >= 0 && state != PS_PAUSED)
+		return 0;
+	if (state == PS_PLAYING || state == PS_WAITING)
 		return 10;
 	return 1000;
 }

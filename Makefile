@@ -13,6 +13,7 @@
 #                   vidbench's videnc.py (needs ffmpeg, numpy and Pillow)
 #                   and videogate with a stand-in yt-dlp (ffmpeg); the
 #                   68000 build's odd accesses (common's oddaccess.py)
+#   make PROFILE=20 build/atari-prof/EVIDEO.PRG   the speed rig's build (tests/hatari/speed.py)
 CROSS   ?= m68k-linux-gnu-
 CC      := $(CROSS)gcc
 GCCINC  := $(shell $(CC) -print-file-name=include 2>/dev/null)
@@ -25,6 +26,12 @@ CFLAGS  := -m68000 -O2 -fomit-frame-pointer -ffreestanding -fno-builtin -fno-pic
            -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -Wall -Wno-pointer-sign \
            -nostdinc -isystem $(GCCINC) -Icommon/atari/include $(INC)
 OWNWARN := -Wextra -Wno-unused-parameter -Werror
+# make PROFILE=20 build/atari-prof/EVIDEO.PRG: the speed rig's build (gem.c's
+# AESGAP lines for stretches of 20 ms or more), apart from the release's
+ifneq ($(PROFILE),)
+O       := $(B)/atari-prof
+CFLAGS  += -DAES_PROFILE=$(PROFILE)
+endif
 LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/atari/link.ld \
            -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments
 
@@ -32,15 +39,17 @@ OWN     := main draw prefs urldlg strip player about
 OWNA    := plat_tos
 OWNS    := avs
 CSRC    := util futil conn charset bidi
-CATARI  := libc tos gem net_tos sting
-CUI     := mbar alert dialog field clip text settings dlgbuild popup click busy picpens eye av aboutbox aboutline help
-OBJS    := $(O)/crt0.o $(O)/nf.o $(O)/sting_s.o $(O)/vidcopy_s.o \
+CATARI  := libc tos gem crash net_tos sting
+CUI     := mbar alert dialog field clip text settings dlgbuild popup click busy picpens eye av aboutbox aboutline help transport
+OBJS    := $(O)/crt0.o $(O)/nf.o $(O)/crash_s.o $(O)/sting_s.o $(O)/vidcopy_s.o \
            $(addprefix $(O)/,$(addsuffix .o,$(OWN) $(OWNA) $(OWNS) $(CSRC) $(CATARI) $(CUI))) $(O)/gem_emu.o
 HDRS    := $(wildcard src/*.h ui/*.h atari/*.h common/src/*.h common/atari/*.h common/atari/include/*.h common/ui/*.h)
 
 all: binary/EVIDEO.PRG
 
 binary/EVIDEO.PRG: $(O)/evideo.elf common/tools/elf2tos.py | binary
+	python3 common/tools/elf2tos.py $< $@
+$(O)/EVIDEO.PRG: $(O)/evideo.elf common/tools/elf2tos.py
 	python3 common/tools/elf2tos.py $< $@
 VERSION_STR := $(shell cat VERSION)
 $(O)/version.c: FORCE | $(O)

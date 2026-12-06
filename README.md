@@ -15,7 +15,7 @@ in C for GEM.
 - **Pause, 10 s back and on, and a position bar** to go anywhere in the video.
 - **Modern but Atari:** a GEM window, the family's Settings, help in EHypView or ST-Guide.
 
-![EVideo on a Falcon in 256 colours: a test card playing](docs/mockups/0.2/playing-falcon256.png)
+![EVideo on a Falcon in 256 colours: a test card playing](docs/mockups/0.2-strip/playing-falcon256.png)
 
 ## Getting started
 
@@ -78,6 +78,8 @@ docs/       the design (DESIGN.md), the user guide (GUIDE.md) and pictures
 damaged ones, the encoder against AERA-Atari's reference (byte for byte), and the video service with
 a stand-in yt-dlp. `python3 tests/hatari/play.py WORK MACHINE [--ui]` plays a test card in Hatari
 through the real service and the emulated network (ST:mono, Falcon-4:256, Falcon-4:16, TT:ttmed).
+`make PROFILE=20 build/atari-prof/EVIDEO.PRG`, then `python3 tests/hatari/speed.py WORK MACHINE` times
+each of the user's actions against the family's speed limits (ST and Falcon-4: the stock machines).
 
 ## Licence
 

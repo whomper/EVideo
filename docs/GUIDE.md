@@ -50,8 +50,10 @@ EVideo has one window: the picture at the top, and under it a strip of controls.
 
 - **The info line** under the window's title says what EVideo is doing: "The Gateway is fetching
   the video...", "Playing: 0:42 of 12:14", "Paused.", "The end."
-- **The strip:** Play/Pause; 10 seconds back and on; the time played, the position bar (click on it
-  to go there) and the video's length; the volume (with the sound, 0.3).
+- **The strip:** the same controls as EPlay's: Play/Pause in the middle, the 10 s buttons either side of
+  it (10 seconds back and on), Previous and Next further out (dim: they wait for a list of videos); under
+  them the time played, the position bar (click on it to go there) and the video's length; the volume on
+  the right (with the sound, 0.3).
 - **File:** Open address... (Shift+^O); Quit (^Q).
 - **Play:** Play/Pause (Space), Stop (Clr Home), 10 s back (Left), 10 s on (Right).
 - **Options:** Settings... (^,); Write a log.

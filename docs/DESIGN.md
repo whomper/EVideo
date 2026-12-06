@@ -169,7 +169,10 @@ picture has changed so much that it no longer fits (a scene change, with a whole
   `w` x `h` (with the pixel aspect of the Atari's mode), and dithers: `paletteuse=dither=bayer` (the same
   ordered dither as videnc.py) for the palette formats, a Bayer step before RGB565, a threshold for mono.
 - In `f6` and `c8` the palette's last pen, 255, is black: TOS's VDI shows hardware register 255 as its pen 1, so it
-  can't be set; the median cut chooses the other 63.
+  can't be set; the median cut chooses the other 63. In the video's own 16 colours (`st4`) the first pen is
+  white and the last black (the screen's VDI pens 0 and 1, the strip's black and white while the video holds
+  the pens); the median cut chooses the other 14. `st2` can't spare two of its 4: its pens go lightest first,
+  darkest last.
 - **`aeravid`**, a small C program built on the Pi from `video/aeravid.c` as aerapens and aerapdf are (gcc and
   make, which the Gateway already installs for `web` and `pdf`): it reads ffmpeg's raw frames and does what
   standard Python is too slow for at 12.5 fps (64 000 pixels a frame): the planes, the groups, the
@@ -189,11 +192,20 @@ picture has changed so much that it no longer fits (a scene change, with a whole
   in the program, the Direct route in overlays loaded only when chosen: `VDEC.OVL` (FFmpeg's H.264 and AAC,
   68060/68080 code; `VDECFB.OVL` for the FireBee's ColdFire) and the family's `TLS.OVL` / `TLSFB.OVL` for
   HTTPS. An ST never loads them. No accessory: a player wants the machine's memory (D6).
-- **The window:** a family main window (WINDOWS.md), the picture at the top of its work area, a slim strip of
-  controls under it (D1: Play/Pause, 10 s back and on, the position bar and times, the volume), the info line (time, duration, the phase: guideline 7.3's three phases while the Gateway fetches). Drawn as
+- **The window:** a family main window (WINDOWS.md), the picture at the top of its work area, a strip of
+  controls under it: EPlay's own, through common's `transport.c` (D1 and the first build's decision:
+  Previous, 10 s back, Play/Pause, 10 s forward, Next, the position bar and times, the volume), at EPlay's
+  bar's height (4 character rows and 4 pixels); on 256 colours in pens below 192 (`TPC_PIC`), black and
+  white on 16 and 4 colours (`TPC_MONO`), the info line (time, duration, the phase: guideline 7.3's three phases while the Gateway fetches). Drawn as
   vidbench draws, straight into the screen, when the window is on top and its rectangle list is the whole
   work area; otherwise into an off-screen copy in the screen's format and out through the rectangle list
   with `vro_cpyfm`. The off-screen copy is kept always, so a redraw never asks the Gateway again.
+- **The turns while it plays** (the guidelines' Speed: a job's turns 100 ms on a 68000, 50 on a 68030): each
+  turn between event calls is bounded by the family's slice of background work (`bgwork.h`: 80 ms, 40 ms
+  by the `_CPU` cookie). The frames due first, each only where the last one's time still fits; then the
+  network's reads while the slowest lately still fits, a read never left out of two turns running; the
+  second's time on the info line and the strip a turn of its own. The event wait is 0 while the stream
+  comes.
 - **The ring:** the packets go from the network into a ring (ST-1: 128 KB; 4 MB and more: 512 KB), so the
   copy to the screen never waits for STinG and STinG never waits for the screen. The sound's DMA reads its
   own ring (7) and is the clock: a frame is shown when the sound has reached its time (no sound: the 200 Hz

@@ -1,23 +1,32 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 AERA | Erez Yaary */
 /*
- * strip.c - the slim strip under the picture (strip.h): drawn in the
- * system font and pens 0 and 1, so it reads the same in mono and in
- * colour (guidelines 5.2: never by colour alone); the position bar's
- * played part filled, the rest a line. Only what changed is drawn again:
- * the times and the bar each second, the button when it changes.
+ * strip.c - the strip of controls under the picture (strip.h): EPlay's own
+ * controls, through common's transport.c (decided 6 Dec 2026, so that the
+ * user feels at home): Previous, 10 s back, Play/Pause, 10 s forward and
+ * Next in the middle, the position under them with the times either side,
+ * the speaker and the volume on the right, at EPlay's bar's height. In
+ * EPlay's colours on 256 colours (none of the video's pens 192-255) and
+ * true colour; black and white on 16 and 4 colours, where the video holds
+ * the pens (its palette keeps pen 0 white and pen 1 black), and in mono.
+ * Only what changed is drawn again: the times each second, Play/Pause as
+ * it changes, a button as it is pressed.
  */
-#include <stdio.h>
 #include <string.h>
 #include "ui.h"
 #include "strip.h"
 #include "player.h"
+#include "transport.h"
 
-static GRECT all, b_play, b_back, b_on, w_t0, w_bar, w_t1, w_vol;
+#define POOL_WORDS 256		/* the masks: about 100 words on VGA */
+
+static GRECT all;
+static int held = TP_NONE;
+static unsigned short pool_fallback[POOL_WORDS];
 
 short strip_height(void)
 {
-	return (short)(ch + 8);
+	return (short)(4 * ch + 4);	/* (EPlay's bar in the system font) */
 }
 
 short strip_min_width(void)
@@ -27,176 +36,164 @@ short strip_min_width(void)
 
 void strip_init(void)
 {
+	/* the masks are blitted: ST RAM */
+	unsigned short *p = Mxalloc((long)POOL_WORDS * 2, 0);
+	if ((long)p <= 0)
+		p = pool_fallback;
+	tp_init(p, POOL_WORDS, 0);
+	tp_colours((planes <= 4 ? TPC_MONO : 0) | TPC_PIC);
 }
 
-static void rect(GRECT *r, short x, short y, short w, short h)
+void strip_exit(void)
 {
-	r->x = x, r->y = y, r->w = w, r->h = h;
+	tp_colours_back();
 }
 
 void strip_layout(const GRECT *r)
 {
-	short x = r->x + 4, y = r->y + 4, bw = (short)(3 * cw + 4);
+	/* the volume on the right in EPlay's 7 columns; as much again on the
+	   left, so that the buttons are in the middle of the window */
+	short side = (short)(6 + 7 * cw + 8);
+	GRECT ctl, vol;
 	all = *r;
-	rect(&b_play, x, y, (short)(2 * cw + 4), ch);
-	x += b_play.w + 6;
-	rect(&b_back, x, y, bw, ch);
-	x += bw + 2;
-	rect(&b_on, x, y, bw, ch);
-	x += bw + 10;
-	rect(&w_t0, x, y, (short)(5 * cw), ch);
-	rect(&w_vol, (short)(r->x + r->w - 4 - 6 * cw), y, (short)(6 * cw), ch);
-	rect(&w_t1, (short)(w_vol.x - 10 - 5 * cw), y, (short)(5 * cw), ch);
-	rect(&w_bar, (short)(w_t0.x + w_t0.w + 6), y, (short)(w_t1.x - 6 - (w_t0.x + w_t0.w + 6)), ch);
+	vol.x = (short)(r->x + r->w - 6 - 7 * cw);
+	vol.y = r->y + 1;
+	vol.w = (short)(7 * cw);
+	vol.h = (short)(r->h - 1);
+	ctl.x = (short)(r->x + side);
+	ctl.y = r->y + 1;
+	ctl.w = (short)(r->w - 2 * side);
+	ctl.h = (short)(r->h - 1);
+	tp_layout(&ctl, &vol);
 }
 
-static void fmt(char *s, int n, unsigned long ms)
+static void state(TP_STATE *s)
 {
-	unsigned long t = ms / 1000;
-	if (t >= 3600)
-		snprintf(s, (size_t)n, "%lu:%02lu:%02lu", t / 3600, t / 60 % 60, t % 60);
-	else
-		snprintf(s, (size_t)n, "%lu:%02lu", t / 60, t % 60);
-}
-
-static void button(const GRECT *b, const char *label, int on)
-{
-	GRECT r = *b;
-	fill(&r, 0);
-	frame(&r, 1);
-	text_at((short)(r.x + (r.w - (short)strlen(label) * cw) / 2), r.y, label, (long)strlen(label), 8, on ? 0 : TX_DIM);
-}
-
-static void draw_play(void)
-{
-	GRECT r = b_play;
-	short cx = r.x + r.w / 2, cy = r.y + r.h / 2, h = (short)(r.h / 2 - 2);
-	int can = player_state() >= PS_WAITING;
-	fill(&r, 0);
-	frame(&r, 1);
-	if (player_state() == PS_PLAYING) {
-		GRECT a, b;
-		rect(&a, (short)(cx - 4), (short)(cy - h), 3, (short)(2 * h + 1));
-		rect(&b, (short)(cx + 2), (short)(cy - h), 3, (short)(2 * h + 1));
-		fill(&a, 1);
-		fill(&b, 1);
-	} else {
-		short k;
-		for (k = 0; k <= h; k++)	/* a triangle, a line a row */
-			line_col((short)(cx - h / 2), (short)(cy - h + k), (short)(cx - h / 2 + k), (short)(cy - h + k), can ? 1 : 1),
-			line_col((short)(cx - h / 2), (short)(cy + h - k), (short)(cx - h / 2 + k), (short)(cy + h - k), 1);
-	}
-}
-
-static void draw_time(void)
-{
-	char a[12], b[12];
-	unsigned long at = player_pos_ms(), len = player_len_ms();
-	GRECT r;
-	fill(&w_t0, 0);
-	fill(&w_t1, 0);
-	fill(&w_bar, 0);
-	if (player_state() < PS_WAITING)
-		return;
-	fmt(a, sizeof(a), at);
-	text_at((short)(w_t0.x + w_t0.w - (short)strlen(a) * cw), w_t0.y, a, (long)strlen(a), 8, 0);
-	if (len) {
-		fmt(b, sizeof(b), len);
-		text_at(w_t1.x, w_t1.y, b, (long)strlen(b), 8, 0);
-	}
-	hline(w_bar.x, (short)(w_bar.x + w_bar.w - 1), (short)(w_bar.y + w_bar.h / 2));
-	if (len) {
-		long f = (long)((at > len ? len : at) / 100) * w_bar.w / (long)(len / 100 ? len / 100 : 1);
-		rect(&r, w_bar.x, (short)(w_bar.y + w_bar.h / 2 - 2), (short)f, 5);
-		fill(&r, 1);
-	}
-}
-
-static void draw_vol(void)
-{
-	/* the volume: the sound comes with 0.3; drawn dim until then */
-	GRECT r = w_vol;
-	fill(&r, 0);
-	text_at(r.x, r.y, "Vol", 3, 3, TX_DIM);
-	rect(&r, (short)(w_vol.x + 4 * cw), (short)(w_vol.y + w_vol.h / 2), (short)(2 * cw), 1);
-	line_col(r.x, r.y, (short)(r.x + r.w - 1), r.y, 1);
+	int ps = player_state();
+	memset(s, 0, sizeof(*s));
+	s->loaded = ps >= PS_WAITING;
+	s->playing = ps == PS_PLAYING;
+	s->len_ms = s->loaded ? (long)player_len_ms() : 0;
+	s->at_ms = s->loaded ? (long)player_pos_ms() : 0;
+	s->live = s->loaded && !s->len_ms;	/* (no length: a stream) */
+	s->can_skip = s->loaded && s->len_ms > 0;
+	s->held = held;
+	s->vol_max = 0;			/* (the sound comes with 0.3) */
 }
 
 void strip_draw(const GRECT *clip, int parts)
 {
 	GRECT c = *clip;
+	TP_STATE s;
+	short pxy[4];
 	if (!rc_intersect(&all, &c))
 		return;
+	pxy[0] = c.x;
+	pxy[1] = c.y;
+	pxy[2] = c.x + c.w - 1;
+	pxy[3] = c.y + c.h - 1;
+	vs_clip(vdi_h, 1, pxy);		/* (tp_box and tp_line aren't cut by hand) */
+	state(&s);
+	tp_begin(&c);
 	if (parts == STRIP_ALL) {
-		GRECT g = all;
-		fill(&g, 0);
-		hline(all.x, (short)(all.x + all.w - 1), all.y);
-		button(&b_back, "\x04" "10", player_state() >= PS_WAITING);
-		button(&b_on, "10\x03", player_state() >= PS_WAITING);
-		draw_vol();
-	}
-	if (parts & STRIP_PLAY)
-		draw_play();
-	if (parts & STRIP_TIME)
-		draw_time();
+		tp_box(all.x, all.y, all.w, all.h, tp_pen[TP_BAR], 0);
+		tp_box(all.x, all.y, all.w, 1, 1, 0);	/* (black under the picture, as EPlay's bar's foot) */
+		tp_draw(TPP_ALL, &s);
+	} else
+		tp_draw((parts & STRIP_PLAY ? TPP_PLAY : 0) | (parts & STRIP_TIME ? TPP_TIME : 0) |
+			(parts & STRIP_NAV ? TPP_NAV : 0), &s);
+	tp_end();
+	vs_clip(vdi_h, 0, pxy);
+	draw_forget();			/* (the VDI's attributes as transport.c left them) */
+}
+
+static void area(int parts, GRECT *a)
+{
+	if (parts == STRIP_PLAY)
+		tp_area(TP_PLAY, a);
+	else if (parts == STRIP_TIME)
+		tp_area(-TPP_TIME, a);
+	else if (parts == STRIP_NAV)
+		tp_area(-TPP_NAV, a);
+	else
+		*a = all;
 }
 
 void strip_update(int parts)
 {
 	short wh = main_window();
-	GRECT r, a = parts == STRIP_PLAY ? b_play : parts == STRIP_TIME ? all : all;
+	GRECT r, a;
 	if (wh <= 0)
 		return;
+	area(parts, &a);
 	wind_update(BEG_UPDATE);
 	graf_mouse(M_OFF, 0);
 	wind_get(wh, WF_FIRSTXYWH, &r.x, &r.y, &r.w, &r.h);
 	while (r.w && r.h) {
 		GRECT c = r;
-		if (rc_intersect(&a, &c)) {
-			draw_forget();
-			clip_on(&c);
+		if (rc_intersect(&a, &c))
 			strip_draw(&c, parts);
-			clip_off();
-		}
 		wind_get(wh, WF_NEXTXYWH, &r.x, &r.y, &r.w, &r.h);
 	}
 	graf_mouse(M_ON, 0);
 	wind_update(END_UPDATE);
 }
 
-static int in(const GRECT *b, short x, short y)
-{
-	return x >= b->x && x < b->x + b->w && y >= b->y && y < b->y + b->h;
-}
-
-/* the button let go: where the pointer is then (selected on press, done on release: guidelines 5.8) */
-static void release(short *x, short *y)
+/* the button held down over a control: drawn pressed while the pointer is
+   on it, the video going on meanwhile; 1 when let go over it (selected on
+   press, done on release: guidelines 5.8) */
+static int track(int hit, short *x, short *y)
 {
 	short b = 1, k;
-	while (b & 1) {
+	int part = hit == TP_PLAY ? STRIP_PLAY : STRIP_NAV, on = 1;
+	held = hit;
+	strip_update(part);
+	for (;;) {
 		graf_mkstate(x, y, &b, &k);
-		if (b & 1)
-			evnt_timer_(20);
+		if (!(b & 1))
+			break;
+		if ((tp_hit(*x, *y) == hit) != on) {
+			on = !on;
+			held = on ? hit : TP_NONE;
+			strip_update(part);
+		}
+		player_step();
+		evnt_timer_(20);
 	}
+	held = TP_NONE;
+	if (on)
+		strip_update(part);
+	return tp_hit(*x, *y) == hit;
 }
 
 void strip_click(short x, short y)
 {
-	const GRECT *hit = in(&b_play, x, y) ? &b_play : in(&b_back, x, y) ? &b_back : in(&b_on, x, y) ? &b_on :
-			   in(&w_bar, x, y) ? &w_bar : 0;
-	if (!hit)
-		return;
-	release(&x, &y);
-	if (!in(hit, x, y))
-		return;			/* (let go elsewhere: nothing) */
-	if (hit == &b_play)
-		player_pause();
-	else if (hit == &b_back)
-		player_skip(-10);
-	else if (hit == &b_on)
-		player_skip(10);
-	else if (player_len_ms()) {
-		unsigned long len = player_len_ms();
-		player_seek((unsigned long)((long)(x - w_bar.x) * (long)(len / 100) / (w_bar.w ? w_bar.w : 1)) * 100);
+	int hit = tp_hit(x, y);
+	switch (hit) {
+	case TP_PLAY:
+		if (player_state() >= PS_WAITING && track(hit, &x, &y))
+			player_pause();
+		break;
+	case TP_BACK:
+	case TP_FWD:
+		if (player_len_ms() && track(hit, &x, &y))
+			player_skip(hit == TP_BACK ? -10 : 10);
+		break;
+	case TP_POS:
+		if (player_len_ms()) {
+			short b = 1, k;
+			while (b & 1) {	/* (where it is let go) */
+				graf_mkstate(&x, &y, &b, &k);
+				if (b & 1) {
+					player_step();
+					evnt_timer_(20);
+				}
+			}
+			if (tp_hit(x, y) == TP_POS)
+				player_seek((unsigned long)tp_pos_at(x) * (player_len_ms() / 100) / 10);
+		}
+		break;
+	default:			/* (Previous and Next: no list yet; the volume: 0.3) */
+		break;
 	}
 }

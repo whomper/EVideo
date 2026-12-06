@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 AERA | Erez Yaary
+"""EVideo's speed rig (the guidelines' Speed, common/tests/speed/speed.py):
+the profiled build (make PROFILE=20 build/atari-prof/EVIDEO.PRG) on one of
+the family's machines, the user's actions one at a time, each one's longest
+stretch between event calls (AESGAP) against the guidelines' time. The
+video is play.py's test card through the real videogate and FAKESTNG.
+
+    python3 tests/hatari/speed.py WORK MACHINE [--prg PRG]
+
+MACHINE as machines.py names it: ST and Falcon-4 for a change's figures
+(the stock machines: an 8 MHz ST, a Falcon as sold). Exit 1 when an action
+is over its time.
+"""
+import argparse
+import os
+import shutil
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.join(HERE, "..", "..")
+sys.path.insert(0, os.path.join(ROOT, "common", "tests", "speed"))
+import speed  # noqa: E402
+import card  # noqa: E402
+
+ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+ap.add_argument("work")
+ap.add_argument("machine")
+ap.add_argument("--prg", default=os.path.join(ROOT, "build", "atari-prof", "EVIDEO.PRG"))
+ap.add_argument("--rate", type=int, default=120000, help="the serial bridge's bytes a second")
+ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":93"))
+ap.add_argument("--nvdi", action="store_true")
+a = ap.parse_args()
+
+work = os.path.abspath(a.work)
+shutil.rmtree(work, ignore_errors=True)
+gate, page, srv = card.gateway(work, 40)
+
+r = speed.Rig(os.path.join(work, "atari"), a.machine, nvdi=a.nvdi, display=a.display)
+r.extra += r.m.network(a.rate)
+fifo = os.path.join(work, "cmd.fifo")
+r.extra += ["--cmd-fifo", fifo]
+shutil.copy(a.prg, os.path.join(work, "EVIDEO.PRG"))
+r.put(os.path.join(work, "EVIDEO.PRG"))
+r.write("EVIDEO.INF", "NATFEATS=1\n\nGATE=127.0.0.1\n\nGATEPORT=%d\n\nADDRESS=%s\n" % (gate.port, page))
+
+
+def lines():
+    return [l for l in r.console().splitlines() if l.startswith("EVIDEO")]
+
+
+def undo():
+    """the Undo key (Cancel), through Hatari's command FIFO"""
+    with open(fifo, "w") as f:
+        f.write("hatari-event keypress 0x61\n")
+
+
+def wait_for(text, secs, after=0):
+    end = time.time() + secs
+    while time.time() < end:
+        if any(text in l for l in lines()[after:]):
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def away():
+    """the pointer off the window and the menu bar"""
+    g = dict(l.split("=") for l in r.xdo("getwindowgeometry", "--shell", r.win()).split())
+    r.xdo("mousemove", str(int(g["X"]) + int(g["WIDTH"]) - 3), str(int(g["Y"]) + int(g["HEIGHT"]) - 3))
+
+
+rc = 1
+try:
+    r.start("C:\\EVIDEO.PRG", ready="EVIDEO ready", boot=300 if a.nvdi else 180)
+    away()
+    r.act("Settings opened", speed.DIALOG, lambda: r.key("ctrl+comma"))
+    r.act("Settings closed: the window drawn again", speed.WINDOW, undo)
+    r.act("Open address opened", speed.DIALOG, lambda: r.key("ctrl+shift+o"))
+    r.act("Open address closed", speed.WINDOW, undo)
+    n = len(lines())
+    r.key("space")
+    if not wait_for("EVIDEO status: Playing", 120, n):
+        raise RuntimeError("it didn't play")
+    time.sleep(3)
+    r.act("Pause (Space): the strip's Play/Pause", speed.KEY, lambda: r.key("space"))
+    # (while it plays the turns are a sliced job's, the guidelines' JOB time: a key's own stretch is
+    # Pause's above, Play's comes with the turns after it, which come before the AES's next call)
+    job = speed.JOB_000 if r.st else speed.JOB_030
+    r.act("Play again (Space), and its turns", job, lambda: r.key("space"), moving=True)
+    time.sleep(3)
+    r.act("Settings over the playing video", speed.DIALOG, lambda: r.key("ctrl+comma"), moving=True)
+    r.act("Settings closed: the picture and the strip drawn again", speed.WINDOW, undo, job=True, moving=True)
+    r.act("Playing: the frames and the strip's times (its turns)", job, lambda: time.sleep(6), moving=True)
+    rc = r.report()
+finally:
+    r.stop()
+    gate.stop()
+    srv.shutdown()
+sys.exit(rc)
