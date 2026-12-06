@@ -1,0 +1,67 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 AERA | Erez Yaary */
+/*
+ * avs.h - the Gateway's video stream as EVideo reads it (docs/DESIGN.md
+ * 3.2): packets out of what the network brought, each checked before it
+ * is used (the network is untrusted: guidelines 7.1), and a frame's runs
+ * applied to the picture. Portable C: the Atari's player and the host's
+ * tests share it; the Atari copies a checked frame with common's
+ * vid_frame (vidcopy.S), the host with avs_apply.
+ */
+#ifndef AVS_H
+#define AVS_H
+
+/* the formats, as the head names them */
+#define AVS_MONO 1
+#define AVS_ST2 2
+#define AVS_ST4 4
+#define AVS_F6 6
+#define AVS_F8 8
+#define AVS_TC16 16
+#define AVS_C8 108
+
+#define AVS_HEAD_MIN 22		/* the head's fixed part */
+#define AVS_TITLE_MAX 120
+
+typedef struct {
+	int version, format, w, h, fps100, sound;
+	unsigned long rate, duration_ms;
+	char title[AVS_TITLE_MAX + 1];
+	int upr, gbytes;		/* groups a row, a group's bytes */
+} AVS_HEAD;
+
+typedef struct {
+	int type;			/* 'H', 'P', 'V', 'W', 'E', or another (skipped) */
+	int flags;
+	const unsigned char *body;
+	unsigned long len;
+} AVS_PKT;
+
+/* a group's bytes for a format; 0 for one EVideo doesn't know */
+int avs_group_bytes(int format);
+
+/* the next packet whole at buf (n bytes there): its size with its 8-byte
+   header, 0 when it isn't all there yet, -1 when it can't be one (odd,
+   or longer than max: the stream is broken) */
+long avs_next(const unsigned char *buf, unsigned long n, unsigned long max, AVS_PKT *p);
+
+/* the head read: 0, or -1 with what's wrong in why */
+int avs_head(const AVS_PKT *p, AVS_HEAD *h, const char **why);
+
+/* a palette packet: its first pen and count, its colours at rgb (3 bytes
+   each): 0, or -1 */
+int avs_palette(const AVS_PKT *p, int *first, int *count, const unsigned char **rgb);
+
+/* a frame checked against the picture: every run inside it, the body's
+   length exactly its runs'. Its time in *ms. 0, or -1 */
+int avs_check_frame(const AVS_PKT *p, const AVS_HEAD *h, unsigned long *ms);
+
+/* a checked frame's runs into the picture's groups (H x upr x gbytes, row
+   after row; stride bytes a row). The host's copy, and the Atari's where
+   common's vid_frame has no loop for the format */
+void avs_apply(const AVS_PKT *p, const AVS_HEAD *h, unsigned char *pic, long stride);
+
+/* the end packet: 0 ended, 1 failed; its text (up to n-1 characters) */
+int avs_end(const AVS_PKT *p, char *text, int n);
+
+#endif

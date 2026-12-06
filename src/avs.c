@@ -1,0 +1,181 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 AERA | Erez Yaary */
+/*
+ * avs.c - the Gateway's video stream: packets, the head, the palette, a
+ * frame checked and applied (avs.h). Every count and length that comes
+ * from the network is checked before anything is read past it. Byte reads
+ * only (a 68000 faults on a word at an odd address; -fdisable-tree-bswap
+ * keeps GCC from joining them).
+ */
+#include <string.h>
+#include "avs.h"
+
+static unsigned be16(const unsigned char *p)
+{
+	return (unsigned)p[0] << 8 | p[1];
+}
+
+static unsigned long be32(const unsigned char *p)
+{
+	return (unsigned long)be16(p) << 16 | be16(p + 2);
+}
+
+int avs_group_bytes(int format)
+{
+	switch (format) {
+	case AVS_MONO: return 2;
+	case AVS_ST2: return 4;
+	case AVS_ST4: return 8;
+	case AVS_F6: return 12;
+	case AVS_F8: return 16;
+	case AVS_TC16: return 32;
+	case AVS_C8: return 16;
+	}
+	return 0;
+}
+
+long avs_next(const unsigned char *buf, unsigned long n, unsigned long max, AVS_PKT *p)
+{
+	unsigned long len;
+	if (n < 8)
+		return 0;
+	len = be32(buf + 4);
+	if ((len & 1) || len > max)
+		return -1;
+	if (n < 8 + len)
+		return 0;
+	p->type = buf[0];
+	p->flags = buf[1];
+	p->body = buf + 8;
+	p->len = len;
+	return (long)(8 + len);
+}
+
+int avs_head(const AVS_PKT *p, AVS_HEAD *h, const char **why)
+{
+	const unsigned char *b = p->body;
+	unsigned tl, i;
+	*why = "the stream's head is damaged";
+	if (p->type != 'H' || p->len < AVS_HEAD_MIN)
+		return -1;
+	memset(h, 0, sizeof(*h));
+	h->version = (int)be16(b);
+	h->format = (int)be16(b + 2);
+	h->w = (int)be16(b + 4);
+	h->h = (int)be16(b + 6);
+	h->fps100 = (int)be16(b + 8);
+	h->sound = (int)be16(b + 10);
+	h->rate = be32(b + 12);
+	h->duration_ms = be32(b + 16);
+	tl = be16(b + 20);
+	if (h->version != 1) {
+		*why = "the Gateway's video service is another version";
+		return -1;
+	}
+	h->gbytes = avs_group_bytes(h->format);
+	if (!h->gbytes) {
+		*why = "the Gateway sent a picture format EVideo doesn't know";
+		return -1;
+	}
+	if (h->w < 16 || h->w > 640 || (h->w & 15) || h->h < 1 || h->h > 480 || h->fps100 < 100 || h->fps100 > 5000)
+		return -1;
+	if (AVS_HEAD_MIN + tl > p->len)
+		return -1;
+	if (tl > AVS_TITLE_MAX)
+		tl = AVS_TITLE_MAX;
+	for (i = 0; i < tl; i++) {
+		unsigned char c = b[AVS_HEAD_MIN + i];
+		h->title[i] = (char)(c < 32 ? '?' : c);
+	}
+	h->title[tl] = 0;
+	h->upr = h->w / 16;
+	*why = "";
+	return 0;
+}
+
+int avs_palette(const AVS_PKT *p, int *first, int *count, const unsigned char **rgb)
+{
+	unsigned f, c;
+	if (p->type != 'P' || p->len < 4)
+		return -1;
+	f = be16(p->body);
+	c = be16(p->body + 2);
+	if (c < 1 || f + c > 256 || 4 + 3 * (unsigned long)c > p->len)
+		return -1;
+	*first = (int)f;
+	*count = (int)c;
+	*rgb = p->body + 4;
+	return 0;
+}
+
+int avs_check_frame(const AVS_PKT *p, const AVS_HEAD *h, unsigned long *ms)
+{
+	const unsigned char *b = p->body;
+	unsigned long at = 6, pos = 0, total = (unsigned long)h->upr * (unsigned long)h->h;
+	unsigned runs, i;
+	if (p->type != 'V' || p->len < 6)
+		return -1;
+	*ms = be32(b);
+	runs = be16(b + 4);
+	for (i = 0; i < runs; i++) {
+		unsigned long skip, cnt;
+		if (at + 4 > p->len)
+			return -1;
+		skip = be16(b + at);
+		cnt = be16(b + at + 2);
+		pos += skip;
+		/* (inside the picture, and inside its row: vid_frame copies a run
+		   along one line of the screen) */
+		if (cnt == 0 || pos >= total || cnt > (unsigned long)h->upr - pos % (unsigned long)h->upr)
+			return -1;
+		at += 4 + cnt * (unsigned long)h->gbytes;
+		if (at > p->len)
+			return -1;
+		pos += cnt;
+	}
+	/* the packet may be one byte longer than its runs (made even); no more */
+	return at == p->len || at + 1 == p->len ? 0 : -1;
+}
+
+void avs_apply(const AVS_PKT *p, const AVS_HEAD *h, unsigned char *pic, long stride)
+{
+	const unsigned char *s = p->body + 6;
+	unsigned runs = be16(p->body + 4), i;
+	unsigned long pos = 0;
+	int gb = h->gbytes;
+	for (i = 0; i < runs; i++) {
+		unsigned long cnt;
+		pos += be16(s);
+		cnt = be16(s + 2);
+		s += 4;
+		while (cnt) {
+			/* (a run goes on to the next row where it reaches a row's end) */
+			unsigned long y = pos / (unsigned long)h->upr, x = pos % (unsigned long)h->upr;
+			unsigned long n = (unsigned long)h->upr - x;
+			if (n > cnt)
+				n = cnt;
+			memcpy(pic + (long)y * stride + (long)x * gb, s, (size_t)(n * gb));
+			s += n * gb;
+			pos += n;
+			cnt -= n;
+		}
+	}
+}
+
+int avs_end(const AVS_PKT *p, char *text, int n)
+{
+	unsigned long i, k = 0;
+	int st;
+	if (p->type != 'E' || p->len < 2)
+		return 1;
+	st = (int)be16(p->body);
+	for (i = 2; i < p->len && k + 1 < (unsigned long)n; i++) {
+		unsigned char c = p->body[i];
+		if (!c)
+			break;
+		text[k++] = (char)(c < 32 ? '?' : c);
+	}
+	if (n > 0)
+		text[k] = 0;
+	return st ? 1 : 0;
+}

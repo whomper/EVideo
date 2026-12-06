@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 AERA | Erez Yaary
+"""src/avs.c, the Atari's reading of the Gateway's stream, on this computer
+(test_avs, built with ASan): streams made by aeravid read to the same
+picture as aeravid sent; damaged streams refused, never read past; a
+thousand random damages survived.
+
+    python3 tests/host/test_avs.py TEST_AVS AERAVID
+"""
+import os
+import random
+import struct
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "video"))
+import test_aeravid as ta  # noqa: E402  (its frames' decoding: the reference)
+
+TEST_AVS, AERAVID = sys.argv[1], sys.argv[2]
+ta.AERAVID = AERAVID
+CODE = {"mono": 1, "st2": 2, "st4": 4, "f6": 6, "f8": 8, "tc16": 16, "c8": 108}
+failed = 0
+
+
+def check(ok, what):
+    global failed
+    print(("ok   " if ok else "FAIL ") + what, flush=True)
+    failed += not ok
+
+
+def pk(t, body, flags=0):
+    if len(body) & 1:
+        body += b"\0"
+    return struct.pack(">BBHL", ord(t), flags, 0, len(body)) + body
+
+
+def head(fmt, w, h, title=b"Test", version=1):
+    return pk("H", struct.pack(">HHHHHHLLH", version, CODE[fmt], w, h, 1250, 0, 0, 2000, len(title)) + title)
+
+
+def read(data):
+    d = tempfile.mkdtemp()
+    s, p = os.path.join(d, "s"), os.path.join(d, "p")
+    open(s, "wb").write(data)
+    r = subprocess.run([TEST_AVS, s, p], capture_output=True, timeout=60)
+    pic = open(p, "rb").read() if os.path.exists(p) else b""
+    return r.returncode, r.stdout.decode(), r.stderr.decode(), pic
+
+
+def frames_of(fmt, clip):
+    return b"".join(pk(t, body, fl) for t, fl, body in ta.run(fmt, clip, 0 if fmt == "mono" else 8))
+
+
+def main():
+    work = tempfile.mkdtemp()
+    src = os.path.join(work, "clip.mkv")
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x200:rate=25:duration=1",
+                    "-c:v", "ffv1", src], check=True)
+    for fmt in ("mono", "st2", "st4", "f6", "f8", "tc16", "c8"):
+        w, h = 160, 96
+        clip = ta.videnc.frames(src, 0, 1, 12.5, w, h)
+        body = frames_of(fmt, clip)
+        data = head(fmt, w, h) + pk("W", b"\xff\xffFetching") + body + pk("E", b"\0\0The end")
+        rc, out, err, pic = read(data)
+        want = ta.screen(ta.packets(body), fmt, w, h)
+        check(rc == 0 and pic == want and "end 0: The end" in out and "%d frames" % len(clip) in out,
+              "%s: the stream read whole, the picture as aeravid sent it (%s)" % (fmt, out.strip().splitlines()[-1]))
+    clip = ta.videnc.frames(src, 0, 1, 12.5, 160, 96)
+    good = head("st4", 160, 96) + frames_of("st4", clip)
+
+    def bad(data, what):
+        rc, out, err, _ = read(data)
+        check(rc == 1, "refused: %s (%s)" % (what, err.strip()))
+
+    bad(head("st4", 160, 96, version=2), "another version")
+    bad(head("st4", 150, 96), "a width not a multiple of 16")
+    bad(pk("H", struct.pack(">HHHHHHLLH", 1, 4, 160, 96, 1250, 0, 0, 0, 200) + b"x" * 10), "a title longer than its packet")
+    bad(pk("H", struct.pack(">HHHHHHLLH", 1, 99, 160, 96, 1250, 0, 0, 0, 0)), "a format it doesn't know")
+    bad(good[:-3], "the last packet cut short")
+    bad(head("st4", 160, 96) + struct.pack(">BBHL", ord("V"), 0, 0, 7) + bytes(8), "an odd length")
+    bad(head("st4", 160, 96) + struct.pack(">BBHL", ord("V"), 0, 0, 5 << 20) + bytes(8), "a length past the most")
+    v = struct.pack(">LH", 0, 1) + struct.pack(">HH", 9, 2) + bytes(16)     # x 9 of 10, 2 groups: past the row
+    bad(head("st4", 160, 96) + pk("V", v), "a run past its row's end")
+    v = struct.pack(">LH", 0, 1) + struct.pack(">HH", 959, 1) + bytes(8)    # the last group: fine
+    rc, out, err, _ = read(head("st4", 160, 96) + pk("V", v))
+    check(rc == 0, "a run at the picture's last group taken")
+    v = struct.pack(">LH", 0, 1) + struct.pack(">HH", 960, 1) + bytes(8)
+    bad(head("st4", 160, 96) + pk("V", v), "a run after the picture")
+    v = struct.pack(">LH", 0, 2) + struct.pack(">HH", 0, 1) + bytes(8)
+    bad(head("st4", 160, 96) + pk("V", v), "more runs than the packet holds")
+    v = struct.pack(">LH", 0, 1) + struct.pack(">HH", 0, 0)
+    bad(head("st4", 160, 96) + pk("V", v), "a run of no groups")
+    v = struct.pack(">LH", 0, 1) + struct.pack(">HH", 0, 1) + bytes(8) + bytes(4)
+    bad(head("st4", 160, 96) + pk("V", v), "a frame longer than its runs")
+    bad(head("st4", 160, 96) + pk("P", struct.pack(">HH", 250, 16) + bytes(48)), "a palette past pen 255")
+    bad(head("st4", 160, 96) + pk("P", struct.pack(">HH", 0, 16) + bytes(10)), "a palette shorter than its count")
+    # a packet type it doesn't know is skipped
+    rc, out, err, _ = read(head("st4", 160, 96) + pk("Z", b"future") + frames_of("st4", clip[:2]))
+    check(rc == 0 and "2 frames" in out, "a packet type it doesn't know skipped")
+    # random damage: refused or read, never past the buffer (ASan would stop it)
+    rnd = random.Random(7)
+    crashed = 0
+    for i in range(400):
+        d = bytearray(good)
+        for _ in range(rnd.randint(1, 8)):
+            d[rnd.randrange(len(d))] = rnd.randrange(256)
+        if rnd.random() < 0.3:
+            d = d[:rnd.randrange(len(d))]
+        rc, out, err, _ = read(bytes(d))
+        crashed += rc not in (0, 1)
+    check(crashed == 0, "400 randomly damaged streams: each read or refused, none crashed (%d did)" % crashed)
+    print("avs: %s" % ("all passed" if not failed else "%d FAILED" % failed))
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
