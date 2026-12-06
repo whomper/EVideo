@@ -71,16 +71,28 @@ static short saved16[16][3];
 
 /* ---- the screen ---- */
 
-static short *linea(void)
-{
-	register short *a0 __asm__("a0");
-	__asm__ volatile(".word 0xa000" : "=r"(a0) : : "d0", "d1", "d2", "a1", "a2", "memory", "cc");
-	return a0;
-}
-
+/* the screen's bytes a line (Line-A's BYTES_LIN), once; 0 on a FireBee,
+   where 0xa000 is the ColdFire's EMAC (macw: four bytes that swallow the
+   next instruction's word), never Line-A, in a ColdFire build and in a
+   68000 program alike (the _CF_ cookie): the frames then go through the
+   VDI's copy (common's aboutbox.c, EWeb's FireBee fault of 19 Nov 2026) */
 static long bytes_line(void)
 {
-	return linea()[-1];	/* BYTES_LIN */
+	static long bpl = -1;
+	if (bpl < 0) {
+#ifdef __mcoldfire__
+		bpl = 0;
+#else
+		if (get_cookie(0x5F43465FL)) {	/* '_CF_' */
+			bpl = 0;
+		} else {
+			register const short *a0 __asm__("a0");
+			__asm__ volatile(".dc.w 0xa000" : "=r"(a0) : : "d0", "d1", "d2", "a1", "a2", "memory", "cc");
+			bpl = a0[-1];		/* BYTES_LIN */
+		}
+#endif
+	}
+	return bpl;
 }
 
 void player_pixel(short w_um, short h_um)
@@ -565,7 +577,7 @@ static void show(const AVS_PKT *p)
 		vid_frame6(src, off, off_stride, head.w / 16);
 	else
 		vid_frame(src, off, off_stride, head.w / 16, shift);
-	if (main_whole(&pic)) {
+	if (bytes_line() && main_whole(&pic)) {
 		unsigned char *scr = Logbase() + (long)pic.y * bytes_line() + (long)(pic.x / 16) * gbs;
 		int hide;
 		graf_mkstate(&mx, &my, &d, &d);
