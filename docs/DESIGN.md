@@ -326,7 +326,11 @@ the family's Settings dialog, changed; a throwaway copy, never released):
   and any jump to a part already come are at once (the nearest whole picture, then the frames from it); a
   video come whole plays as if it were on the disk. On a machine of 4 MB the last minute or two are kept,
   and a jump before them asks the Gateway again. A jump keeps the picture on the screen and the position
-  and length shown, never a black picture and counters at 0 (a fault of 0.3).
+  and length shown, never a black picture and counters at 0 (a fault of 0.3). The cache is EVideo's own
+  (src/vidcache.c: a byte store of chunks, TT RAM else ST RAM through common's bigbuf.h, kept apart from the
+  index of whole pictures), takes a share of the free memory, never all, and gives it back when another job is
+  refused some. The Performance window shows it in a row of its own ("Kept": a bar, the time kept of the
+  video's and the memory it takes; decided 6 Dec 2026).
 - **Files and the Library** (decided 6 Dec 2026, in 0.4): File > Save As... writes the video as it came to the
   disk, in EVideo's own form (the stream's packets: the picture, and the sound once there is sound); File >
   Open... opens such a file from a disk and plays it without the Gateway; File > Open URL... is the address
