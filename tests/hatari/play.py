@@ -35,6 +35,7 @@ ap.add_argument("machine")
 ap.add_argument("--rate", type=int, default=120000, help="the serial bridge's bytes a second")
 ap.add_argument("--secs", type=int, default=8, help="the test card's length")
 ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":95"))
+ap.add_argument("--nvdi", action="store_true", help="NVDI 5 too (the reference configuration on Falcon-4:256)")
 ap.add_argument("--ui", action="store_true", help="also: Settings' pages, Open address, pause, 10 s on, a dialog over the picture")
 a = ap.parse_args()
 
@@ -61,7 +62,7 @@ subprocess.run(["make", "-s", "-C", ROOT, "build/host/aeravid"], check=True)
 tv.AERAVID = aeravid
 gate = tv.Gate(gw, ["--allow-local"])
 
-r = speed.Rig(os.path.join(work, "atari"), a.machine, display=a.display)
+r = speed.Rig(os.path.join(work, "atari"), a.machine, nvdi=a.nvdi, display=a.display)
 r.extra += r.m.network(a.rate)
 fifo = os.path.join(work, "cmd.fifo")
 r.extra += ["--cmd-fifo", fifo]
@@ -103,7 +104,7 @@ def wait_for(text, secs):
 
 
 try:
-    r.start("C:\\EVIDEO.PRG", ready="EVIDEO ready", boot=180)
+    r.start("C:\\EVIDEO.PRG", ready="EVIDEO ready", boot=300 if a.nvdi else 180)
     desc = r.describe()
     if a.ui:
         away()
