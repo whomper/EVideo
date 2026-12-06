@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 AERA | Erez Yaary */
 /*
- * prefs.h - EVideo's settings: EVIDEO.INF beside the program (a program
+ * prefs.h - EVideo's settings: evideo.inf beside the program (a program
  * only: guidelines 6.1), and the Settings dialog (common's settings.c).
  */
 #ifndef PREFS_H
@@ -12,7 +12,7 @@ enum { SIZE_AUTO, SIZE_160, SIZE_240, SIZE_320, SIZE_640 };
 enum { COL_SCREEN, COL_GREY, COL_BW };
 enum { FPS_AUTO, FPS_625, FPS_10, FPS_125, FPS_25 };
 
-void prefs_read(void);		/* EVIDEO.INF, once, at the start (NATFEATS= too) */
+void prefs_read(void);		/* evideo.inf, once, at the start (NATFEATS= too) */
 void prefs_flush(void);		/* written back if anything changed: at quit */
 void prefs_dialog(void);	/* Options > Settings... */
 

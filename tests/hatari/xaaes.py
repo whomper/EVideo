@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 AERA | Erez Yaary
-"""EVIDEO.PRG under FreeMiNT and XaAES (common/tests/xaaes/run.py: make
+"""evideo.prg under FreeMiNT and XaAES (common/tests/xaaes/run.py: make
 base and fetch.py there first), where its dialogs are windows: Settings
 opened over the main window and moved away by its title bar; the part of
 the main window it uncovered must be drawn again at once, the same as
@@ -28,13 +28,13 @@ import machines  # noqa: E402
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("work")
 ap.add_argument("--machine", default="tt", choices=["tt", "falcon"])
-ap.add_argument("--prg", default=os.path.join(ROOT, "binary", "EVIDEO.PRG"))
+ap.add_argument("--prg", default=os.path.join(ROOT, "binary", "evideo.prg"))
 ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":97"))
 a = ap.parse_args()
 
 work = os.path.abspath(a.work)
 os.makedirs(work, exist_ok=True)
-inf = os.path.join(work, "EVIDEO.INF")
+inf = os.path.join(work, "evideo.inf")
 with open(inf, "w", newline="") as f:
     f.write("NATFEATS=1\r\n")
 run = os.path.join(work, "run")

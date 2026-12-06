@@ -19,16 +19,16 @@ in C for GEM.
 
 ## Getting started
 
-Download the latest `EVIDEO-x.y.zip` from **[Releases](../../releases/latest)** and unpack it. It
+Download the latest `evideo-x.y.zip` from **[Releases](../../releases/latest)** and unpack it. It
 contains:
 
 | File | What it is |
 |---|---|
-| `EVIDEO.PRG` | the program, for every ST, STE, TT and Falcon |
-| `EVIDEO.HYP`, `EVIDEO.REF` | the help, for EHypView or ST-Guide |
+| `evideo.prg` | the program, for every ST, STE, TT and Falcon |
+| `evideo.hyp`, `evideo.ref` | the help, for EHypView or ST-Guide |
 | `icons/` | the desktop icons |
 
-1. Copy `EVIDEO.PRG` into a folder of its own.
+1. Copy `evideo.prg` into a folder of its own.
 2. Start it, and give the Gateway's address in **Options > Settings..., Gateway**.
 3. **File > Open address...** (Shift+^O): paste a video's address and press Return. **Help** opens
    the guide.
@@ -52,10 +52,10 @@ to play some videos without it, in a later EVideo.
 ```sh
 sudo apt install gcc-m68k-linux-gnu python3 ffmpeg   # Debian/Ubuntu; no MiNTLib needed
 pip install numpy pillow                              # for make test's reference encoder
-make            # binary/EVIDEO.PRG
+make            # binary/evideo.prg
 make test       # the stream's reader and the Gateway's video service on this computer
-make dist       # dist/EVIDEO-x.y.zip, as on the Releases page (needs hcp, below)
-make help HCP=/path/to/hcp   # EVIDEO.HYP from docs/GUIDE.md (hcp: common/tools/build-hcp.sh)
+make dist       # dist/evideo-x.y.zip, as on the Releases page (needs hcp, below)
+make help HCP=/path/to/hcp   # evideo.hyp from docs/GUIDE.md (hcp: common/tools/build-hcp.sh)
 ```
 
 `binary/` and `dist/` are what make builds; they are never committed. A release: `tools/bump.py`,
@@ -78,7 +78,7 @@ docs/       the design (DESIGN.md), the user guide (GUIDE.md) and pictures
 damaged ones, the encoder against AERA-Atari's reference (byte for byte), and the video service with
 a stand-in yt-dlp. `python3 tests/hatari/play.py WORK MACHINE [--ui]` plays a test card in Hatari
 through the real service and the emulated network (ST:mono, Falcon-4:256, Falcon-4:16, TT:ttmed).
-`make PROFILE=20 build/atari-prof/EVIDEO.PRG`, then `python3 tests/hatari/speed.py WORK MACHINE` times
+`make PROFILE=20 build/atari-prof/evideo.prg`, then `python3 tests/hatari/speed.py WORK MACHINE` times
 each of the user's actions against the family's speed limits (ST and Falcon-4: the stock machines).
 
 ## Licence

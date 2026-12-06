@@ -9,13 +9,13 @@ colours.
 
 | File | What it is |
 |---|---|
-| `EVIDEO.PRG` | the program, for every ST, STE, TT and Falcon |
-| `EVIDEO.HYP`, `EVIDEO.REF` | this guide, for EHypView or ST-Guide |
-| `icons/` | the desktop icons: `EVIDEO.RSC` (`EVIDEONV.RSC` under NVDI with its own palette), or `EVIDEO.ICN` and `EVIDEOMK.ICN` |
+| `evideo.prg` | the program, for every ST, STE, TT and Falcon |
+| `evideo.hyp`, `evideo.ref` | this guide, for EHypView or ST-Guide |
+| `icons/` | the desktop icons: `evideo.rsc` (`evideonv.rsc` under NVDI with its own palette), or `evideo.icn` and `evideomk.icn` |
 
-- **Install:** copy `EVIDEO.PRG` into a folder of its own, such as `C:\EVIDEO\`. It keeps its
-  settings (`EVIDEO.INF`) beside itself.
-- **This guide:** copy `EVIDEO.HYP` and `EVIDEO.REF` into `C:\GUIDES\`, or beside `EVIDEO.PRG`.
+- **Install:** copy `evideo.prg` into a folder of its own, such as `C:\EVIDEO\`. It keeps its
+  settings (`evideo.inf`) beside itself.
+- **This guide:** copy `evideo.hyp` and `evideo.ref` into `C:\GUIDES\`, or beside `evideo.prg`.
   **Help** in EVideo opens it in EHypView or ST-Guide.
 - **The Gateway:** EVideo plays through the Gateway's video service. Give its address in
   **Options > Settings..., Gateway** (see [[The Gateway]]).

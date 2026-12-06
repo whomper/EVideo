@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 AERA | Erez Yaary */
 /*
- * prefs.c - EVIDEO.INF and the Settings dialog (guidelines 6.1).
+ * prefs.c - evideo.inf and the Settings dialog (guidelines 6.1).
  *
- * The INF is plain text beside EVIDEO.PRG: a setting's ; notes, its
+ * The INF is plain text beside evideo.prg: a setting's ; notes, its
  * NAME=value line, an empty line. It is read once and written back only
  * when something changed (decided 12 Nov 2026), keeping every comment and
  * every line EVideo doesn't know, through futil.c's pf_save (written to
- * EVIDEO.IN$, then renamed over EVIDEO.INF).
+ * evideo.in$, then renamed over evideo.inf).
  *
  * Settings has the pages decided 6 Dec 2026: Picture and Gateway (Sound
  * comes with the sound, 0.3). No explanations in the dialog (decided 3
@@ -80,7 +80,7 @@ void prefs_read(void)
 {
 	const char *dir = app_dir();
 	char v[PREFS_URL_MAX];
-	snprintf(path, sizeof(path), "%sEVIDEO.INF", dir);
+	snprintf(path, sizeof(path), "%sevideo.inf", dir);
 	inf = pf_load(path, &inf_len);
 	if (!inf)
 		return;
@@ -123,7 +123,7 @@ static const char *note(const char *key)
 	if (!strcmp(key, "WINDOW"))
 		return "; The window's place: x,y";
 	if (!strcmp(key, "LOG"))
-		return "; Write a log (EVIDEO.LOG): 1 yes, 0 no";
+		return "; Write a log (evideo.log): 1 yes, 0 no";
 	return 0;
 }
 

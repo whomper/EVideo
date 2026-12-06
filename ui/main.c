@@ -281,9 +281,9 @@ static void do_cmd(int c)
 		menu_icheck(mb.tree, mbar_object(&mb, C_LOG), prefs_log());
 		break;
 	case C_GUIDE:
-		/* EVIDEO.HYP in the viewer that runs, else how to get one, with
+		/* evideo.hyp in the viewer that runs, else how to get one, with
 		   the keys for what EVideo shows itself (guidelines 4.3; D10) */
-		if (help_key(app_dir(), "EVIDEO.HYP", 0, "Keys"))
+		if (help_key(app_dir(), "evideo.hyp", 0, "Keys"))
 			keys_box();
 		break;
 	case C_KEYS:

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 AERA | Erez Yaary
 """EVideo's speed rig (the guidelines' Speed, common/tests/speed/speed.py):
-the profiled build (make PROFILE=20 build/atari-prof/EVIDEO.PRG) on one of
+the profiled build (make PROFILE=20 build/atari-prof/evideo.prg) on one of
 the family's machines, the user's actions one at a time, each one's longest
 stretch between event calls (AESGAP) against the guidelines' time. The
 video is play.py's test card through the real videogate and FAKESTNG.
@@ -28,7 +28,7 @@ import card  # noqa: E402
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("work")
 ap.add_argument("machine")
-ap.add_argument("--prg", default=os.path.join(ROOT, "build", "atari-prof", "EVIDEO.PRG"))
+ap.add_argument("--prg", default=os.path.join(ROOT, "build", "atari-prof", "evideo.prg"))
 ap.add_argument("--rate", type=int, default=120000, help="the serial bridge's bytes a second")
 ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":93"))
 ap.add_argument("--nvdi", action="store_true")
@@ -42,9 +42,9 @@ r = speed.Rig(os.path.join(work, "atari"), a.machine, nvdi=a.nvdi, display=a.dis
 r.extra += r.m.network(a.rate)
 fifo = os.path.join(work, "cmd.fifo")
 r.extra += ["--cmd-fifo", fifo]
-shutil.copy(a.prg, os.path.join(work, "EVIDEO.PRG"))
-r.put(os.path.join(work, "EVIDEO.PRG"))
-r.write("EVIDEO.INF", "NATFEATS=1\n\nGATE=127.0.0.1\n\nGATEPORT=%d\n\nADDRESS=%s\n" % (gate.port, page))
+shutil.copy(a.prg, os.path.join(work, "evideo.prg"))
+r.put(os.path.join(work, "evideo.prg"))
+r.write("evideo.inf", "NATFEATS=1\n\nGATE=127.0.0.1\n\nGATEPORT=%d\n\nADDRESS=%s\n" % (gate.port, page))
 
 
 def lines():
@@ -74,7 +74,7 @@ def away():
 
 rc = 1
 try:
-    r.start("C:\\EVIDEO.PRG", ready="EVIDEO ready", boot=300 if a.nvdi else 180)
+    r.start("C:\\evideo.prg", ready="EVIDEO ready", boot=300 if a.nvdi else 180)
     away()
     r.act("Settings opened", speed.DIALOG, lambda: r.key("ctrl+comma"))
     r.act("Settings closed: the window drawn again", speed.WINDOW, undo)

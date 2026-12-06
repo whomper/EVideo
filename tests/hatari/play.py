@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 AERA | Erez Yaary
-"""EVIDEO.PRG playing through the Gateway, in Hatari: videogate runs here
+"""evideo.prg playing through the Gateway, in Hatari: videogate runs here
 with real ffmpeg and aeravid and a stand-in yt-dlp (video/test_videogate.py's),
 the video a test card made here; the Atari reaches it through FAKESTNG and
 its serial bridge (common/tools/machines.py's network). EVideo starts with
@@ -44,8 +44,8 @@ r = speed.Rig(os.path.join(work, "atari"), a.machine, nvdi=a.nvdi, display=a.dis
 r.extra += r.m.network(a.rate)
 fifo = os.path.join(work, "cmd.fifo")
 r.extra += ["--cmd-fifo", fifo]
-r.put(os.path.join(ROOT, "binary", "EVIDEO.PRG"))
-r.write("EVIDEO.INF", "NATFEATS=1\n\nGATE=127.0.0.1\n\nGATEPORT=%d\n\nADDRESS=%s\n" % (gate.port, page))
+r.put(os.path.join(ROOT, "binary", "evideo.prg"))
+r.write("evideo.inf", "NATFEATS=1\n\nGATE=127.0.0.1\n\nGATEPORT=%d\n\nADDRESS=%s\n" % (gate.port, page))
 failed = 0
 
 
@@ -82,7 +82,7 @@ def wait_for(text, secs):
 
 
 try:
-    r.start("C:\\EVIDEO.PRG", ready="EVIDEO ready", boot=300 if a.nvdi else 180)
+    r.start("C:\\evideo.prg", ready="EVIDEO ready", boot=300 if a.nvdi else 180)
     desc = r.describe()
     if a.ui:
         away()

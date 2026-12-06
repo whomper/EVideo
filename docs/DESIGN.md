@@ -188,7 +188,7 @@ picture has changed so much that it no longer fits (a scene change, with a whole
 
 ## 4. The player on the Atari
 
-- **One program, `EVIDEO.PRG`, 68000 code**, for every machine (guidelines 7.4's pattern): the Gateway route
+- **One program, `evideo.prg`, 68000 code**, for every machine (guidelines 7.4's pattern): the Gateway route
   in the program, the Direct route in overlays loaded only when chosen: `VDEC.OVL` (FFmpeg's H.264 and AAC,
   68060/68080 code; `VDECFB.OVL` for the FireBee's ColdFire) and the family's `TLS.OVL` / `TLSFB.OVL` for
   HTTPS. An ST never loads them. No accessory: a player wants the machine's memory (D6).
@@ -306,7 +306,7 @@ the family's Settings dialog, changed; a throwaway copy, never released):
   station) in 0.4. Direct plays MP4 files and plain MP4 links; YouTube only through the Gateway.
 - **D4** File > Save to disk... in 0.4: the Gateway's stream written to a file and played from the disk.
 - **D5** yt-dlp on the Gateway (3.5).
-- **D6** A program only, `EVIDEO.PRG`; no accessory.
+- **D6** A program only, `evideo.prg`; no accessory.
 - **D7** No sound on a plain ST for now (its YM measured later); 8-bit mono at 12.5 kHz the default elsewhere.
 - **The first build** (decided 6 Dec 2026, on its Hatari shots, `docs/mockups/0.2`): the strip a little taller
   with EPlay's own controls (its Play/Pause, its 10 s buttons, its position bar and volume), so the user

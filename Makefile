@@ -1,19 +1,19 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 AERA | Erez Yaary
 # EVideo.
-#   make            binary/EVIDEO.PRG: 68000 code for every Atari, on
+#   make            binary/evideo.prg: 68000 code for every Atari, on
 #                   common's runtime (freestanding; the header written by
 #                   common/tools/elf2tos.py)
-#   make help       binary/EVIDEO.HYP and .REF from docs/GUIDE.md (HCP=path to
+#   make help       binary/evideo.hyp and .REF from docs/GUIDE.md (HCP=path to
 #                   hcp: common/tools/build-hcp.sh DIR)
-#   make dist       dist/: each file and EVIDEO-x.y.zip, as on the Releases page
+#   make dist       dist/: each file and evideo-x.y.zip, as on the Releases page
 #   make test       the stream's reader (src/avs.c, under ASan, against
 #                   aeravid's streams and damaged ones); the Gateway's
 #                   video service on this computer: aeravid against
 #                   vidbench's videnc.py (needs ffmpeg, numpy and Pillow)
 #                   and videogate with a stand-in yt-dlp (ffmpeg); the
 #                   68000 build's odd accesses (common's oddaccess.py)
-#   make PROFILE=20 build/atari-prof/EVIDEO.PRG   the speed rig's build (tests/hatari/speed.py)
+#   make PROFILE=20 build/atari-prof/evideo.prg   the speed rig's build (tests/hatari/speed.py)
 CROSS   ?= m68k-linux-gnu-
 CC      := $(CROSS)gcc
 GCCINC  := $(shell $(CC) -print-file-name=include 2>/dev/null)
@@ -26,7 +26,7 @@ CFLAGS  := -m68000 -O2 -fomit-frame-pointer -ffreestanding -fno-builtin -fno-pic
            -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -Wall -Wno-pointer-sign \
            -nostdinc -isystem $(GCCINC) -Icommon/atari/include $(INC)
 OWNWARN := -Wextra -Wno-unused-parameter -Werror
-# make PROFILE=20 build/atari-prof/EVIDEO.PRG: the speed rig's build (gem.c's
+# make PROFILE=20 build/atari-prof/evideo.prg: the speed rig's build (gem.c's
 # AESGAP lines for stretches of 20 ms or more), apart from the release's
 ifneq ($(PROFILE),)
 O       := $(B)/atari-prof
@@ -45,11 +45,11 @@ OBJS    := $(O)/crt0.o $(O)/nf.o $(O)/crash_s.o $(O)/sting_s.o $(O)/vidcopy_s.o 
            $(addprefix $(O)/,$(addsuffix .o,$(OWN) $(OWNA) $(OWNS) $(CSRC) $(CATARI) $(CUI))) $(O)/gem_emu.o
 HDRS    := $(wildcard src/*.h ui/*.h atari/*.h common/src/*.h common/atari/*.h common/atari/include/*.h common/ui/*.h)
 
-all: binary/EVIDEO.PRG
+all: binary/evideo.prg
 
-binary/EVIDEO.PRG: $(O)/evideo.elf common/tools/elf2tos.py | binary
+binary/evideo.prg: $(O)/evideo.elf common/tools/elf2tos.py | binary
 	python3 common/tools/elf2tos.py $< $@
-$(O)/EVIDEO.PRG: $(O)/evideo.elf common/tools/elf2tos.py
+$(O)/evideo.prg: $(O)/evideo.elf common/tools/elf2tos.py
 	python3 common/tools/elf2tos.py $< $@
 VERSION_STR := $(shell cat VERSION)
 $(O)/version.c: FORCE | $(O)
@@ -81,30 +81,33 @@ $(O)/%_s.o: common/atari/%.S | $(O)
 $(O) $(H) binary:
 	mkdir -p $@
 
-# EVIDEO.HYP from docs/GUIDE.md with the family's front page (docs/front.json,
+# evideo.hyp from docs/GUIDE.md with the family's front page (docs/front.json,
 # common/tools/helpfront.py; the banner common/help/EVIDEO.IMG is AERA-Atari's),
-# and EVIDEO.REF, its pages' names (the guidelines, 4.3)
+# and evideo.ref, its pages' names (the guidelines, 4.3)
 HCP     ?= hcp
-help: binary/EVIDEO.HYP
-binary/EVIDEO.HYP: docs/GUIDE.md common/tools/mkhelp.py VERSION docs/front.json docs/help/WINDOW.IMG \
+help: binary/evideo.hyp
+binary/evideo.hyp: docs/GUIDE.md common/tools/mkhelp.py VERSION docs/front.json docs/help/WINDOW.IMG \
                    common/help/EVIDEO.IMG common/tools/helpfront.py common/tools/gemimg.py | binary
 	mkdir -p $(B)/help
-	python3 common/tools/mkhelp.py docs/GUIDE.md VERSION $(B)/help/EVIDEO.STG --database "EVideo - videos on every Atari" --subject Video
-	python3 common/tools/helpfront.py page docs/front.json $(B)/help/EVIDEO.STG $(B)/help/EVIDEO.STG
-	$(HCP) -q -o $@ $(B)/help/EVIDEO.STG >/dev/null
-	test -s binary/EVIDEO.REF
+	python3 common/tools/mkhelp.py docs/GUIDE.md VERSION $(B)/help/evideo.stg --database "EVideo - videos on every Atari" --subject Video
+	python3 common/tools/helpfront.py page docs/front.json $(B)/help/evideo.stg $(B)/help/evideo.stg
+	$(HCP) -q -o $@ $(B)/help/evideo.stg >/dev/null
+	test -s binary/evideo.ref
 
-# what the Releases page has: each file, and all of them in EVIDEO-x.y.zip
-DIST    := binary/EVIDEO.PRG binary/EVIDEO.HYP binary/EVIDEO.REF
-ICONS   := icons/EVIDEO.RSC icons/EVIDEONV.RSC icons/EVIDEO.ICN icons/EVIDEOMK.ICN
+# what the Releases page has: each file, and all of them in evideo-x.y.zip
+DIST    := binary/evideo.prg binary/evideo.hyp binary/evideo.ref
+ICONS   := icons/evideo.rsc icons/evideonv.rsc icons/evideo.icn icons/evideomk.icn
 dist: all help
 	rm -rf dist
 	mkdir -p dist/zip/icons
 	cp $(DIST) $(ICONS) dist/
 	cp $(DIST) dist/zip/
 	cp $(ICONS) dist/zip/icons/
-	cd dist/zip && zip -q -9 -r ../EVIDEO-$(VERSION_STR).zip .
+	cd dist/zip && zip -q -9 -r ../evideo-$(VERSION_STR).zip .
 	rm -rf dist/zip
+	@# every name in lowercase (the guidelines, 6.6): the files and the zip's
+	@bad=$$( (ls dist; unzip -Z1 dist/evideo-$(VERSION_STR).zip) | grep '[A-Z]' ); \
+	if [ -n "$$bad" ]; then echo "make dist: a capital in a released name: $$bad"; exit 1; fi
 
 $(H)/aeravid: video/aeravid.c | $(H)
 	cc -O2 -Wall -Wextra -Werror -o $@ $<
