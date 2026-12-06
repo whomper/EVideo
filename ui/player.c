@@ -35,6 +35,7 @@
 #include "prefs.h"
 #include "urldlg.h"
 #include "bgwork.h"
+#include "evlog.h"
 
 #define Logbase() ((unsigned char *)trap14_w(3))
 #define RING_MIN (96L << 10)
@@ -286,6 +287,7 @@ static void say(const char *what)
 	char l[120];
 	snprintf(l, sizeof(l), "EVIDEO %s\n", what);
 	nf_debug(l);
+	evlog("%s", what);
 }
 
 static void close_sock(void)
@@ -414,6 +416,12 @@ static int start(void)
 	last_pts = 0;
 	state = PS_WAITING;
 	status("The Gateway is fetching the video...");
+	{
+		char *e = strstr(req, " HTTP/1.0");
+		if (e)
+			*e = 0;		/* (the request's line alone, for the log) */
+		evlog("to the Gateway %s port %d: %s", gate, (int)prefs_port(), req);
+	}
 	say("request sent");
 	return 1;
 }
@@ -519,6 +527,8 @@ static int got_head(const AVS_PKT *p)
 		fail("The Gateway sent another picture format than asked for.");
 		return 0;
 	}
+	evlog("the video: \"%s\", %d x %d, %d.%02d frames a second, %lu s", head.title, head.w, head.h,
+	      head.fps100 / 100, head.fps100 % 100, head.duration_ms / 1000);
 	need = (long)(head.w / 16) * gbs * head.h;
 	free(off);
 	off_stride = (long)(head.w / 16) * gbs;
@@ -706,6 +716,14 @@ static int header(void)
 			break;
 	if (i >= wr)
 		return 0;
+	{
+		char st[60];
+		long k;
+		for (k = 0; k < i && k < (long)sizeof(st) - 1 && ring[k] != '\r'; k++)
+			st[k] = ring[k] >= 32 ? (char)ring[k] : '?';
+		st[k] = 0;
+		evlog("the Gateway answered: %s", st);	/* (its status line) */
+	}
 	if (wr < 12 || memcmp(ring + 9, "200", 3)) {
 		/* the service's answer: "videogate: why", once the connection ends */
 		return -1;
@@ -735,6 +753,7 @@ static void refused(void)
 		memmove(why, why + 11, strlen(why + 11) + 1);
 	if (why[0] >= 'a' && why[0] <= 'z')
 		why[0] = (char)(why[0] - 32);
+	evlog("the Gateway's reason: %s", k ? why : "(none given)");
 	fail(k ? why : "The Gateway refused the video.");
 }
 

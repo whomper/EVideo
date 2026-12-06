@@ -18,6 +18,7 @@
 #include "player.h"
 #include "strip.h"
 #include "crash.h"
+#include "evlog.h"
 #include "prefs.h"
 #include "busy.h"
 #include "help.h"
@@ -82,6 +83,8 @@ void status(const char *s)
 	snprintf(info, sizeof(info), " %s", s);
 	snprintf(line, sizeof(line), "EVIDEO status: %s\n", s);
 	nf_debug(line);
+	if (strncmp(s, "Playing: ", 9))	/* (not each second's time) */
+		evlog("%s", s);
 	if (wh > 0 && strcmp(info, info_set)) {
 		strcpy(info_set, info);
 		wind_set_str(wh, WF_INFO, info_set);
@@ -278,6 +281,8 @@ static void do_cmd(int c)
 		break;
 	case C_LOG:
 		prefs_set_log(!prefs_log());
+		evlog_switch(prefs_log());
+		evlog("Write a log: on");
 		menu_icheck(mb.tree, mbar_object(&mb, C_LOG), prefs_log());
 		break;
 	case C_GUIDE:
@@ -463,6 +468,9 @@ int app_main(void)
 		return 1;
 	}
 	menu_icheck(mb.tree, mbar_object(&mb, C_LOG), prefs_log());
+	evlog_switch(prefs_log());
+	evlog("the screen %d x %d, %d planes; the Gateway %s, port %d", scr_w, scr_h, planes,
+	      prefs_gate()[0] ? prefs_gate() : "(none set)", (int)prefs_port());
 	menu_bar(mb.tree, 1);
 	graf_mouse(ARROW, 0);
 	help_init();
@@ -476,6 +484,8 @@ int app_main(void)
 			player_step();
 	player_stop();
 	player_exit();
+	evlog("quit");
+	evlog_save();
 	strip_exit();
 	prefs_flush();
 	if (wh > 0) {

@@ -45,7 +45,7 @@ r.extra += r.m.network(a.rate)
 fifo = os.path.join(work, "cmd.fifo")
 r.extra += ["--cmd-fifo", fifo]
 r.put(os.path.join(ROOT, "binary", "evideo.prg"))
-r.write("evideo.inf", "NATFEATS=1\n\nGATE=127.0.0.1\n\nGATEPORT=%d\n\nADDRESS=%s\n" % (gate.port, page))
+r.write("evideo.inf", "NATFEATS=1\n\nLOG=1\n\nGATE=127.0.0.1\n\nGATEPORT=%d\n\nADDRESS=%s\n" % (gate.port, page))
 failed = 0
 
 
@@ -150,6 +150,11 @@ try:
         r.key("ctrl+q")
         done = wait_for("EVIDEO done", 15)
     check(done, "quit")
+    # Write a log is on (LOG=1): evideo.log beside the program, with the run's lines
+    logs = [n for n in os.listdir(r.hd) if n.lower() == "evideo.log"]
+    text = open(os.path.join(r.hd, logs[0]), errors="replace").read() if logs else ""
+    check(all(t in text for t in ("EVideo ", "to the Gateway", "the Gateway answered: HTTP/1.0 200", "the video: ",
+                                  "ended", "quit")), "evideo.log written: the request, the answer, the video, the end")
 finally:
     r.stop()
     gate.stop()

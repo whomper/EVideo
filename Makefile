@@ -35,7 +35,7 @@ endif
 LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/atari/link.ld \
            -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments
 
-OWN     := main draw prefs urldlg strip player about
+OWN     := main draw prefs urldlg strip player about evlog
 OWNA    := plat_tos
 OWNS    := avs
 CSRC    := util futil conn charset bidi
