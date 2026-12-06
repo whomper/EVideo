@@ -137,6 +137,11 @@ static void layout(void)
 	st.h = strip_height();
 	player_layout(&pic);
 	strip_layout(&st);
+	{
+		char l[60];
+		snprintf(l, sizeof(l), "EVIDEO work %d %d %d %d\n", work.x, work.y, work.w, work.h);
+		nf_debug(l);
+	}
 }
 
 /* the window again at the picture's size, where it is */
@@ -379,6 +384,19 @@ static int turn(unsigned long wait)
 	return (e.which & (MU_KEYBD | MU_MESAG | MU_BUTTON)) != 0;
 }
 
+/* the window drawn again behind a dialog window (Settings, Open address,
+   About) as the AES asks, while the dialog waits: under a multitasking
+   AES a dialog moved leaves the window to be drawn at once (guidelines
+   3.5), not when the dialog closes */
+static void redraw_under(const short *m)
+{
+	GRECT a;
+	if (m[0] != WM_REDRAW || m[3] != wh)
+		return;
+	a.x = m[4], a.y = m[5], a.w = m[6], a.h = m[7];
+	main_redraw(&a);
+}
+
 /* a crash: the screen's colours given back before EVideo goes (the
    video's pens, the strip's in true colour: guidelines 5.2) */
 static void crash_quit(const char *what)
@@ -425,6 +443,7 @@ int main(void)
 	text_font(vdi_h, 1, cw, ch);
 	crash_install(app_dir(), "EVideo", app_version);
 	crash_cleanup = crash_quit;
+	dlg_redraw_hook = redraw_under;
 	wind_get(0, WF_WORKXYWH, &desk_x, &desk_y, &desk_w, &desk_h);
 	pf_idle = ev_idle;
 	if (mbar_build(&mb, bar, gl_wchar, gl_hchar, scr_w, scr_h)) {

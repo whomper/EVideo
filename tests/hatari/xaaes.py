@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 AERA | Erez Yaary
+"""EVIDEO.PRG under FreeMiNT and XaAES (common/tests/xaaes/run.py: make
+base and fetch.py there first), where its dialogs are windows: Settings
+opened over the main window and moved away by its title bar; the part of
+the main window it uncovered must be drawn again at once, the same as
+before Settings opened (guidelines 3.5: the window behind a dialog is
+drawn while the dialog waits, not when it closes).
+
+    python3 tests/hatari/xaaes.py WORK [--machine tt|falcon]
+
+Exit 1 when the uncovered part differs, or a step didn't come.
+"""
+import argparse
+import os
+import re
+import subprocess
+import sys
+
+from PIL import Image, ImageChops
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.join(HERE, "..", "..")
+sys.path.insert(0, os.path.join(ROOT, "common", "tools"))
+import machines  # noqa: E402
+
+ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+ap.add_argument("work")
+ap.add_argument("--machine", default="tt", choices=["tt", "falcon"])
+ap.add_argument("--prg", default=os.path.join(ROOT, "binary", "EVIDEO.PRG"))
+ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":97"))
+a = ap.parse_args()
+
+work = os.path.abspath(a.work)
+os.makedirs(work, exist_ok=True)
+inf = os.path.join(work, "EVIDEO.INF")
+with open(inf, "w", newline="") as f:
+    f.write("NATFEATS=1\r\n")
+run = os.path.join(work, "run")
+log = os.path.join(run, "hatari.log")
+failed = 0
+
+
+def check(ok, what):
+    global failed
+    print(("ok   " if ok else "FAIL ") + what, flush=True)
+    failed += not ok
+
+
+def xa(steps):
+    return subprocess.run([sys.executable, os.path.join(ROOT, "common", "tests", "xaaes", "run.py"), run,
+                           machines.emutos(), a.prg, "--copy", inf, "--machine", a.machine,
+                           "--display", a.display, "--steps", steps]).returncode
+
+
+def rect(line):
+    m = re.search(r"%s (-?\d+) (-?\d+) (\d+) (\d+)" % line, open(log, errors="replace").read())
+    return tuple(int(v) for v in m.groups()) if m else None
+
+
+# Settings is centred: where it opens is known from its line; its title bar is the 19 pixels above
+# its tree (XaAES's window). Moved straight down by DY, it uncovers its top DY rows
+DY = 240
+rc = xa("until EVIDEO ready;move 1270 950;wait 3;shot;ctrl ,;until EVIDEO settings;wait 3;shot;"
+        "drag 640 366 640 %d;wait 8;shot" % (366 + DY))
+win, dlg = rect("EVIDEO work"), rect("EVIDEO settings")
+check(rc == 0 and win and dlg, "EVideo started and Settings opened (%s, %s)" % (win, dlg))
+shots = sorted(os.listdir(os.path.join(run, "shots"))) if os.path.isdir(os.path.join(run, "shots")) else []
+check(len(shots) == 3, "three screenshots")
+if not failed:
+    before, after = (Image.open(os.path.join(run, "shots", s)).convert("L") for s in (shots[0], shots[2]))
+    wx, wy, ww, wh = win
+    dx, dy, dw, dh = dlg
+    # the part of the main window's work area (EVideo's to draw; the frame is the AES's) that Settings
+    # covered (its title bar and tree) and no longer does
+    x0, x1 = max(wx, dx), min(wx + ww, dx + dw)
+    y0, y1 = max(wy, dy - 19), min(wy + wh, dy - 19 + DY, dy + dh)
+    check(x1 > x0 and y1 > y0, "Settings covered part of the main window (%d,%d to %d,%d)" % (x0, y0, x1, y1))
+    if x1 > x0 and y1 > y0:
+        box = (x0, y0, x1, y1)
+        diff = ImageChops.difference(before.crop(box), after.crop(box))
+        bad = sum(1 for p in diff.getdata() if p)
+        check(bad == 0, "the uncovered part drawn again as before Settings opened (%d pixels differ)" % bad)
+print("xaaes on %s: %s" % (a.machine, "all passed" if not failed else "%d FAILED" % failed))
+sys.exit(1 if failed else 0)
