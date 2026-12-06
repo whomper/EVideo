@@ -1,0 +1,682 @@
+diff -ruN a2/common/README.md b/common/README.md
+--- a2/common/README.md	2026-12-06 21:00:49.000000000 +0000
++++ b/common/README.md	2026-12-06 21:16:58.392423703 +0000
+@@ -500,11 +500,24 @@
+ | the DMA's place as the clock | `snd_played()`: the DMA's frames since the open, 32 bits, only ever up, a plain read outside the tick; brought up to date by `snd_update()` from the tick (`feed_on(tick, hz)`), and where the sound is the XBIOS's alone by `snd_poll()` and `feed_poll()` from GEM's turn (there it steps with the 200 Hz clock between `Buffptr`'s words: 5 ms) |
+ | pause and resume | `snd_pause()`: the DMA stopped where it is, the ring turned so that what was written plays first, the sound given back (`snd_give`). `snd_resume()`: taken again (0: another program has it, still paused), set up again (the codec's volume as it was), played on; `snd_played()` kept, `snd_paused()` |
+ | silence where it falls behind | `snd_quiet(lead)` from the tick: with fewer than `lead` frames written ahead, silence up to it, never the ring's old sound. A stretch counts once in `snd_underruns` (until the program writes again), its frames in `snd_silent`: the program's own place is `snd_played() - snd_silent` |
+-| everything given back | `snd_exit()` at the end (the ring, the matrix's registers, the 8-bit DMA's, the codec's adder); `snd_term()`, `feed_term()` and `ym_term()` from the program's own terminate handler in supervisor mode (`crash.h`), so that a crash leaves no DMA running, no Timer A taken, no sound locked |
++| everything given back | `snd_exit()` at the end (the ring, the matrix's registers, the 8-bit DMA's, the codec's adder); and however the program ends (a crash, a MiNT signal it can hear), `term_install()` once at the start (`atari/term.c/.h`, below): its terminate handler calls `feed_term()`, `ym_term()` and `snd_term()` where they are linked, so that a crash leaves no DMA running, no Timer A taken, no sound locked |
+ 
+ EPlay's own rings (`snd_open`: 16-bit frames at the file's rate, `snd_ptr`, resampled to the 8-bit
+ DMA's rate by `snd_wrote`; `snd_put8_raw`) are there too; a program uses one kind or the other.
+ 
++**The terminate handler** (`atari/term.c/.h`, 6 Dec 2026, EPlay's term.c made the family's):
++`term_install()` puts a handler on the terminate vector (etv_term, `Setexc(0x102)`) on crash.h's chain,
++before or after `crash_install`. Its entry has an XBRA header (`'AETM'`). It runs once, in supervisor
++mode, however the program ends: a Pterm, a crash after the catcher's report, or under MiNT a signal the
++process can hear (SIGTERM, SIGBUS, SIGILL; never SIGKILL). It takes itself off the vector (out of the
++XBRA chain when another hooked it after) and calls the program's own `term_app()` first (a weak hook:
++EPlay's DSP and its host port). Then it calls `feed_term()`, `ym_term()` and `snd_term()`, each only where
++it is linked (weak references) and only if it was set up. No AES or VDI; `snd_term`'s Unlocksnd is the one
++XBIOS call. NatFeats: "AERA term: the tick and the sound put away". `tests/term`: the walk off the vector
++on the build machine (`make test`); TERMSND.PRG (`make prg`, `run.py`) plays sound in a child that
++crashes (TOS 4.04, TOS 1.62), quits with everything running, or is killed under FreeMiNT (SIGTERM,
++SIGBUS, SIGILL). The parent then finds Timer A, the DMA and the sound free, and plays.
++
+ Weak hooks, as `gem_emu.c` does `evnt_multi_emu`: `snd_exit_hook()` runs in `snd_exit` before the
+ sound is given back (EPlay's FDI lines put back), `snd_is_080()` says a Vampire's 68080 (EPlay's
+ test in its decoder); empty or 0 when the program has none. A program with its own work at the
+diff -ruN a2/common/atari/term.c b/common/atari/term.c
+--- a2/common/atari/term.c	1970-01-01 00:00:00.000000000 +0000
++++ b/common/atari/term.c	2026-12-06 21:02:46.214240468 +0000
+@@ -0,0 +1,120 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * term.c - the terminate handler (term.h), EPlay's term.c made the
++ * family's: its own work (the DSP, the host port) left to the program's
++ * term_app.
++ */
++#include "tos.h"
++#include "term.h"
++
++/* what the program links: called where it is there, else left out (with
++   --gc-sections a program without sound carries none of it) */
++void feed_term(void) __attribute__((weak));
++void ym_term(void) __attribute__((weak));
++void snd_term(void) __attribute__((weak));
++void term_app(void) __attribute__((weak));
++
++volatile short term_ran;
++static short mint;		/* the vector is the process's own: nothing to unhook */
++
++extern long term_old;		/* (below: the XBRA header's "before") */
++void term_vec(void);
++void term_c(void);
++
++#define XBRA 0x58425241L
++#define ETV_TERM ((volatile long *)0x408L)
++
++int term_unhook_at(volatile long *vec, long ours, long old)
++{
++	long a = *vec;
++	int n;
++	if (a == ours) {
++		*vec = old;
++		return 1;
++	}
++	for (n = 0; n < 16 && a && !(a & 1); n++) {
++		long *p = (long *)a;
++		if (p[-3] != XBRA)
++			return 0;	/* (hooked over without XBRA: nothing to walk) */
++		if (p[-1] == ours) {
++			p[-1] = old;
++			return 1;
++		}
++		a = p[-1];
++	}
++	return 0;
++}
++
++#pragma GCC diagnostic ignored "-Warray-bounds"	/* a fixed system address */
++
++void term_c(void)
++{
++	if (term_ran)
++		return;		/* (once, however it is reached) */
++	term_ran = 1;
++	if (!mint)
++		term_unhook_at(ETV_TERM, (long)term_vec, term_old);
++	if (term_app)
++		term_app();
++	if (feed_term)
++		feed_term();
++	if (ym_term)
++		ym_term();
++	if (snd_term)
++		snd_term();
++	nf_debug("AERA term: the tick and the sound put away\n");	/* (the rigs': a crash's end too) */
++}
++
++__asm__(
++	"	.text\n"
++	"	.even\n"
++	"	.long	0x58425241, 0x4145544D\n"	/* 'XBRA', 'AETM' */
++	"	.globl	term_old\n"
++	"term_old:\n"
++	"	.long	0\n"
++	"	.globl	term_vec\n"
++	"term_vec:\n"
++#ifdef __mcoldfire__
++	/* (the ColdFire: no predecrementing movem) */
++	"	lea	-24(%sp),%sp\n"
++	"	movem.l	%d0-%d2/%a0-%a2,(%sp)\n"
++	"	jsr	term_c\n"
++	"	movem.l	(%sp),%d0-%d2/%a0-%a2\n"
++	"	lea	24(%sp),%sp\n"
++#else
++	"	movem.l	%d0-%d2/%a0-%a2,-(%sp)\n"
++	"	jsr	term_c\n"
++	"	movem.l	(%sp)+,%d0-%d2/%a0-%a2\n"
++#endif
++	"	tst.l	term_old\n"
++	"	beq.s	1f\n"
++	"	move.l	term_old,-(%sp)\n"
++	"1:	rts\n");
++
++/* Setexc(vec, new): the old one */
++static long setexc(short vec, long fn)
++{
++	register long r __asm__("d0");
++	__asm__ volatile(
++		"move.l	%2,-(%%sp)\n\t"
++		"move.w	%1,-(%%sp)\n\t"
++		"move.w	#5,-(%%sp)\n\t"
++		"trap	#13\n\t"
++		"addq.l	#8,%%sp"
++		: "=r"(r)
++		: "r"(vec), "r"(fn)
++		: "d1", "d2", "a0", "a1", "a2", "memory", "cc");
++	return r;
++}
++
++void term_install(void)
++{
++	long now = setexc(0x102, -1L);
++	if (now == (long)term_vec)
++		return;		/* (on it already) */
++	mint = get_cookie(0x4D694E54L) != 0;	/* 'MiNT' */
++	term_ran = 0;
++	term_old = now;
++	setexc(0x102, (long)term_vec);
++}
+diff -ruN a2/common/atari/term.h b/common/atari/term.h
+--- a2/common/atari/term.h	1970-01-01 00:00:00.000000000 +0000
++++ b/common/atari/term.h	2026-12-06 21:02:34.702240056 +0000
+@@ -0,0 +1,54 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * term.h - a program ending however it ends (quit, a crash, killed under
++ * MiNT by a signal it can hear): the terminate vector (etv_term, Setexc
++ * 0x102) takes the sound's tick (Timer A) and the sound itself (the DMA,
++ * the matrix, the sound system's lock) away before the program's memory
++ * goes. EPlay's term.c (a tester's CT60 under FreeMiNT, 9 and 15 Nov 2026:
++ * a player killed took the system down, or left the sound locked until a
++ * reboot), shared for EVideo's sound (6 Dec 2026).
++ *
++ * It sits on crash.h's chain as crash.h describes: Setexc(0x102), its entry
++ * with an XBRA header ('XBRA', 'AETM', the one before it), every register
++ * kept, then on to the one before it. With crash_install or without, in
++ * either order: on a crash the catcher writes CRASH.LOG and the program
++ * ends by Pterm, which runs this handler (on top) and then the catcher's.
++ * It runs once however often it is called, and takes itself off the
++ * vector as it runs: from the vector when it is on top, else out of the
++ * XBRA chain of what hooked it after (plain TOS: etv_term is $408, the
++ * system's, and would lead into the program's freed memory at the next
++ * program's end). Under MiNT the vector is the process's own and goes
++ * with it.
++ *
++ * What it does, in supervisor mode, with no VDI or AES: term_app() first
++ * where the program has one (a weak hook: EPlay's DSP and its host
++ * port's interrupt), then feed_term(), ym_term() and snd_term() where the
++ * program has them linked (weak references), each of which does nothing
++ * unless it was set up (feed_on, ym, snd_init found the DMA).
++ * snd_term gives the sound system's lock back with Unlocksnd, an XBIOS
++ * call (a trap: fine in a terminate handler, as EPlay has done since 9
++ * Nov 2026).
++ *
++ *     term_install();    once, at the start: after crash_install or before
++ *     ...                the program's own end puts its sound away as before
++ *                        (snd_exit, feed_off); the handler then finds nothing
++ *                        left to do
++ */
++#ifndef AERA_TERM_H
++#define AERA_TERM_H
++
++void term_install(void);	/* on etv_term (again: nothing) */
++/* the program's own extras, in supervisor mode, before the tick and the
++   sound are put away: define it to have them (EPlay: the DSP, its port's
++   interrupt); weak, absent by default */
++void term_app(void);
++extern volatile short term_ran;	/* 1 once the handler has run */
++
++/* (term.c's walk, for tests/term: the handler at ours taken off the
++   vector at *vec, or out of the XBRA chain over it, old put in its place.
++   1 taken off, 0 not found (or a handler without XBRA over it: the chain
++   can't be walked) */
++int term_unhook_at(volatile long *vec, long ours, long old);
++
++#endif
+diff -ruN a2/common/tests/term/Makefile b/common/tests/term/Makefile
+--- a2/common/tests/term/Makefile	1970-01-01 00:00:00.000000000 +0000
++++ b/common/tests/term/Makefile	2026-12-06 21:03:21.096422945 +0000
+@@ -0,0 +1,53 @@
++# SPDX-License-Identifier: GPL-2.0-or-later
++# Copyright (C) 2026 AERA | Erez Yaary
++# atari/term.c's walk off the terminate vector (test_term.c, its function
++# cut out of term.c: the rest is the 68000's): make test.
++# TERMSND.PRG, the handler on a machine: make prg, then python3 run.py
++# (a Falcon and an STE under plain TOS, a crash; a Falcon under FreeMiNT,
++# a SIGTERM and a bus error: ../xaaes's base, make base there first)
++B := build
++$(B)/walk.c: ../../atari/term.c | $(B)
++	(echo '#define XBRA 0x58425241L'; sed -n -e '/^int term_unhook_at(/,/^}/p' $<) > $@
++$(B)/test_term: test_term.c $(B)/walk.c
++	cc -O2 -Wall -Wextra -fsanitize=address,undefined -o $@ test_term.c $(B)/walk.c
++$(B):
++	mkdir -p $@
++test: $(B)/test_term
++	./$(B)/test_term
++clean:
++	rm -rf $(B)
++.PHONY: test clean
++
++CROSS   ?= m68k-linux-gnu-
++GCCINC  := $(shell $(CROSS)gcc -print-file-name=include 2>/dev/null)
++A       := ../../atari
++TCFLAGS := -m68000 -O2 -fomit-frame-pointer -ffreestanding -fno-builtin -fno-pic -fno-pie \
++           -fno-tree-loop-distribute-patterns -fno-store-merging -fdisable-tree-bswap -fno-asynchronous-unwind-tables \
++           -ffunction-sections -fdata-sections -Wall -nostdinc -isystem $(GCCINC) -I$(A)/include -I$(A) -I../../src
++TLDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,$(A)/link.ld \
++            -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments
++T       := $(B)/atari
++TWARN   := -Wextra -Wno-unused-parameter -Werror
++prg: $(T)/TERMSND.PRG
++$(T)/TERMSND.PRG: $(T)/termsnd.elf ../../tools/elf2tos.py
++	python3 ../../tools/elf2tos.py $< $@
++$(T)/termsnd.elf: $(T)/crt0.o $(T)/termsnd.o $(T)/term.o $(T)/crash.o $(T)/crash_s.o $(T)/snd.o $(T)/sndxb.o \
++                  $(T)/feed.o $(T)/feed_s.o $(T)/feedxb.o $(T)/tos.o $(T)/libc.o $(T)/nf.o
++	$(CROSS)gcc $(TLDFLAGS) -o $@ $^ -lgcc
++$(T)/termsnd.o: termsnd.c $(A)/term.h $(A)/snd.h | $(T)
++	$(CROSS)gcc $(TCFLAGS) $(TWARN) -c -o $@ $<
++$(T)/term.o: $(A)/term.c $(A)/term.h | $(T)
++	$(CROSS)gcc $(TCFLAGS) $(TWARN) -c -o $@ $<
++$(T)/sndxb.o: $(A)/sndfb.c $(A)/snd.h | $(T)
++	$(CROSS)gcc $(TCFLAGS) $(TWARN) -DSND_XB_IN -c -o $@ $<
++$(T)/feedxb.o: $(A)/feedfb.c $(A)/feed.h | $(T)
++	$(CROSS)gcc $(TCFLAGS) -DFEED_XB_IN -c -o $@ $<
++$(T)/%_s.o: $(A)/%.S | $(T)
++	$(CROSS)gcc -m68000 -c -o $@ $<
++$(T)/%.o: $(A)/%.c | $(T)
++	$(CROSS)gcc $(TCFLAGS) -c -o $@ $<
++$(T)/%.o: $(A)/%.S | $(T)
++	$(CROSS)gcc -m68000 -c -o $@ $<
++$(T):
++	mkdir -p $@
++.PHONY: prg
+Binary files a2/common/tests/term/__pycache__/run.cpython-313.pyc and b/common/tests/term/__pycache__/run.cpython-313.pyc differ
+diff -ruN a2/common/tests/term/run.py b/common/tests/term/run.py
+--- a2/common/tests/term/run.py	1970-01-01 00:00:00.000000000 +0000
++++ b/common/tests/term/run.py	2026-12-06 21:04:31.802244244 +0000
+@@ -0,0 +1,99 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: GPL-2.0-or-later
++# Copyright (C) 2026 AERA | Erez Yaary
++"""The terminate handler (atari/term.c) on a machine: TERMSND.PRG (make prg) plays sound and its child
++ends badly, then the next program must find Timer A, the DMA and the sound free, and play.
++
++    python3 run.py [WORK] [--no-mint]
++
++Plain TOS, from C:\\AUTO (machines.py's): a Falcon (TOS 4.04) whose child crashes (the catcher, then the
++handler) and one whose child quits with everything running; an STE (TOS 1.62) whose child crashes. Under
++FreeMiNT with XaAES (../xaaes/run.py: make base there first; --no-mint leaves it out): a child killed by
++SIGTERM, one by a bus error (SIGBUS), and an illegal instruction (SIGILL)."""
++import os
++import shutil
++import subprocess
++import sys
++import time
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
++import machines  # noqa: E402
++
++PRG = os.path.join(HERE, "build", "atari", "TERMSND.PRG")
++TOS_CASES = [("Falcon", "c", "a crash under TOS 4.04"), ("Falcon", "q", "a Pterm with all of it running, TOS 4.04"),
++             ("STE", "c", "a crash under TOS 1.62")]
++MINT_CASES = [("t", "SIGTERM under FreeMiNT"), ("b", "a bus error (SIGBUS) under FreeMiNT"),
++              ("c", "an illegal instruction (SIGILL) under FreeMiNT")]
++
++
++def judge(what, lines):
++    done = any(l.startswith("TSND done: 0 failed") for l in lines)
++    term = any(l.startswith("AERA term") for l in lines)
++    bad = [l for l in lines if "FAIL" in l]
++    ok = done and term and not bad
++    print("%s %s: %d checks%s%s" % ("ok  " if ok else "FAIL", what, sum(1 for l in lines if l.startswith("TSND ok")),
++                                     "" if term else ", the handler didn't run", "" if done else ", no end"),
++          flush=True)
++    for l in bad:
++        print("     " + l)
++    return ok
++
++
++def tos_case(work, spec, mode):
++    hd = os.path.join(work, "%s-%s" % (spec, mode))
++    shutil.rmtree(hd, ignore_errors=True)
++    os.makedirs(os.path.join(hd, "AUTO"))
++    shutil.copy(PRG, os.path.join(hd, "AUTO", "TERMSND.PRG"))
++    with open(os.path.join(hd, "TERMSND.INF"), "w") as f:
++        f.write(mode)
++    m = machines.Machine(spec, hd)
++    args = ["hatari"] + m.args() + ["--natfeats", "yes", "--fast-forward", "no", "--sound", "44100",
++                                    "--confirm-quit", "no", "--statusbar", "no", "--log-level", "fatal"]
++    env = dict(m.env(), SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
++    h = subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
++    lines, t_end = [], time.time() + 240
++    try:
++        for l in h.stdout:
++            if l.startswith(("TSND", "AERA term")):
++                lines.append(l.rstrip())
++                if l.startswith("TSND done"):
++                    break
++            if time.time() > t_end:
++                break
++    finally:
++        h.kill()
++        h.wait()
++    return m.describe(), lines
++
++
++def mint_case(work, mode):
++    w = os.path.join(work, "mint-" + mode)
++    inf = os.path.join(work, "inf-" + mode)
++    os.makedirs(inf, exist_ok=True)
++    with open(os.path.join(inf, "TERMSND.INF"), "w") as f:
++        f.write(mode)
++    subprocess.run([sys.executable, os.path.join(HERE, "..", "xaaes", "run.py"), w, machines.emutos(), PRG,
++                    "--copy", os.path.join(inf, "TERMSND.INF"), "--display", ":106",
++                    "--steps", "until TSND start 200; until TSND done 120; wait 2"], capture_output=True, text=True)
++    log = open(os.path.join(w, "hatari.log"), errors="replace").read() if os.path.exists(os.path.join(w, "hatari.log")) else ""
++    return [l.rstrip() for l in log.splitlines() if l.startswith(("TSND", "AERA term"))]
++
++
++def main():
++    a = [x for x in sys.argv[1:] if not x.startswith("--")]
++    work = os.path.abspath(a[0] if a else os.path.join(HERE, "build", "work"))
++    os.makedirs(work, exist_ok=True)
++    failed = 0
++    for spec, mode, what in TOS_CASES:
++        desc, lines = tos_case(work, spec, mode)
++        failed += not judge("%s (%s)" % (what, desc), lines)
++    if "--no-mint" not in sys.argv:
++        for mode, what in MINT_CASES:
++            failed += not judge(what, mint_case(work, mode))
++    print("%d failed" % failed if failed else "all passed")
++    return 1 if failed else 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff -ruN a2/common/tests/term/termsnd.c b/common/tests/term/termsnd.c
+--- a2/common/tests/term/termsnd.c	1970-01-01 00:00:00.000000000 +0000
++++ b/common/tests/term/termsnd.c	2026-12-06 21:04:06.286243332 +0000
+@@ -0,0 +1,207 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * termsnd.c - TERMSND.PRG, atari/term.c on a machine (run.py): a program
++ * playing sound ends badly, and the next one plays. Started with no
++ * arguments it is the parent: C:\TERMSND.INF holds one letter, how its
++ * child ends, and the parent runs itself again (Pexec) as that child
++ * ("child X"). The child installs the crash catcher and the terminate
++ * handler, takes the sound, opens a ring, starts the DMA and the tick
++ * (Timer A), plays a moment and then ends without putting any of it away:
++ *
++ *   c  an illegal instruction (plain TOS: the catcher writes CRASH.LOG and
++ *      ends the program; MiNT: SIGILL)
++ *   b  a bus error (MiNT: SIGBUS)
++ *   t  SIGTERM on itself (MiNT)
++ *   q  Pterm with everything still running
++ *
++ * Back in the parent: Timer A's vector and its enable bit as they were
++ * before the child, the DMA stopped, the sound system free (Locksnd, on a
++ * Falcon), and the parent's own sound played for half a second, the DMA's
++ * place moving. Every finding a NatFeats line "TSND ok ..." or "TSND
++ * FAIL ...", then "TSND done: N failed".
++ */
++#include <stdio.h>
++#include <string.h>
++#include "tos.h"
++#include "snd.h"
++#include "sndcall.h"
++#include "feed.h"
++#include "crash.h"
++#include "term.h"
++
++long nf_on = 1;			/* (a test program: NatFeats always) */
++
++#pragma GCC diagnostic ignored "-Warray-bounds"	/* fixed hardware addresses */
++
++static char line[160];
++static int fails;
++
++static void say(const char *s)
++{
++	nf_debug("TSND ");
++	nf_debug(s);
++	nf_debug("\n");
++}
++
++static void check(int ok, const char *what)
++{
++	snprintf(line, sizeof(line), "%s %s", ok ? "ok  " : "FAIL", what);
++	say(line);
++	fails += !ok;
++}
++
++static void tick(void)
++{
++	snd_update();
++}
++
++static long vec134, iera;
++static volatile unsigned char dma;
++static long read_hw(void)
++{
++	vec134 = *(volatile long *)0x134L;
++	iera = *(volatile unsigned char *)0xfffffa07L & 0x20;
++	if (get_cookie(0x5F534E44L) & 2)	/* '_SND': DMA sound */
++		dma = *(volatile unsigned char *)0xffff8901L & 3;
++	return 0;
++}
++
++static long Pexec0(const char *path, const char *cmd)
++{
++	register long r __asm__("d0");
++	__asm__ volatile("move.l #0,-(%%sp)\n\tmove.l %3,-(%%sp)\n\tmove.l %2,-(%%sp)\n\tmove.w #0,-(%%sp)\n\t"
++			 "move.w #0x4b,-(%%sp)\n\ttrap #1\n\tlea 16(%%sp),%%sp"
++			 : "=r"(r) : "0"(0), "r"(path), "r"(cmd) : "d1", "d2", "a0", "a1", "a2", "memory", "cc");
++	return r;
++}
++
++static long Pkill(short pid, short sig)
++{
++	register long r __asm__("d0");
++	__asm__ volatile("move.w %3,-(%%sp)\n\tmove.w %2,-(%%sp)\n\tmove.w #0x111,-(%%sp)\n\ttrap #1\n\taddq.l #6,%%sp"
++		: "=r"(r) : "0"(0), "r"(pid), "r"(sig) : "d1", "d2", "a0", "a1", "a2", "memory", "cc");
++	return r;
++}
++
++/* the sound: the ring (half a second, the first form and rate the
++   machine plays) filled with a tone, the DMA and the tick started; 0 when
++   it can't */
++static long rate;
++static int play(void)
++{
++	const char *why;
++	const long *rates;
++	long n, room, i, ph = 0;
++	int forms, form;
++	if (!snd_init(&why)) {
++		say(why);
++		return 0;
++	}
++	forms = snd_formats();
++	form = forms & SND_S8_MONO ? SND_S8_MONO : forms & SND_S8_STEREO ? SND_S8_STEREO : SND_S16_STEREO;
++	n = snd_rate_list(&rates);
++	rate = rates[n - 1];
++	if (!snd_take() || !snd_open_raw(rate, form, rate / 2))
++		return 0;
++	room = snd_room();
++	while (room > 0) {
++		unsigned char *p = snd_raw_ptr(&n);
++		int bpf = form == SND_S16_STEREO ? 4 : form == SND_S8_STEREO ? 2 : 1;
++		if (n > room)
++			n = room;
++		for (i = 0; i < n * bpf; i++)
++			p[i] = (unsigned char)((ph++ & 32) ? 0x20 : 0xe0);
++		snd_wrote(n);
++		room -= n;
++	}
++	feed_on(tick, 250);
++	snd_play();
++	return 1;
++}
++
++static void wait_ticks(long n)
++{
++	u32 t0 = tos_hz200();
++	while ((long)(tos_hz200() - t0) < n) {
++#ifdef SND_XB_ON
++		if (snd_xb) {
++			snd_poll();
++			feed_poll();
++		}
++#endif
++	}
++}
++
++static void child(char mode)
++{
++	crash_install("C:\\", "TERMSND", "1");
++	term_install();
++	if (!play()) {
++		say("child: no sound here");
++		Pterm(2);
++	}
++	wait_ticks(60);
++	snprintf(line, sizeof(line), "child playing (%ld frames), now ends by %c", snd_played(), mode);
++	say(line);
++	if (mode == 'c')
++		__asm__ volatile("illegal");
++	if (mode == 'b')
++		*(volatile long *)0x10L = 0;	/* (user mode: a bus error) */
++	if (mode == 't')
++		Pkill((short)trap1_w(0x10b), 15);
++	Pterm(1);
++}
++
++int main(void)
++{
++	static char buf[4];
++	static char cmd[16];
++	const char *cl = cmd_line(), *prg;
++	long h, n, v0, i0, r;
++	char mode = 'c';
++	if (!strncmp(cl, "child ", 6)) {
++		child(cl[6]);
++		return 0;
++	}
++	h = Fopen("C:\\TERMSND.INF", 0);
++	if (h >= 0) {
++		n = Fread((short)h, 1, buf);
++		Fclose((short)h);
++		if (n == 1)
++			mode = buf[0];
++	}
++	snprintf(line, sizeof(line), "start: the child ends by %c", mode);
++	say(line);
++	Supexec(read_hw);
++	v0 = vec134, i0 = iera;
++	prg = Fsfirst("C:\\TERMSND.PRG", 0) == 0 ? "C:\\TERMSND.PRG" : "C:\\AUTO\\TERMSND.PRG";
++	snprintf(cmd + 1, sizeof(cmd) - 1, "child %c", mode);
++	cmd[0] = (char)strlen(cmd + 1);
++	r = Pexec0(prg, cmd);
++	snprintf(line, sizeof(line), "the child ended (%ld)", r);
++	say(line);
++	Supexec(read_hw);
++	check(vec134 == v0, "Timer A's vector as before the child");
++	check(iera == i0, "Timer A's interrupt as before the child (off)");
++	check(dma == 0, "the DMA stopped");
++	if ((get_cookie(0x5F534E44L) & 0x14) == 0x14) {	/* a Falcon's sound system */
++		long l = Locksnd();
++		check(l == 1, "the sound system free (Locksnd)");
++		if (l == 1)
++			Unlocksnd();
++	}
++	if (play()) {
++		long p0 = snd_played();
++		wait_ticks(100);
++		snprintf(line, sizeof(line), "the next program plays: %ld frames in half a second at %ld Hz",
++			 snd_played() - p0, rate);
++		check(snd_played() - p0 > rate / 4, line);
++		feed_off();
++		snd_exit();
++	} else
++		check(0, "the next program plays: its sound taken");
++	snprintf(line, sizeof(line), "done: %d failed", fails);
++	say(line);
++	return 0;
++}
+diff -ruN a2/common/tests/term/test_term.c b/common/tests/term/test_term.c
+--- a2/common/tests/term/test_term.c	1970-01-01 00:00:00.000000000 +0000
++++ b/common/tests/term/test_term.c	2026-12-06 21:03:28.707041255 +0000
+@@ -0,0 +1,92 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * test_term.c - atari/term.c's walk on the build machine (term_unhook_at,
++ * cut out of term.c by the Makefile): the handler taken off the vector
++ * when it is on top, out of the XBRA chain when others hooked it after
++ * (in the middle, at the bottom), and left alone, nothing changed, where
++ * it isn't there, where a handler without XBRA is over it, where a chain
++ * goes round in a loop, and at an odd address.
++ */
++#include <stdio.h>
++#include <string.h>
++
++int term_unhook_at(volatile long *vec, long ours, long old);
++
++static int checks, failed;
++static void check(int ok, const char *what)
++{
++	checks++;
++	failed += !ok;
++	printf("%s %s\n", ok ? "ok  " : "FAIL", what);
++}
++
++#define XBRA 0x58425241L
++/* a handler's entry: its XBRA header, then its code (here a word of it) */
++typedef struct {
++	long xbra, id, before;
++	long code;
++} ENTRY;
++
++static long at(ENTRY *e) { return (long)&e->code; }
++
++static void hook(ENTRY *e, long before, int with_xbra)
++{
++	e->xbra = with_xbra ? XBRA : 0x12345678L;
++	e->id = 0x41424344L;
++	e->before = before;
++	e->code = 0x4e75;	/* (rts) */
++}
++
++int main(void)
++{
++	ENTRY ours, a, b, x, sys;
++	volatile long vec;
++	long os;
++
++	hook(&sys, 0, 0);	/* (the system's own, at the chain's end: no XBRA) */
++	os = at(&sys);
++
++	hook(&ours, os, 1);
++	vec = at(&ours);
++	check(term_unhook_at(&vec, at(&ours), os) == 1 && vec == os, "ours on top: off the vector, the one before back on it");
++
++	hook(&ours, os, 1);
++	hook(&a, at(&ours), 1);
++	vec = at(&a);
++	check(term_unhook_at(&vec, at(&ours), os) == 1 && vec == at(&a) && a.before == os,
++	      "one hooked after us (XBRA): we're taken out of its chain, it goes on to the one before us");
++
++	hook(&ours, os, 1);
++	hook(&b, at(&ours), 1);
++	hook(&a, at(&b), 1);
++	vec = at(&a);
++	check(term_unhook_at(&vec, at(&ours), os) == 1 && vec == at(&a) && a.before == at(&b) && b.before == os,
++	      "two hooked after us: out of the chain at the bottom, the others as they were");
++
++	hook(&a, at(&b), 1);
++	hook(&b, os, 1);
++	vec = at(&a);
++	check(term_unhook_at(&vec, at(&ours), os) == 0 && vec == at(&a) && a.before == at(&b) && b.before == os,
++	      "ours not in the chain: nothing changed");
++
++	hook(&ours, os, 1);
++	hook(&x, at(&ours), 0);
++	vec = at(&x);
++	check(term_unhook_at(&vec, at(&ours), os) == 0 && vec == at(&x) && x.before == at(&ours),
++	      "one without XBRA over us: the chain can't be walked, nothing changed");
++
++	hook(&a, at(&b), 1);
++	hook(&b, at(&a), 1);
++	vec = at(&a);
++	check(term_unhook_at(&vec, at(&ours), os) == 0 && a.before == at(&b) && b.before == at(&a),
++	      "a chain that goes round in a loop: given up, nothing changed");
++
++	vec = 0x00fc1235L;
++	check(term_unhook_at(&vec, at(&ours), os) == 0 && vec == 0x00fc1235L, "an odd address on the vector: not walked");
++	vec = 0;
++	check(term_unhook_at(&vec, at(&ours), os) == 0 && vec == 0, "nothing on the vector: nothing done");
++
++	printf("term: %d of %d checks passed\n", checks - failed, checks);
++	return failed != 0;
++}
+Binary files a2/common/tests/xaaes/__pycache__/ext2img.cpython-313.pyc and b/common/tests/xaaes/__pycache__/ext2img.cpython-313.pyc differ
+Binary files a2/common/tests/xaaes/__pycache__/fatimg.cpython-313.pyc and b/common/tests/xaaes/__pycache__/fatimg.cpython-313.pyc differ
+Binary files a2/common/tools/__pycache__/machines.cpython-313.pyc and b/common/tools/__pycache__/machines.cpython-313.pyc differ

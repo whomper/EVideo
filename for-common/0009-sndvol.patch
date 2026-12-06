@@ -1,0 +1,421 @@
+diff -ruN a/common/README.md b/common/README.md
+--- a/common/README.md	2026-12-06 21:16:58.392423703 +0000
++++ b/common/README.md	2026-12-06 21:31:07.796414140 +0000
+@@ -518,6 +518,26 @@
+ crashes (TOS 4.04, TOS 1.62), quits with everything running, or is killed under FreeMiNT (SIGTERM,
+ SIGBUS, SIGILL). The parent then finds Timer A, the DMA and the sound free, and plays.
+ 
++**The volume** (`atari/sndvol.c`, in snd.h; 6 Dec 2026, EPlay's play.c without its ReplayGain and FDI):
++0 silent to `SND_VOL_MAX` (24) full, 0 dB, logarithmic as EPlay's (decided 17 Nov 2026):
++- `snd_vol_att(v)` gives the steps of 1.5 dB down, to 18 dB, then 3 dB to 39, then 6 dB to 60.
++- `snd_gain_of(att)` gives a step's Q15 gain.
++- `snd_set_volume(v)` sets the hardware's share and returns the gain left for the samples (32768: as they
++  are; 0: silent). Call it at each change and after each `snd_take`/`snd_resume`. The share:
++  - the STE: its LMC1992, all of it;
++  - the TT: the samples, all of it;
++  - a Falcon's own sound: the samples, all of it, the codec at 0 dB (its attenuation is the DAC's
++    alone, not the DSP port's; EPlay, 16 Nov 2026);
++  - the XBIOS's sound alone: the codec to 22.5 dB, the rest on the samples.
++- `snd_scale(p, bytes, form, gain)` puts that gain on a raw ring's bytes as they are written. Signed 8-bit
++  goes through a table made at each new gain; 16-bit uses a 16 x 16 multiply below 32768, and over it (a
++  program's own gain on top, EPlay's ReplayGain) it clips. At 32768 nothing is touched.
++
++On an 8 MHz 68000 (`tests/sndvol`, VOLT.PRG): a second of 8-bit mono at 12.5 kHz takes 77 ms, the table
++15 ms at each new gain; 8-bit stereo at 25 kHz takes 308 ms; 16-bit stereo at 49 kHz takes 1.5 s, beyond
++the ST, which never plays it (the STE's whole volume is its LMC1992's). `tests/sndvol`: the steps, the
++split per machine and the scaling on the build machine (`make test`).
++
+ Weak hooks, as `gem_emu.c` does `evnt_multi_emu`: `snd_exit_hook()` runs in `snd_exit` before the
+ sound is given back (EPlay's FDI lines put back), `snd_is_080()` says a Vampire's 68080 (EPlay's
+ test in its decoder); empty or 0 when the program has none. A program with its own work at the
+diff -ruN a/common/atari/snd.h b/common/atari/snd.h
+--- a/common/atari/snd.h	2026-12-06 21:00:49.000000000 +0000
++++ b/common/atari/snd.h	2026-12-06 21:31:07.779643362 +0000
+@@ -68,6 +68,22 @@
+ extern char snd_ext_note[];	/* what the measure tried, for the log */
+ void snd_dac_volume(int att, int mute);	/* the Falcon's own output: att * 1.5 dB down; mute: silent */
+ 
++/* ---- the family's volume (sndvol.c; EPlay's, decided 17 Nov 2026): 0
++   silent to SND_VOL_MAX full (0 dB), logarithmic; the hardware takes its
++   share, the rest is a gain the program puts on its samples ---- */
++#define SND_VOL_MAX 24
++int snd_vol_att(int v);		/* v's attenuation in 1.5 dB steps (0 to 40) */
++long snd_gain_of(int att);	/* att 1.5 dB steps down as a Q15 gain (32768: as it is; 0 from 60) */
++/* the volume v set where the hardware takes it (the STE's LMC1992, the
++   codec on the XBIOS's sound alone; the sound taken), and the gain left
++   for the samples, Q15: 32768 as they are, 0 silent. Again at each change
++   and after each snd_take or snd_resume */
++long snd_set_volume(int v);
++/* a raw ring's bytes (snd_raw_ptr's, in form) times gain (Q15; over 32768
++   clipped): signed 8-bit through a table, 16-bit by a multiply. Nothing at
++   32768 */
++void snd_scale(void *p, long bytes, int form, long gain);
++
+ /* for a program's own work at the matrix beyond this (EPlay's FDI and its
+    DSP's routing: sndcall.h has the XBIOS's calls) */
+ extern int snd_port_digital;	/* 1: something digital on the DSP port (an FDI): the codec
+diff -ruN a/common/atari/sndvol.c b/common/atari/sndvol.c
+--- a/common/atari/sndvol.c	1970-01-01 00:00:00.000000000 +0000
++++ b/common/atari/sndvol.c	2026-12-06 21:31:07.778355048 +0000
+@@ -0,0 +1,100 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * sndvol.c - the family's volume (snd.h: snd_vol_att, snd_set_volume,
++ * snd_scale), EPlay's play.c (3 Nov 2026; logarithmic since 1.46, decided
++ * 17 Nov 2026) without its ReplayGain and its FDI: 0 silent, SND_VOL_MAX
++ * (24) full, 0 dB; each step 1.5 dB down from the top to 18 dB, then 3 dB
++ * to 39, then 6 dB to 60 at 1. Who takes it, as EPlay found:
++ *   the STE (its 68000: no gain on the samples)   its LMC1992, all of it
++ *   the TT (a 68030 interpolating)                 the samples, all of it
++ *   a Falcon's own sound (the matrix)              the samples, all of it, the
++ *       codec at 0 dB: the matrix sends the sound to the DSP port as well
++ *       as the DAC, and the codec's attenuation is the DAC's alone (EPlay,
++ *       16 Nov 2026: the volume heard only at 0 on its digital output)
++ *   the XBIOS's sound alone (the FireBee, a Milan) its codec to 22.5 dB, the
++ *       rest on the samples
++ * Silent (0): the codec's or the LMC's mute where they take part, and a
++ * gain of 0. snd_scale puts a gain on a raw ring's bytes as they are
++ * written: signed 8-bit through a table made at each new gain (a byte's
++ * lookup, not a 68000's multiply), 16-bit big-endian by a multiply; over
++ * 32768 (a program's own gain on top, EPlay's ReplayGain) clipped.
++ */
++#include "snd.h"
++
++/* the step's attenuation in 1.5 dB steps (its index SND_VOL_MAX - v) */
++static const unsigned char vol_att[SND_VOL_MAX] = {
++	0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 30, 34, 38, 40
++};
++/* 2^(-n/4) in Q15: each 1.505 dB, every fourth halving */
++static const unsigned short quarter[4] = { 32768, 27554, 23170, 19484 };
++
++int snd_vol_att(int v)
++{
++	return v >= SND_VOL_MAX ? 0 : v <= 0 ? vol_att[SND_VOL_MAX - 1] : vol_att[SND_VOL_MAX - v];
++}
++
++long snd_gain_of(int att)
++{
++	if (att <= 0)
++		return 32768;
++	if (att >= 60)
++		return 0;
++	return (long)(quarter[att & 3] >> (att >> 2));
++}
++
++long snd_set_volume(int v)
++{
++	int a = snd_vol_att(v);
++	if (v > SND_VOL_MAX)
++		v = SND_VOL_MAX;
++	if (snd_dma8 && !snd_dma8_interp) {
++		snd_dac_volume(v > 0 ? a : 15, v <= 0);	/* (the STE: its LMC1992, all of it) */
++		return 32768;
++	}
++	if (!SND_XB) {
++		snd_dac_volume(0, 0);	/* (a Falcon's matrix, a TT: the samples, all of it) */
++		return v > 0 ? snd_gain_of(a) : 0;
++	}
++	/* the XBIOS's alone: its codec to 22.5 dB (15 steps), the rest on the samples */
++	snd_dac_volume(v > 0 ? (a > 15 ? 15 : a) : 15, v <= 0);
++	return v > 0 ? snd_gain_of(a > 15 ? a - 15 : 0) : 0;
++}
++
++static signed char tab8[256];
++static long tab_gain = -1;
++
++void snd_scale(void *p, long bytes, int form, long gain)
++{
++	if (gain == 32768)
++		return;		/* (as they are: bit for bit) */
++	if (form == SND_S16_STEREO) {
++		short *s = (short *)p, *e = s + bytes / 2;
++		if (gain < 32768) {
++			/* (below as it is: a 16 x 16 multiply, the 68000's muls.w;
++			   no clipping can come) */
++			short k = (short)gain;
++			for (; s < e; s++)
++				*s = (short)((long)*s * k >> 15);
++			return;
++		}
++		for (; s < e; s++) {
++			long x = (long)*s * gain >> 15;
++			*s = (short)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
++		}
++		return;
++	}
++	if (gain != tab_gain) {
++		int k;
++		for (k = 0; k < 256; k++) {
++			long x = (long)(signed char)k * gain >> 15;
++			tab8[k] = (signed char)(x > 127 ? 127 : x < -128 ? -128 : x);
++		}
++		tab_gain = gain;
++	}
++	{
++		unsigned char *b = (unsigned char *)p, *e = b + bytes;
++		for (; b < e; b++)
++			*b = (unsigned char)tab8[*b];
++	}
++}
+diff -ruN a/common/tests/sndvol/Makefile b/common/tests/sndvol/Makefile
+--- a/common/tests/sndvol/Makefile	1970-01-01 00:00:00.000000000 +0000
++++ b/common/tests/sndvol/Makefile	2026-12-06 21:31:07.782735128 +0000
+@@ -0,0 +1,38 @@
++# SPDX-License-Identifier: GPL-2.0-or-later
++# Copyright (C) 2026 AERA | Erez Yaary
++# atari/sndvol.c, the family's volume, on the build machine: make test.
++# VOLT.PRG, snd_scale's time on an 8 MHz ST: make prg, then python3 run.py
++B := build
++$(B)/test_sndvol: test_sndvol.c ../../atari/sndvol.c ../../atari/snd.h | $(B)
++	cc -O2 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -I../../atari -o $@ test_sndvol.c ../../atari/sndvol.c
++$(B):
++	mkdir -p $@
++test: $(B)/test_sndvol
++	./$(B)/test_sndvol
++clean:
++	rm -rf $(B)
++.PHONY: test clean
++
++CROSS   ?= m68k-linux-gnu-
++GCCINC  := $(shell $(CROSS)gcc -print-file-name=include 2>/dev/null)
++A       := ../../atari
++TCFLAGS := -m68000 -O2 -fomit-frame-pointer -ffreestanding -fno-builtin -fno-pic -fno-pie \
++           -fno-tree-loop-distribute-patterns -fno-store-merging -fdisable-tree-bswap -fno-asynchronous-unwind-tables \
++           -Wall -nostdinc -isystem $(GCCINC) -I$(A)/include -I$(A)
++TLDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,$(A)/link.ld \
++            -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments
++T       := $(B)/atari
++prg: $(T)/VOLT.PRG
++$(T)/VOLT.PRG: $(T)/volt.elf ../../tools/elf2tos.py
++	python3 ../../tools/elf2tos.py $< $@
++$(T)/volt.elf: $(T)/crt0.o $(T)/voltime.o $(T)/sndvol.o $(T)/tos.o $(T)/libc.o $(T)/nf.o
++	$(CROSS)gcc $(TLDFLAGS) -o $@ $^ -lgcc
++$(T)/voltime.o: voltime.c $(A)/snd.h | $(T)
++	$(CROSS)gcc $(TCFLAGS) -Wextra -Werror -c -o $@ $<
++$(T)/%.o: $(A)/%.c | $(T)
++	$(CROSS)gcc $(TCFLAGS) -c -o $@ $<
++$(T)/%.o: $(A)/%.S | $(T)
++	$(CROSS)gcc -m68000 -c -o $@ $<
++$(T):
++	mkdir -p $@
++.PHONY: prg
+diff -ruN a/common/tests/sndvol/run.py b/common/tests/sndvol/run.py
+--- a/common/tests/sndvol/run.py	1970-01-01 00:00:00.000000000 +0000
++++ b/common/tests/sndvol/run.py	2026-12-06 21:31:07.782752057 +0000
+@@ -0,0 +1,42 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: GPL-2.0-or-later
++# Copyright (C) 2026 AERA | Erez Yaary
++"""snd_scale's time on an 8 MHz ST (machines.py's ST, TOS 1.04): VOLT.PRG (make prg) from C:\\AUTO, its
++NatFeats lines printed.
++
++    python3 run.py [WORK]"""
++import os
++import shutil
++import subprocess
++import sys
++import time
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
++import machines  # noqa: E402
++
++work = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "build", "work"))
++hd = os.path.join(work, "ST")
++shutil.rmtree(hd, ignore_errors=True)
++os.makedirs(os.path.join(hd, "AUTO"))
++shutil.copy(os.path.join(HERE, "build", "atari", "VOLT.PRG"), os.path.join(hd, "AUTO", "VOLT.PRG"))
++m = machines.Machine("ST", hd)
++args = ["hatari"] + m.args() + ["--natfeats", "yes", "--fast-forward", "no", "--confirm-quit", "no",
++                                "--statusbar", "no", "--log-level", "fatal"]
++env = dict(m.env(), SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
++h = subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
++done, t_end = False, time.time() + 300
++try:
++    for l in h.stdout:
++        if l.startswith("VOLT"):
++            print(l.rstrip(), flush=True)
++            if l.startswith("VOLT done"):
++                done = True
++                break
++        if time.time() > t_end:
++            break
++finally:
++    h.kill()
++    h.wait()
++print("%s (%s)" % ("done" if done else "FAIL: no end", m.describe()))
++sys.exit(0 if done else 1)
+diff -ruN a/common/tests/sndvol/test_sndvol.c b/common/tests/sndvol/test_sndvol.c
+--- a/common/tests/sndvol/test_sndvol.c	1970-01-01 00:00:00.000000000 +0000
++++ b/common/tests/sndvol/test_sndvol.c	2026-12-06 21:31:07.782707728 +0000
+@@ -0,0 +1,113 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * test_sndvol.c - atari/sndvol.c on the build machine, under ASan: the
++ * steps EPlay's (its vol_att, byte for byte, and its play_vol_att), the
++ * gain of each, the split between the hardware and the samples on each
++ * kind of machine (the STE, the TT, a Falcon's matrix, the XBIOS's sound
++ * alone; snd_dac_volume a stand-in that says what it was given), and the
++ * scaling of a ring's bytes at 0, a middle step, as they are and over it
++ * (clipped), signed 8-bit and 16-bit.
++ */
++#include <stdio.h>
++#include <string.h>
++#include "snd.h"
++
++int snd_dma8, snd_dma8_interp, snd_xb;
++static int dac_att = -1, dac_mute = -1, dac_calls;
++void snd_dac_volume(int att, int mute) { dac_att = att, dac_mute = mute, dac_calls++; }
++
++static int checks, failed;
++static void check(int ok, const char *what)
++{
++	checks++;
++	failed += !ok;
++	printf("%s %s\n", ok ? "ok  " : "FAIL", what);
++}
++
++static void machine(int dma8, int interp, int xb)
++{
++	snd_dma8 = dma8, snd_dma8_interp = interp, snd_xb = xb;
++	dac_att = dac_mute = -1, dac_calls = 0;
++}
++
++int main(void)
++{
++	/* EPlay's vol_att (play.c, 1.46 on), its index VOL_MAX - v */
++	static const unsigned char eplay[24] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 30, 34,
++						 38, 40 };
++	int v, same = 1;
++	long g;
++	char what[120];
++	for (v = 1; v <= SND_VOL_MAX; v++)
++		same &= snd_vol_att(v) == eplay[SND_VOL_MAX - v];
++	check(same && SND_VOL_MAX == 24, "the steps EPlay's, byte for byte (24, 1.5 dB to 18 dB, 3 dB to 39, 6 dB to 60)");
++	check(snd_vol_att(0) == 40 && snd_vol_att(-3) == 40 && snd_vol_att(99) == 0, "out of range: its ends");
++	check(snd_gain_of(0) == 32768 && snd_gain_of(4) == 16384 && snd_gain_of(8) == 8192 && snd_gain_of(1) == 27554 &&
++	      snd_gain_of(40) == 32 && snd_gain_of(60) == 0, "the gains: 2^(-n/4) in Q15, each fourth a half");
++	{
++		long last = 40000;
++		int down = 1;
++		for (v = SND_VOL_MAX; v >= 1; v--) {
++			long x = snd_gain_of(snd_vol_att(v));
++			down &= x < last;
++			last = x;
++		}
++		check(down, "each step down quieter than the one above");
++	}
++
++	/* the split */
++	machine(1, 0, 0);
++	g = snd_set_volume(12);
++	check(g == 32768 && dac_att == snd_vol_att(12) && dac_mute == 0, "the STE: its LMC1992 takes all of it, the samples as they are");
++	g = snd_set_volume(0);
++	check(g == 32768 && dac_mute == 1, "the STE, silent: the LMC muted");
++	machine(1, 1, 0);
++	g = snd_set_volume(12);
++	check(g == snd_gain_of(snd_vol_att(12)) && dac_att == 0, "the TT: all of it on the samples");
++	machine(0, 0, 0);
++	g = snd_set_volume(6);
++	snprintf(what, sizeof(what), "a Falcon's matrix: all on the samples (%ld), the codec at 0 dB", g);
++	check(g == snd_gain_of(snd_vol_att(6)) && dac_att == 0 && dac_mute == 0, what);
++	g = snd_set_volume(0);
++	check(g == 0 && dac_att == 0 && dac_mute == 0, "a Falcon's matrix, silent: a gain of 0, the codec as it is");
++	machine(0, 0, 1);
++	g = snd_set_volume(20);		/* (4 steps, 6 dB: within the codec's 15) */
++	check(snd_vol_att(20) == 4 && g == 32768 && dac_att == 4, "the XBIOS's sound alone, 6 dB: the codec takes it all");
++	g = snd_set_volume(3);		/* (34 steps, 51 dB: 15 on the codec, 19 on the samples) */
++	check(snd_vol_att(3) == 34 && g == snd_gain_of(19) && dac_att == 15 && dac_mute == 0,
++	      "the XBIOS's sound alone, 51 dB: 22.5 on the codec, the rest on the samples");
++	g = snd_set_volume(0);
++	check(g == 0 && dac_mute == 1, "the XBIOS's sound alone, silent: muted, a gain of 0");
++	machine(0, 0, 0);
++	check(snd_set_volume(SND_VOL_MAX) == 32768 && snd_set_volume(99) == 32768, "full: the samples as they are");
++
++	/* the scaling */
++	{
++		signed char b8[6] = { 0, 100, -100, 127, -128, 1 }, c8[6];
++		short b16[6] = { 0, 30000, -30000, 32767, -32768, 1 }, c16[6];
++		memcpy(c8, b8, 6), memcpy(c16, b16, 12);
++		snd_scale(c8, 6, SND_S8_MONO, 32768);
++		snd_scale(c16, 12, SND_S16_STEREO, 32768);
++		check(!memcmp(c8, b8, 6) && !memcmp(c16, b16, 12), "as they are (32768): untouched, bit for bit");
++		snd_scale(c8, 6, SND_S8_MONO, 0);
++		snd_scale(c16, 12, SND_S16_STEREO, 0);
++		check(!c8[0] && !c8[1] && !c8[2] && !c8[3] && !c8[4] && !c16[1] && !c16[4], "0: silence");
++		memcpy(c8, b8, 6), memcpy(c16, b16, 12);
++		snd_scale(c8, 6, SND_S8_STEREO, 16384);
++		snd_scale(c16, 12, SND_S16_STEREO, 16384);
++		check(c8[1] == 50 && c8[2] == -50 && c8[4] == -64 && c16[1] == 15000 && c16[2] == -15000 && c16[4] == -16384,
++		      "a half (6 dB): halved, 8- and 16-bit");
++		memcpy(c8, b8, 6), memcpy(c16, b16, 12);
++		snd_scale(c8, 6, SND_S8_MONO, 65536);
++		snd_scale(c16, 12, SND_S16_STEREO, 65536);
++		check(c8[1] == 127 && c8[2] == -128 && c8[5] == 2 && c16[1] == 32767 && c16[2] == -32768 && c16[5] == 2,
++		      "twice (a program's own gain over it): clipped, not wrapped round");
++		memcpy(c8, b8, 6);
++		snd_scale(c8, 6, SND_S8_MONO, 8192);
++		snd_scale(c8, 6, SND_S8_MONO, 8192);
++		check(c8[1] == 6 && c8[2] == -7, "the 8-bit table made again only for a new gain (twice a quarter: a sixteenth)");
++	}
++	printf("sndvol: %d of %d checks passed\n", checks - failed, checks);
++	return failed != 0;
++}
+diff -ruN a/common/tests/sndvol/voltime.c b/common/tests/sndvol/voltime.c
+--- a/common/tests/sndvol/voltime.c	1970-01-01 00:00:00.000000000 +0000
++++ b/common/tests/sndvol/voltime.c	2026-12-06 21:31:07.782743360 +0000
+@@ -0,0 +1,52 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * voltime.c - VOLT.PRG: snd_scale's time on the machine (run.py, an 8 MHz
++ * ST): a second of 8-bit mono at 12.5 kHz (12,517 bytes) at a middle step,
++ * a second of 8-bit stereo at 25 kHz, and a quarter second of 16-bit stereo
++ * at 49 kHz, each 20 times, by the 200 Hz clock; the table's making apart.
++ * NatFeats: "VOLT ...", then "VOLT done".
++ */
++#include <stdio.h>
++#include "tos.h"
++#include "snd.h"
++
++long nf_on = 1;
++static unsigned char buf[50068];
++
++/* (sndvol.c's split isn't timed here: the hardware's stand-ins) */
++int snd_dma8, snd_dma8_interp, snd_xb;
++void snd_dac_volume(int att, int mute) { (void)att, (void)mute; }
++
++static void timed(const char *what, long bytes, int form, long gain)
++{
++	char l[120];
++	u32 t0;
++	int i;
++	snd_scale(buf, 2, form, gain);	/* (the table made first, for 8-bit) */
++	t0 = tos_hz200();
++	for (i = 0; i < 20; i++)
++		snd_scale(buf, bytes, form, gain);
++	snprintf(l, sizeof(l), "VOLT %s: %ld ms a second of sound\n", what, (long)(tos_hz200() - t0) * 5 / 20 * (form == SND_S16_STEREO ? 4 : 1));
++	nf_debug(l);
++}
++
++int main(void)
++{
++	char l[80];
++	u32 t0;
++	int i;
++	for (i = 0; i < (int)sizeof(buf); i++)
++		buf[i] = (unsigned char)i;
++	t0 = tos_hz200();
++	for (i = 0; i < 20; i++) {
++		snd_scale(buf, 2, SND_S8_MONO, 8192 + i);	/* (a new gain each: the table made again) */
++	}
++	snprintf(l, sizeof(l), "VOLT the 8-bit table: %ld ms each\n", (long)(tos_hz200() - t0) * 5 / 20);
++	nf_debug(l);
++	timed("8-bit mono, 12517 Hz", 12517, SND_S8_MONO, 16384);
++	timed("8-bit stereo, 25033 Hz", 50066, SND_S8_STEREO, 16384);
++	timed("16-bit stereo, 49170 Hz (a quarter second, times 4)", 49170, SND_S16_STEREO, 16384);
++	nf_debug("VOLT done\n");
++	return 0;
++}
