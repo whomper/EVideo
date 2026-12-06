@@ -82,7 +82,7 @@ HTTP/1.0 requests, one a connection, as radiogate's:
 GET /version                       -> "videogate 1.0, ffmpeg 6.1, yt-dlp 2026.11.30"
 GET /info?url=URL                  -> text/plain, one "key<TAB>value" a line, UTF-8:
                                       title, channel, duration (s), width, height, fps, live (0/1)
-GET /play?url=URL&fmt=F&w=W&h=H&fps=R&snd=S&at=SECONDS&kbs=K
+GET /play?url=URL&fmt=F&w=W&h=H&fps=R&snd=S&at=SECONDS&kbs=K&par=P
                                    -> 200, Content-Type: application/x-aera-video, then the stream (3.2)
 ```
 
@@ -90,12 +90,13 @@ GET /play?url=URL&fmt=F&w=W&h=H&fps=R&snd=S&at=SECONDS&kbs=K
 
 | Name | Values | Meaning |
 |---|---|---|
-| `fmt` | `mono`, `st2`, `st4`, `f6`, `f8`, `tc16`, `c8`, `c16` | the screen's own format (3.3) |
-| `w`, `h` | w a multiple of 16, 16-640; h 8-480 | the picture in the screen's pixels |
+| `fmt` | `mono`, `st2`, `st4`, `f6`, `f8`, `tc16`, `c8` (`c16` with 0.5) | the screen's own format (3.3) |
+| `w`, `h` | w a multiple of 16, 16-640; h 8-480 | the most the picture may take, in the screen's pixels: the Gateway fits the video inside, its shape kept, the width a multiple of 16, and says the size in `H` |
+| `par` | 25-400 (100) | the screen's pixel, its width over its height x 100 (ST medium 50) |
 | `fps` | 100 x frames a second, 200-2500 | 12.5 fps is 1250 |
 | `snd` | `none`, `u8m`, `s8m`, `s8s`, `s16s`, with `@RATE` | the sound as the machine's hardware plays it (7) |
 | `at` | seconds | where to start: seeking is a new `/play` |
-| `kbs` | KB/s, 8-4000 | the most the Atari wants a second; the Gateway lowers the threshold's quality before it goes over (3.4) |
+| `kbs` | KB/s, 8-4000, 0 none | the most the Atari wants a second; the Gateway lowers the threshold's quality before it goes over (3.4) |
 
 Errors are radiogate's way: a status and one line "videogate: why" (400 a parameter, 403 not from the home
 network, 404 no such video, 502 the site doesn't answer or yt-dlp failed, 503 too many at once). The rules
@@ -115,7 +116,7 @@ u32 length    the bytes after this 8-byte header; always even, so every packet s
 
 | Type | Body |
 |---|---|
-| `H` (first, once) | u16 version 1, u16 format, u16 w, u16 h, u16 fps x 100, u16 sound kind, u32 sound rate (Hz), u32 duration (ms, 0 live or unknown), u16 title length, the title in the Atari character set (the Gateway converts; what has no Atari letter becomes `?`) |
+| `H` (first, once) | u16 version 1, u16 format (1 mono, 2 st2, 4 st4, 6 f6, 8 f8, 16 tc16, 108 c8), u16 w, u16 h, u16 fps x 100, u16 sound kind, u32 sound rate (Hz), u32 duration (ms, 0 live or unknown), u16 title length, the title in Latin-1 for now (what it lacks becomes `?`; the Atari character set with common's charset tables in 0.2's player), padded to even |
 | `P` | u16 first pen, u16 count, then count x (R, G, B), 8 bits each; applies from the next `V` |
 | `V` | u32 time (ms from `at`), u16 runs, then each run: u16 skip (groups from the last run's end, in row order), u16 count, count x group bytes: exactly vidbench's `.VID` frame, so `vidcopy.S` is the copy |
 | `A` | u32 time (ms), then the samples as the head says, ready for the DMA (7) |

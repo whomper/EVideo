@@ -16,6 +16,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Gateway dependencies
         run: if [ -f gateway/requirements.txt ]; then pip install -r gateway/requirements.txt; fi
+      - name: ffmpeg, and numpy and Pillow for vidbench's videnc.py (the encoder's reference)
+        run: |
+          printf '%s\n' https://mirrors.edge.kernel.org/ubuntu http://azure.archive.ubuntu.com/ubuntu http://archive.ubuntu.com/ubuntu | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::ForceIPv4=true update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::ForceIPv4=true install -y ffmpeg
+          pip install numpy pillow
       - name: make test
         run: make test
 
