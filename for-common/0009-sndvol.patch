@@ -1,7 +1,7 @@
 diff -ruN a/common/README.md b/common/README.md
---- a/common/README.md	2026-12-06 21:16:58.392423703 +0000
-+++ b/common/README.md	2026-12-06 21:31:07.796414140 +0000
-@@ -518,6 +518,26 @@
+--- a/common/README.md	2026-12-06 21:40:03.909744522 +0000
++++ b/common/README.md	2026-12-06 21:40:34.547727640 +0000
+@@ -519,6 +519,30 @@
  crashes (TOS 4.04, TOS 1.62), quits with everything running, or is killed under FreeMiNT (SIGTERM,
  SIGBUS, SIGILL). The parent then finds Timer A, the DMA and the sound free, and plays.
  
@@ -9,8 +9,11 @@ diff -ruN a/common/README.md b/common/README.md
 +0 silent to `SND_VOL_MAX` (24) full, 0 dB, logarithmic as EPlay's (decided 17 Nov 2026):
 +- `snd_vol_att(v)` gives the steps of 1.5 dB down, to 18 dB, then 3 dB to 39, then 6 dB to 60.
 +- `snd_gain_of(att)` gives a step's Q15 gain.
-+- `snd_set_volume(v)` sets the hardware's share and returns the gain left for the samples (32768: as they
-+  are; 0: silent). Call it at each change and after each `snd_take`/`snd_resume`. The share:
++- `snd_set_att(att, mute)` sets the hardware's share of an attenuation (1.5 dB steps, any size: a program's
++  own cut added, EPlay's ReplayGain on the STE's LMC) and returns the gain left for the samples (32768: as
++  they are; 0: silent; a program's boost goes on it). `snd_set_volume(v)` is
++  `snd_set_att(snd_vol_att(v), v <= 0)`. Call either at each change and after each `snd_take`/`snd_resume`.
++  The share:
 +  - the STE: its LMC1992, all of it;
 +  - the TT: the samples, all of it;
 +  - a Falcon's own sound: the samples, all of it, the codec at 0 dB (its attenuation is the DAC's
@@ -18,7 +21,8 @@ diff -ruN a/common/README.md b/common/README.md
 +  - the XBIOS's sound alone: the codec to 22.5 dB, the rest on the samples.
 +- `snd_scale(p, bytes, form, gain)` puts that gain on a raw ring's bytes as they are written. Signed 8-bit
 +  goes through a table made at each new gain; 16-bit uses a 16 x 16 multiply below 32768, and over it (a
-+  program's own gain on top, EPlay's ReplayGain) it clips. At 32768 nothing is touched.
++  program's own gain on top, EPlay's ReplayGain) it clips. At 32768 nothing is touched. The 8-bit table is
++  made again at each new gain, so no caller sets a new gain each block while a volume glides.
 +
 +On an 8 MHz 68000 (`tests/sndvol`, VOLT.PRG): a second of 8-bit mono at 12.5 kHz takes 77 ms, the table
 +15 ms at each new gain; 8-bit stereo at 25 kHz takes 308 ms; 16-bit stereo at 49 kHz takes 1.5 s, beyond
@@ -30,8 +34,8 @@ diff -ruN a/common/README.md b/common/README.md
  test in its decoder); empty or 0 when the program has none. A program with its own work at the
 diff -ruN a/common/atari/snd.h b/common/atari/snd.h
 --- a/common/atari/snd.h	2026-12-06 21:00:49.000000000 +0000
-+++ b/common/atari/snd.h	2026-12-06 21:31:07.779643362 +0000
-@@ -68,6 +68,22 @@
++++ b/common/atari/snd.h	2026-12-06 21:40:23.848581387 +0000
+@@ -68,6 +68,29 @@
  extern char snd_ext_note[];	/* what the measure tried, for the log */
  void snd_dac_volume(int att, int mute);	/* the Falcon's own output: att * 1.5 dB down; mute: silent */
  
@@ -41,14 +45,21 @@ diff -ruN a/common/atari/snd.h b/common/atari/snd.h
 +#define SND_VOL_MAX 24
 +int snd_vol_att(int v);		/* v's attenuation in 1.5 dB steps (0 to 40) */
 +long snd_gain_of(int att);	/* att 1.5 dB steps down as a Q15 gain (32768: as it is; 0 from 60) */
-+/* the volume v set where the hardware takes it (the STE's LMC1992, the
-+   codec on the XBIOS's sound alone; the sound taken), and the gain left
-+   for the samples, Q15: 32768 as they are, 0 silent. Again at each change
-+   and after each snd_take or snd_resume */
-+long snd_set_volume(int v);
++/* an attenuation set where the hardware takes it: att 1.5 dB steps down
++   (0 up, any size: a program's own cut added, EPlay's ReplayGain on the
++   STE's LMC), mute silent. The hardware's share (the STE's LMC1992, all
++   of it; the codec to 22.5 dB on the XBIOS's sound alone; nothing on a
++   Falcon's matrix or a TT, the codec at 0 dB) set, the sound taken; the
++   gain left for the samples returned, Q15: 32768 as they are, 0 silent
++   (a program's boost goes on it). Again at each change and after each
++   snd_take or snd_resume. A program with a Falcon's codec at the volume
++   while no file is open (EPlay's) does that itself */
++long snd_set_att(int att, int mute);
++long snd_set_volume(int v);	/* snd_set_att(snd_vol_att(v), v <= 0) */
 +/* a raw ring's bytes (snd_raw_ptr's, in form) times gain (Q15; over 32768
 +   clipped): signed 8-bit through a table, 16-bit by a multiply. Nothing at
-+   32768 */
++   32768. The 8-bit table is made again at each new gain (15 ms on an 8 MHz
++   68000): no caller sets a new gain each block while a volume glides */
 +void snd_scale(void *p, long bytes, int form, long gain);
 +
  /* for a program's own work at the matrix beyond this (EPlay's FDI and its
@@ -56,8 +67,8 @@ diff -ruN a/common/atari/snd.h b/common/atari/snd.h
  extern int snd_port_digital;	/* 1: something digital on the DSP port (an FDI): the codec
 diff -ruN a/common/atari/sndvol.c b/common/atari/sndvol.c
 --- a/common/atari/sndvol.c	1970-01-01 00:00:00.000000000 +0000
-+++ b/common/atari/sndvol.c	2026-12-06 21:31:07.778355048 +0000
-@@ -0,0 +1,100 @@
++++ b/common/atari/sndvol.c	2026-12-06 21:40:23.848198505 +0000
+@@ -0,0 +1,106 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later
 + * Copyright (C) 2026 AERA | Erez Yaary */
 +/*
@@ -103,22 +114,28 @@ diff -ruN a/common/atari/sndvol.c b/common/atari/sndvol.c
 +	return (long)(quarter[att & 3] >> (att >> 2));
 +}
 +
-+long snd_set_volume(int v)
++long snd_set_att(int att, int mute)
 +{
-+	int a = snd_vol_att(v);
-+	if (v > SND_VOL_MAX)
-+		v = SND_VOL_MAX;
++	if (att < 0)
++		att = 0;
 +	if (snd_dma8 && !snd_dma8_interp) {
-+		snd_dac_volume(v > 0 ? a : 15, v <= 0);	/* (the STE: its LMC1992, all of it) */
++		/* (the STE: its LMC1992, all of it; snd_dac_volume takes the
++		   LMC's 80 dB, 2 dB steps, from 1.5 dB ones) */
++		snd_dac_volume(mute ? 15 : att, mute);
 +		return 32768;
 +	}
 +	if (!SND_XB) {
 +		snd_dac_volume(0, 0);	/* (a Falcon's matrix, a TT: the samples, all of it) */
-+		return v > 0 ? snd_gain_of(a) : 0;
++		return mute ? 0 : snd_gain_of(att);
 +	}
 +	/* the XBIOS's alone: its codec to 22.5 dB (15 steps), the rest on the samples */
-+	snd_dac_volume(v > 0 ? (a > 15 ? 15 : a) : 15, v <= 0);
-+	return v > 0 ? snd_gain_of(a > 15 ? a - 15 : 0) : 0;
++	snd_dac_volume(mute ? 15 : att > 15 ? 15 : att, mute);
++	return mute ? 0 : snd_gain_of(att > 15 ? att - 15 : 0);
++}
++
++long snd_set_volume(int v)
++{
++	return snd_set_att(snd_vol_att(v), v <= 0);
 +}
 +
 +static signed char tab8[256];
@@ -248,8 +265,8 @@ diff -ruN a/common/tests/sndvol/run.py b/common/tests/sndvol/run.py
 +sys.exit(0 if done else 1)
 diff -ruN a/common/tests/sndvol/test_sndvol.c b/common/tests/sndvol/test_sndvol.c
 --- a/common/tests/sndvol/test_sndvol.c	1970-01-01 00:00:00.000000000 +0000
-+++ b/common/tests/sndvol/test_sndvol.c	2026-12-06 21:31:07.782707728 +0000
-@@ -0,0 +1,113 @@
++++ b/common/tests/sndvol/test_sndvol.c	2026-12-06 21:40:23.849562647 +0000
+@@ -0,0 +1,134 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later
 + * Copyright (C) 2026 AERA | Erez Yaary */
 +/*
@@ -333,6 +350,27 @@ diff -ruN a/common/tests/sndvol/test_sndvol.c b/common/tests/sndvol/test_sndvol.
 +	check(g == 0 && dac_mute == 1, "the XBIOS's sound alone, silent: muted, a gain of 0");
 +	machine(0, 0, 0);
 +	check(snd_set_volume(SND_VOL_MAX) == 32768 && snd_set_volume(99) == 32768, "full: the samples as they are");
++
++	/* an attenuation of its own (a program's cut added: past the table's 40) */
++	machine(1, 0, 0);
++	g = snd_set_att(46, 0);
++	check(g == 32768 && dac_att == 46 && dac_mute == 0, "snd_set_att on the STE, 46 steps (past the table): all to its LMC");
++	g = snd_set_att(46, 1);
++	check(g == 32768 && dac_mute == 1, "snd_set_att muted on the STE: the LMC muted");
++	machine(0, 0, 0);
++	g = snd_set_att(70, 0);
++	check(g == 0 && dac_att == 0, "snd_set_att on a Falcon's matrix, 70 steps (105 dB): a gain of 0, the codec at 0 dB");
++	g = snd_set_att(5, 1);
++	check(g == 0 && dac_mute == 0, "snd_set_att muted on a Falcon's matrix: a gain of 0");
++	g = snd_set_att(-4, 0);
++	check(g == 32768, "a negative attenuation taken as 0 (a boost goes on the gain returned)");
++	machine(0, 0, 1);
++	g = snd_set_att(50, 0);
++	check(g == snd_gain_of(35) && dac_att == 15 && dac_mute == 0, "snd_set_att on the XBIOS's sound alone, 50 steps: 15 on the codec, 35 on the samples");
++	g = snd_set_att(3, 1);
++	check(g == 0 && dac_mute == 1 && dac_att == 15, "snd_set_att muted on the XBIOS's sound alone: muted, a gain of 0");
++	machine(1, 0, 0);
++	check(snd_set_volume(10) == 32768 && dac_att == snd_vol_att(10), "snd_set_volume is snd_set_att of its step");
 +
 +	/* the scaling */
 +	{

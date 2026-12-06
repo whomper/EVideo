@@ -1,7 +1,7 @@
 diff -ruN a2/common/README.md b/common/README.md
 --- a2/common/README.md	2026-12-06 21:00:49.000000000 +0000
-+++ b/common/README.md	2026-12-06 21:16:58.392423703 +0000
-@@ -500,11 +500,24 @@
++++ b/common/README.md	2026-12-06 21:40:03.909744522 +0000
+@@ -500,11 +500,25 @@
  | the DMA's place as the clock | `snd_played()`: the DMA's frames since the open, 32 bits, only ever up, a plain read outside the tick; brought up to date by `snd_update()` from the tick (`feed_on(tick, hz)`), and where the sound is the XBIOS's alone by `snd_poll()` and `feed_poll()` from GEM's turn (there it steps with the 200 Hz clock between `Buffptr`'s words: 5 ms) |
  | pause and resume | `snd_pause()`: the DMA stopped where it is, the ring turned so that what was written plays first, the sound given back (`snd_give`). `snd_resume()`: taken again (0: another program has it, still paused), set up again (the codec's volume as it was), played on; `snd_played()` kept, `snd_paused()` |
  | silence where it falls behind | `snd_quiet(lead)` from the tick: with fewer than `lead` frames written ahead, silence up to it, never the ring's old sound. A stretch counts once in `snd_underruns` (until the program writes again), its frames in `snd_silent`: the program's own place is `snd_played() - snd_silent` |
@@ -16,9 +16,10 @@ diff -ruN a2/common/README.md b/common/README.md
 +before or after `crash_install`. Its entry has an XBRA header (`'AETM'`). It runs once, in supervisor
 +mode, however the program ends: a Pterm, a crash after the catcher's report, or under MiNT a signal the
 +process can hear (SIGTERM, SIGBUS, SIGILL; never SIGKILL). It takes itself off the vector (out of the
-+XBRA chain when another hooked it after) and calls the program's own `term_app()` first (a weak hook:
-+EPlay's DSP and its host port). Then it calls `feed_term()`, `ym_term()` and `snd_term()`, each only where
-+it is linked (weak references) and only if it was set up. No AES or VDI; `snd_term`'s Unlocksnd is the one
++XBRA chain when another hooked it after). Then, in this order: `feed_term()` and `ym_term()` (the tick
++stopped first), the program's own `term_app()` (a weak hook: EPlay's DSP and its host port; after the
++tick, which could otherwise turn its interrupt on again), and `snd_term()`. Each of the three is called only
++where it is linked (weak references) and only if it was set up. No AES or VDI; `snd_term`'s Unlocksnd is the one
 +XBIOS call. NatFeats: "AERA term: the tick and the sound put away". `tests/term`: the walk off the vector
 +on the build machine (`make test`); TERMSND.PRG (`make prg`, `run.py`) plays sound in a child that
 +crashes (TOS 4.04, TOS 1.62), quits with everything running, or is killed under FreeMiNT (SIGTERM,
@@ -29,8 +30,8 @@ diff -ruN a2/common/README.md b/common/README.md
  test in its decoder); empty or 0 when the program has none. A program with its own work at the
 diff -ruN a2/common/atari/term.c b/common/atari/term.c
 --- a2/common/atari/term.c	1970-01-01 00:00:00.000000000 +0000
-+++ b/common/atari/term.c	2026-12-06 21:02:46.214240468 +0000
-@@ -0,0 +1,120 @@
++++ b/common/atari/term.c	2026-12-06 21:40:03.908890014 +0000
+@@ -0,0 +1,123 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later
 + * Copyright (C) 2026 AERA | Erez Yaary */
 +/*
@@ -88,12 +89,15 @@ diff -ruN a2/common/atari/term.c b/common/atari/term.c
 +	term_ran = 1;
 +	if (!mint)
 +		term_unhook_at(ETV_TERM, (long)term_vec, term_old);
-+	if (term_app)
-+		term_app();
++	/* (the tick first: a program's extras put away while it still ran
++	   could be turned on again by it, EPlay's host port's interrupt with
++	   its old vector; EPlay's order) */
 +	if (feed_term)
 +		feed_term();
 +	if (ym_term)
 +		ym_term();
++	if (term_app)
++		term_app();
 +	if (snd_term)
 +		snd_term();
 +	nf_debug("AERA term: the tick and the sound put away\n");	/* (the rigs': a crash's end too) */
@@ -153,8 +157,8 @@ diff -ruN a2/common/atari/term.c b/common/atari/term.c
 +}
 diff -ruN a2/common/atari/term.h b/common/atari/term.h
 --- a2/common/atari/term.h	1970-01-01 00:00:00.000000000 +0000
-+++ b/common/atari/term.h	2026-12-06 21:02:34.702240056 +0000
-@@ -0,0 +1,54 @@
++++ b/common/atari/term.h	2026-12-06 21:40:03.909100941 +0000
+@@ -0,0 +1,57 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later
 + * Copyright (C) 2026 AERA | Erez Yaary */
 +/*
@@ -178,11 +182,14 @@ diff -ruN a2/common/atari/term.h b/common/atari/term.h
 + * program's end). Under MiNT the vector is the process's own and goes
 + * with it.
 + *
-+ * What it does, in supervisor mode, with no VDI or AES: term_app() first
-+ * where the program has one (a weak hook: EPlay's DSP and its host
-+ * port's interrupt), then feed_term(), ym_term() and snd_term() where the
-+ * program has them linked (weak references), each of which does nothing
-+ * unless it was set up (feed_on, ym, snd_init found the DMA).
++ * What it does, in supervisor mode, with no VDI or AES, in this order:
++ * feed_term() and ym_term() (the tick stopped first: a program's extras
++ * put away while it still ran could be turned on again by it), the
++ * program's own term_app() where it has one (a weak hook: EPlay's DSP and
++ * its host port's interrupt), then snd_term(). feed_term, ym_term and
++ * snd_term are weak references, there where the program links them, and
++ * each does nothing unless it was set up (feed_on, ym, snd_init found the
++ * DMA).
 + * snd_term gives the sound system's lock back with Unlocksnd, an XBIOS
 + * call (a trap: fine in a terminate handler, as EPlay has done since 9
 + * Nov 2026).
@@ -196,9 +203,9 @@ diff -ruN a2/common/atari/term.h b/common/atari/term.h
 +#define AERA_TERM_H
 +
 +void term_install(void);	/* on etv_term (again: nothing) */
-+/* the program's own extras, in supervisor mode, before the tick and the
-+   sound are put away: define it to have them (EPlay: the DSP, its port's
-+   interrupt); weak, absent by default */
++/* the program's own extras, in supervisor mode, after the tick is stopped
++   and before the sound is put away: define it to have them (EPlay: the
++   DSP, its port's interrupt); weak, absent by default */
 +void term_app(void);
 +extern volatile short term_ran;	/* 1 once the handler has run */
 +
