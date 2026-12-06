@@ -116,5 +116,5 @@ These come from AERA-Atari's repo template and are the same in every app's CLAUD
   videogate with a stand-in yt-dlp; needs ffmpeg, numpy, Pillow). The Hatari rig, after `make`:
   `python3 tests/hatari/play.py WORK MACHINE` plays a test card through the real videogate and FAKESTNG
   (ST:mono, Falcon-4:256, Falcon-4:16, TT:ttmed pass).
-- **Until common has vid_frame6:** f6 frames are copied by avs.c's `avs_apply6`; switch to common's once
-  the patch (branch `patches-for-common`) is in and synced.
+- **Frames on the Atari are copied by common's vid_frame and vid_frame6** (vidcopy.S); avs.c's `avs_apply`
+  and `avs_apply6` are the host's copies, for the tests.

@@ -9,7 +9,7 @@
  * used), and each frame applied at its time: always to the picture kept
  * off the screen (in the screen's own format, so a redraw is one copy and
  * never asks the Gateway again), and straight into the screen as well
- * when the window is on top with the picture whole (common's vid_frame:
+ * when the window is on top with the picture whole (common's vid_frame and vid_frame6:
  * the copy alone). The clock is the 200 Hz one until the sound comes
  * (0.3).
  *
@@ -549,7 +549,7 @@ static void show(const AVS_PKT *p)
 	const unsigned char *src = p->body + 4;
 	short mx, my, d;
 	if (fmt == AVS_F6)
-		avs_apply6(p, &head, off, off_stride);
+		vid_frame6(src, off, off_stride, head.w / 16);
 	else
 		vid_frame(src, off, off_stride, head.w / 16, shift);
 	if (main_whole(&pic)) {
@@ -561,7 +561,7 @@ static void show(const AVS_PKT *p)
 		if (hide)
 			graf_mouse(M_OFF, 0);
 		if (fmt == AVS_F6)
-			avs_apply6(p, &head, scr, bytes_line());
+			vid_frame6(src, scr, bytes_line(), head.w / 16);
 		else
 			vid_frame(src, scr, bytes_line(), head.w / 16, shift);
 		if (hide)

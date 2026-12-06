@@ -25,24 +25,6 @@ sys.path.insert(0, os.path.join(HERE, "..", "common", "tests", "vidbench"))
 import videnc  # noqa: E402
 
 AERAVID = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "build", "host", "aeravid")
-# videnc.py before its fix stacked the planes' big-endian words with np.stack, which numpy 2 makes native
-# (little-endian): every planar word byte-swapped. Where the copy in common/ still does, the reference is
-# put right here, and says so (the fix goes to AERA-Atari as a patch)
-_probe = np.zeros((1, 16), np.uint8)
-_probe[0, 0] = 1
-if videnc.to_groups(_probe, "mono").reshape(-1)[0] != 0x80:
-    _old = videnc.to_groups
-
-    def _to_groups(px, fmt):
-        g = _old(px, fmt)
-        if fmt == "tc16":
-            return g
-        h, u, n = g.shape
-        return g.reshape(h, u, n // 2, 2)[..., ::-1].reshape(h, u, n)
-
-    videnc.to_groups = _to_groups
-    print("note: common's videnc.py swaps the bytes of planar words (np.stack); the reference is corrected here")
-
 GB = {"mono": 2, "st2": 4, "st4": 8, "f6": 12, "f8": 16, "tc16": 32, "c8": 16}
 PLANES = {"mono": 1, "st2": 2, "st4": 4, "f6": 6, "f8": 8}
 failed = 0
