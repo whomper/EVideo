@@ -571,6 +571,82 @@ a pause and after the resume; the count still and the sound free while paused; `
 silence played, one underrun (5 Dec 2026: all passed). EPlay's rigs play through the rest on the
 Falcon, the STE, the TT and the FireBee stand-in.
 
+## The media library (6 Dec 2026, from EPlay)
+
+EPlay's library, for every program that browses a media server (EVideo first): `src/medialib.c/.h`
+(the table of adapters, list lines, the text of requests), `src/libjf.c/.h` (Jellyfin) and
+`src/json.c/.h` (the JSON reader that walks an answer in place). An adapter makes requests
+(`ML_REQ`: path, Authorization, body) and reads the answers; the app sends them, as its network is
+its own. `medialib.h` names no adapter: an app registers those it links at its start
+(`ml_register(&ml_jellyfin)`, at most `ML_MAX`) and gives its name and version (`ml_app("EVideo",
+"0.4")`), which the server is told. Kinds: music (artist, album, playlist, song), the Podcasts
+tab's, and video (series, season, episode as `MK_SHOW`, film, other video), each with what it plays
+as (`MM_AUDIO`, `MM_VIDEO`, `MM_NONE` for a folder of others). Lists: music's, `MQ_SERIES`,
+`MQ_MOVIES`, a series' seasons and a season's episodes (`MQ_IN`), and `MQ_RESUME` (those stopped
+part way, audio or video). An item carries where it was stopped (`resume_ms`) and `played`;
+`details` reads one with its words (a film's story); `report(id, at_ms, ended)` tells the server
+where play stopped (Jellyfin: `POST /Sessions/Playing/Stopped` with `PositionTicks`; one that ended,
+`POST /UserPlayedItems/{id}`), 0 for a server that keeps no place. `stream` gives audio's address,
+MP3 at the account's kbit/s; a video has none: it plays through the Gateway's video service by its
+id and the account's token (`jf=`), so the key never goes into an address. Jellyfin's paths are
+10.9's and later's. `tests/medialib`: the table with a stand-in adapter beside Jellyfin, every
+request, answers in Jellyfin's shape read, then every answer cut short at every length and changed
+at random, under AddressSanitizer and as 68000 code under qemu-m68k.
+
+**The window's logic** (`ui/libwin.c/.h`, 6 Dec 2026, EPlay's): the tabs and Find, the path with
+<< Back, the rows (a picture and two lines, or the gallery's tiles), the paging, the buttons Open,
+Play, Add, Close (Played on a tab whose source has it), what a click or a key does. No C library:
+everything outside it goes through the `ML_HOST` the app gives (drawing, the window's title and
+slider, requests, files, alerts, and `play(lines, items, n, ML_REPLACE or ML_ADD)` for the app's
+list), so EPlay keeps it in LIBRARY.OVL and EVideo links it; the app's GEM side calls it through
+`ML_WINOPS` (`ml_winops`, or the overlay's copy). The tabs are the app's table, `ML_TAB { name,
+what, media, src }`: EPlay's Artists, Albums, Playlists, Songs and Podcasts; a video viewer's
+Continue watching (`MQ_RESUME`, `MM_VIDEO`), Movies, Shows, each one row. What holds others opens
+(artist, album, playlist, series, season, podcast); what has media plays, the item handed over with
+its place (`resume_ms`); an album, a playlist or a season also plays whole where the app keeps a
+list (`ML_HOST`'s `list` 1, EPlay's). An app that plays one item at a time (`list` 0, EVideo's) has
+no Add button, Play only on what has media, and `play()` given one item with `ML_REPLACE`. A video's
+row says how much of it was seen in words of its own (`V_DONE`, `V_PART`; EPlay's for now, the
+owner's to choose). `report(line, at_ms,
+ended)` tells the line's server where it stopped. A tab's rows can come from a source of the app's
+side (`ML_SOURCE`): the podcasts (`ui/libpod.c/.h`, `ml_podcasts`, with `src/pod.c/.h`, the
+podcasts and what has been heard of them, and `src/rss.c/.h`, a feed read as it comes); an app
+that names no source links none of it. `tests/libwin`: EPlay's window cases with its tabs, the
+podcasts, a video viewer's tabs (resume, films, a series' seasons and episodes, a season played,
+places reported), an app that plays one item at a time, a stand-in adapter that lists songs alone, and 20000 clicks, keys, scrolls and
+sizes at random, under AddressSanitizer; `test_pod.c` and `test_rss.c` as EPlay's.
+
+**The window on GEM** (`ui/libgem.c/.h`, 6 Dec 2026, EPlay's `libhost.c`): the `ML_HOST` an app
+gives, made once from its `ML_GEMDEF` (its name and version, tabs, title, its settings and the INF's
+place for the window, its list, its log, its drawing's `forget` and font hooks, and where the
+window's logic is: `&ml_winops`, or its overlay's). The window and its messages, the redraws asked in
+one turn drawn once, a press and its double click timed as `click.c` does, the slider; keys only
+when it is on top, Control's left to the app. The rows' pictures are fetched one a turn after the
+rows, unpacked by `pic.c` at their size, and made once into the screen's own form: in true colour
+each pixel as the VDI describes it (`src/scrfmt.c/.h`, EPlay's, with `tests/scrfmt`), else dithered
+to the pens as the VDI has them at that moment and blitted a pen at a time; on 256 colours the pens a
+picture holds (`picpens.h`, 192 on) are left out. An app that sets pens calls
+`mlg_palette_changed()`, and the pictures are made again from the pens as they are then. Requests and
+documents go through `src/http.c`; the app's `feed` hook (its sound) is called every 30 ms while one
+waits, as `pf_idle`, which is given back after. `mlg_signin` names the Atari to the server once
+(`atari-` and eight hex digits). `tests/libgem`: the host test against a stand-in AES and VDI, a
+scripted network and a stand-in window logic; `run.py` runs MLTEST.PRG (`make prg`: the window, its
+logic and `libjf.c` linked as EVideo links them) against a stand-in Jellyfin of its own through
+FAKESTNG: the sign-in's POST, the rows asked with its key, the row's picture in the screen's
+colours, an artist, album and song opened and played, a series, season and episode, the sound fed
+while the requests waited, a wrong password refused, on a Falcon with 256 colours and an STE in mono.
+
+**The HTTP client** (`src/http.c/.h`, 6 Dec 2026): EUpdate's, the better base (kept connections and
+a second try on a new one, chunks and their trailer, gzip, redirects to addresses of thousands of
+characters, every length bounded, the rate limit, a download to a sink 16 KB at a time, the
+Gateway's proxy form), with EPlay's needs folded in: a POST with its body, `Content-Type` and
+`Content-Length` (a redirect after it is a GET, but for 307 and 308; the body is not logged), an
+`Authorization` sent to its own host only and never past a redirect, `Accept: */*` for any
+document, a sink that says it has enough (`HTTP_SINK_ENOUGH`: done, the connection closed), and a
+wait's most per request. The request is zeroed in memory once sent. EUpdate and EWeb move onto it
+later. `tests/http`: EUpdate's cases and EPlay's against a scripted network, under
+AddressSanitizer.
+
 ## Coming next
 
 | Area | Files | Plan |
