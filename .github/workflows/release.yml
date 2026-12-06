@@ -1,7 +1,8 @@
 name: Release
 
 # Builds the programs and publishes them as a GitHub Release: each file on its
-# own, and all of them in evideo-x.y.zip. Two ways to start it:
+# own, all of them in evideo-x.y.zip, and evideo-x.y-firebee.zip, the
+# FireBee's (its evideo.prg built for the ColdFire). Two ways to start it:
 # - Actions > Release > Run workflow, on main, with the notes: it tags
 #   main's commit vX.Y, from VERSION;
 # - push a tag vX.Y that matches VERSION: the tag's message

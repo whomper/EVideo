@@ -412,7 +412,17 @@ void ev_idle(void)
 	busy_idle();
 }
 
-int main(void)
+/* the first code is common's cpucheck (cpucheck_cf.S in the FireBee's
+   build): the 68000 build runs on every machine, the FireBee's own one
+   says on any other which package to take (the guidelines, 7.4) */
+#ifdef __mcoldfire__
+const char cpu_alert[] = "[3][This evideo.prg is for the|FireBee. On an ST, STE, TT or|Falcon, install EVideo's|standard package.][ Quit ]";
+#else
+const long cpu_need = 0;
+const char cpu_alert[] = "[3][EVideo can't run here.][ Quit ]";
+#endif
+int app_main(void);
+int app_main(void)
 {
 	short work_out[57], d;
 	ap_id = appl_init();
