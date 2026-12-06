@@ -327,6 +327,14 @@ the family's Settings dialog, changed; a throwaway copy, never released):
   video come whole plays as if it were on the disk. On a machine of 4 MB the last minute or two are kept,
   and a jump before them asks the Gateway again. A jump keeps the picture on the screen and the position
   and length shown, never a black picture and counters at 0 (a fault of 0.3).
+- **Files and the Library** (decided 6 Dec 2026, in 0.4): File > Save As... writes the video as it came to the
+  disk, in EVideo's own form (the stream's packets: the picture, and the sound once there is sound); File >
+  Open... opens such a file from a disk and plays it without the Gateway; File > Open URL... is the address
+  (Open address... until 0.3). Open... has the Gateway's Library beside the drives, as EPDF's (common's
+  filepick), showing video files only; a video chosen there is streamed by the Gateway from the Library,
+  whatever its kind and quality, made smaller to fit the machine as an address's video is. The Library's
+  side (videos in it, the video service reading them) goes through the hub with EPDF and EFTP, whose
+  Library it is.
 
 **For the hub:**
 - **Q1** Done: the sound layer is in `common/` (common 6034355, AERA-Atari 7cb2583), with its matrix test
