@@ -500,10 +500,48 @@ What a program does with it (EVideo's ring: `snd_open_raw`):
 | the DMA's place as the clock | `snd_played()`: the DMA's frames since the open, 32 bits, only ever up, a plain read outside the tick; brought up to date by `snd_update()` from the tick (`feed_on(tick, hz)`), and where the sound is the XBIOS's alone by `snd_poll()` and `feed_poll()` from GEM's turn (there it steps with the 200 Hz clock between `Buffptr`'s words: 5 ms) |
 | pause and resume | `snd_pause()`: the DMA stopped where it is, the ring turned so that what was written plays first, the sound given back (`snd_give`). `snd_resume()`: taken again (0: another program has it, still paused), set up again (the codec's volume as it was), played on; `snd_played()` kept, `snd_paused()` |
 | silence where it falls behind | `snd_quiet(lead)` from the tick: with fewer than `lead` frames written ahead, silence up to it, never the ring's old sound. A stretch counts once in `snd_underruns` (until the program writes again), its frames in `snd_silent`: the program's own place is `snd_played() - snd_silent` |
-| everything given back | `snd_exit()` at the end (the ring, the matrix's registers, the 8-bit DMA's, the codec's adder); `snd_term()`, `feed_term()` and `ym_term()` from the program's own terminate handler in supervisor mode (`crash.h`), so that a crash leaves no DMA running, no Timer A taken, no sound locked |
+| everything given back | `snd_exit()` at the end (the ring, the matrix's registers, the 8-bit DMA's, the codec's adder); and however the program ends (a crash, a MiNT signal it can hear), `term_install()` once at the start (`atari/term.c/.h`, below): its terminate handler calls `feed_term()`, `ym_term()` and `snd_term()` where they are linked, so that a crash leaves no DMA running, no Timer A taken, no sound locked |
 
 EPlay's own rings (`snd_open`: 16-bit frames at the file's rate, `snd_ptr`, resampled to the 8-bit
 DMA's rate by `snd_wrote`; `snd_put8_raw`) are there too; a program uses one kind or the other.
+
+**The terminate handler** (`atari/term.c/.h`, 6 Dec 2026, EPlay's term.c made the family's):
+`term_install()` puts a handler on the terminate vector (etv_term, `Setexc(0x102)`) on crash.h's chain,
+before or after `crash_install`. Its entry has an XBRA header (`'AETM'`). It runs once, in supervisor
+mode, however the program ends: a Pterm, a crash after the catcher's report, or under MiNT a signal the
+process can hear (SIGTERM, SIGBUS, SIGILL; never SIGKILL). It takes itself off the vector (out of the
+XBRA chain when another hooked it after). Then, in this order: `feed_term()` and `ym_term()` (the tick
+stopped first), the program's own `term_app()` (a weak hook: EPlay's DSP and its host port; after the
+tick, which could otherwise turn its interrupt on again), and `snd_term()`. Each of the three is called only
+where it is linked (weak references) and only if it was set up. No AES or VDI; `snd_term`'s Unlocksnd is the one
+XBIOS call. NatFeats: "AERA term: the tick and the sound put away". `tests/term`: the walk off the vector
+on the build machine (`make test`); TERMSND.PRG (`make prg`, `run.py`) plays sound in a child that
+crashes (TOS 4.04, TOS 1.62), quits with everything running, or is killed under FreeMiNT (SIGTERM,
+SIGBUS, SIGILL). The parent then finds Timer A, the DMA and the sound free, and plays.
+
+**The volume** (`atari/sndvol.c`, in snd.h; 6 Dec 2026, EPlay's play.c without its ReplayGain and FDI):
+0 silent to `SND_VOL_MAX` (24) full, 0 dB, logarithmic as EPlay's (decided 17 Nov 2026):
+- `snd_vol_att(v)` gives the steps of 1.5 dB down, to 18 dB, then 3 dB to 39, then 6 dB to 60.
+- `snd_gain_of(att)` gives a step's Q15 gain.
+- `snd_set_att(att, mute)` sets the hardware's share of an attenuation (1.5 dB steps, any size: a program's
+  own cut added, EPlay's ReplayGain on the STE's LMC) and returns the gain left for the samples (32768: as
+  they are; 0: silent; a program's boost goes on it). `snd_set_volume(v)` is
+  `snd_set_att(snd_vol_att(v), v <= 0)`. Call either at each change and after each `snd_take`/`snd_resume`.
+  The share:
+  - the STE: its LMC1992, all of it;
+  - the TT: the samples, all of it;
+  - a Falcon's own sound: the samples, all of it, the codec at 0 dB (its attenuation is the DAC's
+    alone, not the DSP port's; EPlay, 16 Nov 2026);
+  - the XBIOS's sound alone: the codec to 22.5 dB, the rest on the samples.
+- `snd_scale(p, bytes, form, gain)` puts that gain on a raw ring's bytes as they are written. Signed 8-bit
+  goes through a table made at each new gain; 16-bit uses a 16 x 16 multiply below 32768, and over it (a
+  program's own gain on top, EPlay's ReplayGain) it clips. At 32768 nothing is touched. The 8-bit table is
+  made again at each new gain, so no caller sets a new gain each block while a volume glides.
+
+On an 8 MHz 68000 (`tests/sndvol`, VOLT.PRG): a second of 8-bit mono at 12.5 kHz takes 77 ms, the table
+15 ms at each new gain; 8-bit stereo at 25 kHz takes 308 ms; 16-bit stereo at 49 kHz takes 1.5 s, beyond
+the ST, which never plays it (the STE's whole volume is its LMC1992's). `tests/sndvol`: the steps, the
+split per machine and the scaling on the build machine (`make test`).
 
 Weak hooks, as `gem_emu.c` does `evnt_multi_emu`: `snd_exit_hook()` runs in `snd_exit` before the
 sound is given back (EPlay's FDI lines put back), `snd_is_080()` says a Vampire's 68080 (EPlay's
