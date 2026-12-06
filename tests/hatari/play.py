@@ -164,7 +164,13 @@ try:
     print("  " + (fl[-1] if fl else "no frame count"))
     print("  " + " | ".join(st[-4:]))
     r.key("ctrl+q")
-    check(wait_for("EVIDEO done", 30), "quit")
+    done = wait_for("EVIDEO done", 15)
+    if not done:
+        # (Hatari now and then takes xdotool's Control after the key: once more, and said)
+        print("  ^Q again")
+        r.key("ctrl+q")
+        done = wait_for("EVIDEO done", 15)
+    check(done, "quit")
 finally:
     r.stop()
     gate.stop()
