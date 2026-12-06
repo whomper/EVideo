@@ -32,7 +32,8 @@ ap.add_argument("--rate", type=int, default=120000, help="the serial bridge's by
 ap.add_argument("--secs", type=int, help="the test card's length (8; with --ui 40)")
 ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":95"))
 ap.add_argument("--nvdi", action="store_true", help="NVDI 5 too (the reference configuration on Falcon-4:256)")
-ap.add_argument("--ui", action="store_true", help="also: Settings' pages, Open address, pause, 10 s on, a dialog over the picture")
+ap.add_argument("--ui", action="store_true", help="also: Settings' pages, Open URL, pause, 10 s on, a dialog over the picture")
+ap.add_argument("--files", action="store_true", help="also: Save as... once it has played whole, then Open... of that file, played")
 a = ap.parse_args()
 if a.secs is None:
     a.secs = 40 if a.ui else 8
@@ -198,6 +199,50 @@ try:
     fl = [l for l in lines() if "frames shown" in l]
     print("  " + (fl[-1] if fl else "no frame count"))
     print("  " + " | ".join(st[-4:]))
+    if a.files:
+        # File > Save as... (the whole video in memory, played from its start to its end): the family's
+        # dialog, the name proposed from the title, Return saves; then File > Open... of it, played to its end
+        # without the Gateway (decided 6 Dec 2026)
+        def menu_key(key, line):
+            """a key that opens a dialog, once more when it didn't (Hatari now and then takes xdotool's
+            Control after the key, as at ^Q)"""
+            n = count(line)
+            r.key(key)
+            if not wait_count(line, n, 10):
+                print("  %s again" % key)
+                r.key(key)
+                wait_count(line, n, 10)
+            time.sleep(2)
+        ns = count("EVIDEO saved")
+        menu_key("ctrl+shift+s", "EVIDEO save dialog")
+        away()
+        print(r.shot("save-as"))
+        r.key("Return")
+        check(wait_count("EVIDEO saved", ns, 30), "Save as...: saved")
+        evd = [n for n in os.listdir(r.hd) if n.lower().endswith(".evd")]
+        size = os.path.getsize(os.path.join(r.hd, evd[0])) if evd else 0
+        check(evd == [e for e in evd if e.lower() == "testcard.evd"] and size > 1000,
+              "the file: %s, %d KB" % (evd, size // 1024))
+        with open(os.path.join(r.hd, evd[0]), "rb") as f:
+            data = f.read()
+        kinds, i = "", 0
+        while i + 8 <= len(data):
+            kinds += chr(data[i])
+            i += 8 + int.from_bytes(data[i + 4:i + 8], "big")
+        check(i == len(data) and kinds[0] == "H" and kinds[-1] == "E" and "K" in kinds and set(kinds) <= set("HPVKE"),
+              "its packets whole: head, %d frames, %d pictures kept, the end" % (kinds.count("V"), kinds.count("K")))
+        gate.stop()             # (the Gateway gone: the file plays on its own)
+        nf, ne = count("EVIDEO file opened"), count("EVIDEO ended")
+        menu_key("ctrl+o", "EVIDEO open dialog")
+        away()
+        print(r.shot("open"))
+        r.key("Down")
+        time.sleep(1)
+        r.key("Return")
+        check(wait_count("EVIDEO file opened", nf, 30), "Open...: the file opened")
+        check(wait_count("EVIDEO ended", ne, a.secs * 6 + 60), "and played to its end, the Gateway stopped")
+        time.sleep(1)
+        print(r.shot("file-ended"))
     r.key("ctrl+q")
     done = wait_for("EVIDEO done", 15)
     if not done:

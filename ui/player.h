@@ -19,6 +19,9 @@ void player_size(short *w, short *h);		/* the picture's area in the window */
 void player_layout(const GRECT *pic);
 void player_draw(const GRECT *clip);		/* inside the window's rectangle pass */
 void player_open_dialog(void);
+int player_open_file(const char *path);		/* File > Open...: a video saved by EVideo */
+int player_can_save(void);			/* the whole video in memory */
+int player_save(const char *path);
 void player_play(const char *url, unsigned long at_ms);
 void player_pause(void);
 void player_stop(void);
@@ -30,6 +33,7 @@ void player_step(void);				/* the network, the frames due: once a turn */
 int player_state(void);
 unsigned long player_pos_ms(void);
 unsigned long player_len_ms(void);
+const char *player_title(void);
 
 /* main.c */
 short main_window(void);

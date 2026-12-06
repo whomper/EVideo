@@ -209,6 +209,22 @@ int vc_snap(long pos, unsigned long ms, const unsigned char *pic, long n)
 	return 0;
 }
 
+int vc_snaps(void)
+{
+	return nsn;
+}
+
+int vc_snap_get(int i, long *pos, unsigned long *ms, const unsigned char **pic, long *n)
+{
+	if (i < 0 || i >= nsn)
+		return -1;
+	*pos = sn[i].pos;
+	*ms = sn[i].ms;
+	*pic = sn[i].pic;
+	*n = sn[i].n;
+	return 0;
+}
+
 int vc_find(unsigned long ms, long *pos, unsigned long *at, const unsigned char **pic)
 {
 	int i;

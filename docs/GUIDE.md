@@ -19,7 +19,7 @@ colours.
   **Help** in EVideo opens it in EHypView or ST-Guide.
 - **The Gateway:** EVideo plays through the Gateway's video service. Give its address in
   **Options > Settings..., Gateway** (see [[The Gateway]]).
-- **Play something:** choose **File > Open address...** (Shift+^O), type or paste the video's
+- **Play something:** choose **File > Open URL...** (Shift+^O), type or paste the video's
   address and press Return. The picture comes after a few seconds: the Gateway fetches the video
   first.
 
@@ -54,10 +54,25 @@ EVideo has one window: the picture at the top, and under it a strip of controls.
   it (10 seconds back and on), Previous and Next further out (dim: they wait for a list of videos); under
   them the time played, the position bar (click on it to go there) and the video's length; the volume on
   the right (with the sound, 0.3).
-- **File:** Open address... (Shift+^O); Quit (^Q).
+- **File:** Open... (^O) a video saved by EVideo; Open URL... (Shift+^O) a video's address; Save as...
+  (Shift+^S) the video played, once all of it is in memory (see [[Saving a video]]); Quit (^Q).
 - **Play:** Play/Pause (Space), Stop (Clr Home), 10 s back (Left), 10 s on (Right).
 - **Options:** Settings... (^,); Write a log.
 - **Help:** EVideo help (Help), this guide; Keys...
+
+## Saving a video
+
+EVideo keeps the video in memory as it comes (in TT RAM where the machine has it). A jump back, with
+Left or a click on the position bar, plays from memory at once; only a place not kept asks the Gateway
+again, and the picture stays on the screen meanwhile.
+
+Once a video has come whole, from its start to its end, **File > Save as...** writes it to a disk as an
+`.evd` file, in the screen's own colours and size. **File > Open...** plays such a file without the
+Gateway, on a screen with as many colours. A file larger than the memory EVideo keeps a video in can't
+be opened on that machine.
+
+The file dialog is the family's; **Use the system file selector** in Settings, Picture, gives the
+system's one instead.
 
 ## Keyboard
 
@@ -67,7 +82,9 @@ EVideo has one window: the picture at the top, and under it a strip of controls.
 | Left, Right | 10 seconds back and on |
 | Clr Home | Stop |
 | Esc, Undo | Stop a video that is still coming |
-| Shift+^O | Open address |
+| ^O | Open a saved video |
+| Shift+^O | Open URL |
+| Shift+^S | Save as |
 | ^, | Settings |
 | ^Q, ^U | Quit |
 | Help | This guide |
@@ -91,6 +108,8 @@ default button.
 - **The video's own colours:** with 16 or 4 colours, the picture takes the screen's colours while
   its window is on top, and the desktop's come back as soon as another window is on top. Untick it
   to keep the desktop's colours: the picture is then dotted in them.
+- **Use the system file selector:** File > Open... and Save as... through the system's file selector
+  in place of the family's file dialog.
 
 **Gateway:**
 

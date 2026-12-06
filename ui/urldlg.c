@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 AERA | Erez Yaary */
 /*
- * urldlg.c - File > Open address...: one field for a video's address
+ * urldlg.c - File > Open URL...: one field for a video's address
  * (common's long field: it holds 399 characters and shows 50, the
  * guidelines' 5.4), the last address in it. Built in code as EPlay's
  * Open URL, which it follows: the title band, Cancel then Open.
@@ -60,7 +60,7 @@ int url_dialog(char *out, int omax)
 	tree[0].ob_width = SHOW + 13;
 	tree[0].ob_height = h;
 	memset(&t_band, 0, sizeof(t_band));
-	t_band.te_ptext = (char *)"Open address";
+	t_band.te_ptext = (char *)"Open URL";
 	t_band.te_ptmplt = (char *)"";
 	t_band.te_pvalid = (char *)"";
 	t_band.te_font = 3;
@@ -88,7 +88,7 @@ int url_dialog(char *out, int omax)
 	tree[nobj - 1].ob_flags |= LASTOB;
 	rsrc_obfix_all(tree, nobj);
 	lf_init(&lf, tree, field, text, URL_MAX - 1, 0);
-	dlg_name("Open address");
+	dlg_name("Open URL");
 	dlg_band(band);
 	r = dlg_modal(tree, field, cancel);
 	lf_forget(tree);

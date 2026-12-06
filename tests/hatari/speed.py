@@ -79,8 +79,8 @@ try:
     away()
     r.act("Settings opened", speed.DIALOG, lambda: r.key("ctrl+comma"))
     r.act("Settings closed: the window drawn again", speed.WINDOW, undo)
-    r.act("Open address opened", speed.DIALOG, lambda: r.key("ctrl+shift+o"))
-    r.act("Open address closed", speed.WINDOW, undo)
+    r.act("Open URL opened", speed.DIALOG, lambda: r.key("ctrl+shift+o"))
+    r.act("Open URL closed", speed.WINDOW, undo)
     n = len(lines())
     r.key("space")
     if not wait_for("EVIDEO status: Playing", 120, n):

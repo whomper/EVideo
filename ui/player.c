@@ -75,6 +75,10 @@ static int any_frame, ended;
 static long n_shown, n_late;		/* (the rigs: frames shown, and shown later than a frame's time) */
 
 static long play_pos;			/* the next packet to play, in the memory (vidcache) */
+static int fh = -1;			/* a file opened (File > Open...): read as the network would be */
+static char file_name[80];		/* its name, for the log and the title */
+static unsigned char head_pkt[8 + AVS_HEAD_MIN + AVS_TITLE_MAX + 2], pal_pkt[8 + 4 + 64 * 3];
+static long head_len, pal_len;		/* the stream's head and palette as they came: a file saved starts with them */
 static int seeking;			/* a jump in memory: frames applied unseen up to seek_to */
 static unsigned long seek_to;
 static long budget;			/* the memory's share for the video kept (vidcache) */
@@ -191,6 +195,11 @@ int player_state(void)
 unsigned long player_pos_ms(void)
 {
 	return last_pts;		/* (the video's own time: at_ms, then the frame shown) */
+}
+
+const char *player_title(void)
+{
+	return have_head ? head.title : "";
 }
 
 unsigned long player_len_ms(void)
@@ -342,6 +351,9 @@ static void close_sock(void)
 	if (sock >= 0)
 		net_close(sock);
 	sock = -1;
+	if (fh >= 0)
+		Fclose((short)fh);
+	fh = -1;
 }
 
 static void enc(char *d, size_t n, const char *s)
@@ -490,6 +502,7 @@ void player_play(const char *u, unsigned long from)
 	}
 	if (strcmp(url, u))
 		total_ms = 0;		/* (another video: its length not known yet) */
+	file_name[0] = 0;
 	snprintf(url, sizeof(url), "%s", u);
 	at_ms = from;
 	last_pts = from;	/* (the position shown from the jump's own while it connects) */
@@ -525,7 +538,7 @@ void player_pause(void)
 	} else if (state == PS_PAUSED) {
 		state = PS_PLAYING;
 		base += now - paused_at;
-	} else if ((state == PS_IDLE || state == PS_ENDED) && url[0])
+	} else if ((state == PS_IDLE || state == PS_ENDED) && (url[0] || file_name[0]))
 		player_seek(state == PS_ENDED ? 0 : player_pos_ms());	/* (from memory where it is there) */
 	else if (state == PS_IDLE && prefs_last()[0])
 		player_play(prefs_last(), 0);
@@ -577,13 +590,177 @@ static int seek_kept(unsigned long ms)
 
 void player_seek(unsigned long ms)
 {
-	if (!url[0] || state == PS_CONNECTING)
+	if ((!url[0] && !file_name[0]) || state == PS_CONNECTING)
 		return;
 	if (total_ms && ms + 1000 > total_ms)
 		ms = total_ms > 1000 ? total_ms - 1000 : 0;
-	if (seek_kept(ms))
-		return;
+	if (seek_kept(ms) || !url[0])
+		return;		/* (a file: all of it in memory, or not read that far yet) */
 	player_play(url, ms);
+}
+
+/* ---- files: File > Open... and Save as... (decided 6 Dec 2026) ----
+
+   A file is the stream as it came, in EVideo's own form: the head, the
+   palette, then the frames and the end, with the pictures kept every few
+   seconds of playing as K packets (u32 its time in ms, the picture in the
+   screen's format) before the frame that follows each: a jump in an
+   opened file goes from the nearest. It is played as the network would
+   be read, all of it kept in memory: a file larger than EVideo's share
+   is refused. */
+
+int player_open_file(const char *path)
+{
+	long h, size;
+	const char *b;
+	player_stop();
+	if (!fmt) {
+		alert(1, "[1][EVideo plays on screens of 2, 4,|16 or 256 colours, true colour|and monochrome.][ OK ]");
+		return 0;
+	}
+	if (!ring)
+		return 0;
+	h = Fopen(path, 0);
+	if (h < 0) {
+		alert(1, "[1][EVideo can't open that file.][ OK ]");
+		return 0;
+	}
+	size = Fseek(0L, (short)h, 2);
+	Fseek(0L, (short)h, 0);
+	if (size < 0 || size + size / 8 > budget) {
+		Fclose((short)h);
+		alert(1, "[1][This video is larger than the|memory EVideo can keep it in|(%ld KB of %ld KB).][ OK ]", size / 1024,
+		      budget / 1024);
+		return 0;
+	}
+	b = strrchr(path, '\\');
+	snprintf(file_name, sizeof(file_name), "%s", b ? b + 1 : path);
+	url[0] = 0;
+	total_ms = 0;
+	fh = (int)h;
+	at_ms = last_pts = 0;
+	rd = wr = 0;
+	got_header = 1;		/* (no HTTP answer: the packets at once) */
+	have_head = 0;
+	any_frame = ended = seeking = 0;
+	n_shown = n_late = 0;
+	vc_reset(budget, 0);
+	play_pos = 0;
+	state = PS_WAITING;
+	status("Opening the video...");
+	strip_update(STRIP_ALL);
+	evlog("opened a file of %ld KB", size / 1024);
+	say("file opened");
+	return 1;
+}
+
+int player_can_save(void)
+{
+	return vc_whole() && head_len > 0 && state != PS_CONNECTING;
+}
+
+/* what goes to the file, through a piece of ST RAM (a chunk may be in TT
+   RAM, which a hard disk's DMA may not reach: bigbuf.h) */
+static unsigned char *wbuf;
+static long wn, wcap, wtotal;
+static int werr;
+static short wfh;
+
+static void wflush(void)
+{
+	if (wn && !werr && Fwrite(wfh, wn, wbuf) != wn)
+		werr = 1;
+	wtotal += wn;
+	wn = 0;
+}
+
+static void wput(const unsigned char *d, long n)
+{
+	while (n > 0 && !werr) {
+		long k = wcap - wn < n ? wcap - wn : n;
+		memcpy(wbuf + wn, d, (size_t)k);
+		wn += k, d += k, n -= k;
+		if (wn == wcap)
+			wflush();
+	}
+}
+
+int player_save(const char *path)
+{
+	long h, pos = 0, end = vc_end(), pnext = -1, pn = 0, last_said = 0;
+	unsigned long pms = 0;
+	const unsigned char *pic = 0;
+	int si = 0, ns = vc_snaps();
+	if (!player_can_save())
+		return 0;
+	wcap = 16384;
+	wbuf = (unsigned char *)Mxalloc(wcap, 0);
+	if ((long)wbuf == -32 || !wbuf)		/* (TOS 1: Malloc's is ST RAM) */
+		wbuf = (unsigned char *)Malloc(wcap);
+	if ((long)wbuf <= 0) {
+		alert(1, "[3][Not enough memory to save the video.][ OK ]");
+		return 0;
+	}
+	h = Fcreate(path, 0);
+	if (h < 0) {
+		Mfree(wbuf);
+		alert(1, "[1][EVideo can't write that file.][ OK ]");
+		return 0;
+	}
+	wfh = (short)h, wn = wtotal = 0, werr = 0;
+	busy_bee(1);
+	wput(head_pkt, head_len);
+	if (pal_len)
+		wput(pal_pkt, pal_len);
+	if (si < ns)
+		vc_snap_get(si, &pnext, &pms, &pic, &pn);
+	while (!werr) {
+		const unsigned char *b;
+		long n;
+		while (pnext >= 0 && pnext <= pos) {
+			if (pnext == pos) {
+				unsigned char k[12];
+				long body = 4 + pn;
+				k[0] = 'K', k[1] = 0, k[2] = k[3] = 0;
+				k[4] = (unsigned char)(body >> 24), k[5] = (unsigned char)(body >> 16);
+				k[6] = (unsigned char)(body >> 8), k[7] = (unsigned char)body;
+				k[8] = (unsigned char)(pms >> 24), k[9] = (unsigned char)(pms >> 16);
+				k[10] = (unsigned char)(pms >> 8), k[11] = (unsigned char)pms;
+				wput(k, 12);
+				wput(pic, pn);
+			}
+			pnext = ++si < ns && !vc_snap_get(si, &pnext, &pms, &pic, &pn) ? pnext : -1;
+		}
+		if (pos >= end)
+			break;
+		n = vc_get(pos, &b);
+		if (n <= 0) {
+			werr = 1;
+			break;
+		}
+		wput(b, n);
+		pos += n;
+		if (pos - last_said >= (256L << 10)) {
+			char t[40];
+			last_said = pos;
+			snprintf(t, sizeof(t), "Saving: %ld%%", pos * 100 / end);
+			status(t);
+		}
+	}
+	wflush();
+	Fclose(wfh);
+	Mfree(wbuf);
+	busy_bee(0);
+	if (werr) {
+		Fdelete(path);
+		alert(1, "[1][The video couldn't be written:|is the disk full?][ OK ]");
+		status("Not saved.");
+		return 0;
+	}
+	evlog("saved the video: %ld KB, %d pictures kept", wtotal / 1024, ns);
+	say("saved");
+	status("Saved.");
+	return 1;
 }
 
 void player_skip(int seconds)
@@ -622,9 +799,16 @@ static int got_head(const AVS_PKT *p)
 		return 0;
 	}
 	if (head.format != fmt) {
-		fail("The Gateway sent another picture format than asked for.");
+		fail(file_name[0] ? "This video was saved on a screen of another kind: it plays only on one with as many colours." :
+		     "The Gateway sent another picture format than asked for.");
 		return 0;
 	}
+	head_len = 8 + (long)p->len;
+	if (head_len > (long)sizeof(head_pkt))
+		head_len = 0;
+	else
+		memcpy(head_pkt, p->body - 8, (size_t)head_len);
+	pal_len = 0;
 	evlog("the video: \"%s\", %d x %d, %d.%02d frames a second, %lu s", head.title, head.w, head.h,
 	      head.fps100 / 100, head.fps100 % 100, head.duration_ms / 1000);
 	need = (long)(head.w / 16) * gbs * head.h;
@@ -661,6 +845,11 @@ static void got_palette(const AVS_PKT *p)
 	const unsigned char *rgb;
 	if (avs_palette(p, &first, &count, &rgb))
 		return;
+	pal_len = 8 + (long)p->len;
+	if (pal_len > (long)sizeof(pal_pkt))
+		pal_len = 0;
+	else
+		memcpy(pal_pkt, p->body - 8, (size_t)pal_len);
 	pal_first = (short)first;
 	pal_n = (short)(count > 64 ? 64 : count);
 	for (i = 0; i < pal_n; i++) {
@@ -776,6 +965,10 @@ static void take(void)
 			if (vc_put(ring + rd, k, VC_NONE))
 				break;
 			vc_ended();
+		} else if (p.type == 'K' && (long)p.len == 4 + off_need) {
+			/* a file's picture kept (Save as... wrote the ones in memory):
+			   a place to jump to, before the frame that follows it */
+			vc_snap(vc_end(), be32(p.body), p.body + 4, off_need);
 		}
 		rd += k;
 		if (tos_ms() - turn_t0 >= TURN_MS)
@@ -954,7 +1147,14 @@ static int reading(unsigned long now, int busy)
 		if (!reads)
 			skipped = 0;
 		reads++;
-		n = net_read(sock, ring + wr, cap - wr);
+		if (fh >= 0) {
+			/* a file: 16 KB a read, as the network's turns; 0 its end */
+			long want = cap - wr < 16384 ? cap - wr : 16384;
+			n = Fread((short)fh, want, ring + wr);
+			if (n == 0)
+				n = -1;
+		} else
+			n = net_read(sock, ring + wr, cap - wr);
 		t = tos_ms() - t;
 		/* (the reads' time: the slowest lately, a slow one remembered for
 		   a while) */
@@ -979,7 +1179,7 @@ void player_step(void)
 {
 	unsigned long now = tos_ms();
 	/* (paused: no reads; the Gateway's clock waits for an Atari that doesn't read) */
-	int busy = 0, owed = skipped, net = sock >= 0 && state != PS_PAUSED;
+	int busy = 0, owed = skipped, net = (sock >= 0 || fh >= 0) && state != PS_PAUSED;
 	turn_t0 = now;
 	if (last_turn && now - last_turn > 300 && state == PS_PLAYING)
 		base += now - last_turn - 20;	/* (a menu or a dialog held the turns: the video waited) */
@@ -1007,7 +1207,7 @@ void player_step(void)
 		take();
 	if (state == PS_WAITING || state == PS_PLAYING)
 		busy |= packets(busy);
-	if (net && !owed && sock >= 0 && reading(now, busy))
+	if (net && !owed && (sock >= 0 || fh >= 0) && reading(now, busy))
 		return;
 	if (sock >= 0 && !got_header) {
 		int h = header();
@@ -1015,13 +1215,13 @@ void player_step(void)
 			return;		/* (h < 0: the whole answer not here yet) */
 	}
 	if ((state == PS_PLAYING || state == PS_WAITING) && !seeking && play_pos >= vc_end() && rd == wr) {
-		if (sock >= 0) {
+		if (sock >= 0 || fh >= 0) {
 			/* nothing more come and the frame's time past: the clock waits for the Gateway */
 			if (state == PS_PLAYING && now - base > last_pts + 500)
 				base = now - last_pts - 500;
 		} else if (!ended) {
 			state = PS_ENDED;
-			status("The Gateway closed the connection.");
+			status(file_name[0] ? "The file ends before the video does." : "The Gateway closed the connection.");
 			strip_update(STRIP_ALL);
 		}
 	}
@@ -1031,7 +1231,7 @@ unsigned long player_wait(void)
 {
 	/* (while the stream comes: no wait, the AES's event call alone between
 	   turns, as a turn is short and the network needs the time) */
-	if (sock >= 0 && state != PS_PAUSED)
+	if ((sock >= 0 || fh >= 0) && state != PS_PAUSED)
 		return 0;
 	if (state == PS_PLAYING || state == PS_WAITING)
 		return 10;

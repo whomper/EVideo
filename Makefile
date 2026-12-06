@@ -36,12 +36,12 @@ endif
 LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/atari/link.ld \
            -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments
 
-OWN     := main draw prefs urldlg strip player about evlog
+OWN     := main draw prefs urldlg strip player about evlog vfile
 OWNA    := plat_tos
 OWNS    := avs vidcache
-CSRC    := util futil conn charset bidi
+CSRC    := util futil conn charset bidi dirlist
 CATARI  := libc tos gem crash net_tos sting vidcopy_cf bigbuf
-CUI     := mbar alert dialog field clip text settings dlgbuild popup click busy picpens eye av aboutbox aboutline help transport cpucheck
+CUI     := mbar alert dialog field clip text settings dlgbuild popup click busy picpens eye av aboutbox aboutline help transport cpucheck filepick fsel
 OBJS    := $(O)/crt0.o $(O)/nf.o $(O)/crash_s.o $(O)/sting_s.o $(O)/vidcopy_s.o \
            $(addprefix $(O)/,$(addsuffix .o,$(OWN) $(OWNA) $(OWNS) $(CSRC) $(CATARI) $(CUI))) $(O)/gem_emu.o
 HDRS    := $(wildcard src/*.h ui/*.h atari/*.h common/src/*.h common/atari/*.h common/atari/include/*.h common/ui/*.h)

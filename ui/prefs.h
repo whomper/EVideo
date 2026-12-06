@@ -25,6 +25,9 @@ unsigned short prefs_port(void);
 const char *prefs_last(void);	/* the last address played */
 void prefs_set_last(const char *url);
 int prefs_log(void);
+int prefs_sysfsel(void);	/* "Use the system file selector" (guidelines 5.12) */
+const char *prefs_folder(void);	/* the folder last opened from or saved to ("" none) */
+void prefs_set_folder(const char *dir);
 void prefs_set_log(int on);
 int prefs_window(short *x, short *y);	/* 1 when a place is kept */
 void prefs_set_window(short x, short y);

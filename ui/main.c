@@ -24,20 +24,23 @@
 #include "help.h"
 #include "aboutbox.h"
 #include "plat.h"
+#include "vfile.h"
 
 short vdi_h, cw, ch, scr_w, scr_h, desk_x, desk_y, desk_w, desk_h, planes;
 short gl_wchar, gl_hchar, ap_id;
 extern const char app_version[];
 void dlg_about(void);
 
-enum { C_ABOUT = 1, C_OPEN, C_QUIT, C_PLAY, C_STOP, C_BACK, C_ON, C_SETTINGS, C_LOG, C_GUIDE, C_KEYS };
+enum { C_ABOUT = 1, C_OPEN, C_OPENFILE, C_SAVE, C_QUIT, C_PLAY, C_STOP, C_BACK, C_ON, C_SETTINGS, C_LOG, C_GUIDE, C_KEYS };
 
 static const MBAR_ITEM m_desk[] = {
 	{ "About EVideo...", 0, C_ABOUT },
 	{ 0, 0, 0 }
 };
 static const MBAR_ITEM m_file[] = {
-	{ "Open address...", "\x01^O", C_OPEN },
+	{ "Open...", "^O", C_OPENFILE },
+	{ "Open URL...", "\x01^O", C_OPEN },
+	{ "Save as...", "\x01^S", C_SAVE },	/* (greyed till the whole video is in memory) */
 	{ "-", 0, 0 },
 	{ "Quit", "^Q", C_QUIT },
 	{ 0, 0, 0 }
@@ -190,7 +193,7 @@ static void open_window(void)
 		nf_debug(l);
 	}
 	info_set[0] = 0;
-	status(info[0] ? info + 1 : "File > Open address... to play a video.");
+	status(info[0] ? info + 1 : "File > Open URL... to play a video.");
 	layout();
 }
 
@@ -237,6 +240,18 @@ short main_window(void)
 	return wh;
 }
 
+/* the items that can't apply greyed (guidelines 3.1): Save as... till the
+   whole video is in memory */
+static void menus(void)
+{
+	static int was = -1;
+	int now = player_can_save();
+	if (now != was) {
+		menu_ienable(mb.tree, mbar_object(&mb, C_SAVE), now);
+		was = now;
+	}
+}
+
 /* Help > Keys...: EVideo's keys, as the menus and the guide have them */
 static void keys_box(void)
 {
@@ -246,7 +261,9 @@ static void keys_box(void)
 		 "ClrHome        Stop\n"
 		 "Esc, Undo      Stop a video still coming\n"
 		 "\n"
-		 "Shift+^O       Open address...\n"
+		 "^O             Open...\n"
+		 "Shift+^O       Open URL...\n"
+		 "Shift+^S       Save as...\n"
 		 "^,             Settings...\n"
 		 "Help           EVideo help\n"
 		 "^Q, ^U         Quit");
@@ -260,6 +277,12 @@ static void do_cmd(int c)
 		break;
 	case C_OPEN:
 		player_open_dialog();
+		break;
+	case C_OPENFILE:
+		vfile_open();
+		break;
+	case C_SAVE:
+		vfile_save();
 		break;
 	case C_QUIT:
 		quit = 1;
@@ -305,6 +328,10 @@ static void on_key(const AEVENT *e)
 		do_cmd(C_QUIT);
 	else if (ctl && sh && s == 0x18)		/* Shift+^O */
 		do_cmd(C_OPEN);
+	else if (ctl && s == 0x18)			/* ^O */
+		do_cmd(C_OPENFILE);
+	else if (ctl && sh && s == 0x1f)		/* Shift+^S */
+		do_cmd(C_SAVE);
 	else if (ctl && s == 0x33)			/* ^, */
 		do_cmd(C_SETTINGS);
 	else if (a == ' ')
@@ -389,7 +416,7 @@ static int turn(unsigned long wait)
 	return (e.which & (MU_KEYBD | MU_MESAG | MU_BUTTON)) != 0;
 }
 
-/* the window drawn again behind a dialog window (Settings, Open address,
+/* the window drawn again behind a dialog window (Settings, Open URL,
    About) as the AES asks, while the dialog waits: under a multitasking
    AES a dialog moved leaves the window to be drawn at once (guidelines
    3.5), not when the dialog closes */
@@ -479,9 +506,11 @@ int app_main(void)
 	open_window();
 	crash_offer("EVideo", "in EVideo's folder");
 	nf_debug("EVIDEO ready\n");
-	while (!quit)
+	while (!quit) {
+		menus();
 		if (!turn(player_wait()))
 			player_step();
+	}
 	player_stop();
 	player_exit();
 	evlog("quit");

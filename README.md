@@ -13,6 +13,8 @@ in C for GEM.
 - **The screen's own colours:** a picture dithered for the screen it plays on, and only what changed
   sent from one picture to the next.
 - **Pause, 10 s back and on, and a position bar** to go anywhere in the video.
+- **Kept in memory as it comes** (TT RAM where there is some): a jump back plays at once; a video come
+  whole can be saved to a disk and played again without the Gateway.
 - **Modern but Atari:** a GEM window, the family's Settings, help in EHypView or ST-Guide.
 
 ![EVideo on a Falcon in 256 colours: a test card playing](docs/mockups/0.2-strip/playing-falcon256.png)
@@ -30,7 +32,7 @@ contains:
 
 1. Copy `evideo.prg` into a folder of its own.
 2. Start it, and give the Gateway's address in **Options > Settings..., Gateway**.
-3. **File > Open address...** (Shift+^O): paste a video's address and press Return. **Help** opens
+3. **File > Open URL...** (Shift+^O): paste a video's address and press Return. **Help** opens
    the guide.
 
 **Needs:** TOS 1.04 or newer, MagiC, N.AES or XaAES; a screen 640 pixels wide; 1 MB; network:

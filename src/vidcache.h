@@ -56,6 +56,10 @@ int vc_snap(long pos, unsigned long ms, const unsigned char *pic, long n);
 /* 1 when a picture is due: none kept yet, or VC_SNAP_MS since the last */
 int vc_snap_due(unsigned long ms);
 
+/* the pictures kept, oldest first (for a file saved: its K packets) */
+int vc_snaps(void);
+int vc_snap_get(int i, long *pos, unsigned long *ms, const unsigned char **pic, long *n);
+
 /* where a jump to ms starts: the last picture kept at or before it (*pic
    its bytes, *pos the packet after it, *at its time), or the stream's
    start where it is still here (*pic 0: its first frame is whole). 0, or

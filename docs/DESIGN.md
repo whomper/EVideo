@@ -351,6 +351,9 @@ the family's Settings dialog, changed; a throwaway copy, never released):
   chosen there is streamed by videogate from Jellyfin on the Pi (3.1), whatever its kind and quality, made
   smaller to fit the machine as an address's video is, from where the user stopped.
 
+- **Open point: the strip's two lines** (6 Dec 2026): the controls in two lines (the buttons, then the
+  times and the bar) are kept as they are for now and watched; a change is the owner's decision.
+
 **For the hub:**
 - **Q1** Done: the sound layer is in `common/` (common 6034355, AERA-Atari 7cb2583), with its matrix test
   `tests/snd` (RAWT.PRG, run.py); EVideo syncs it when 0.3 starts: `snd_take()` (ok, busy or none), `feed_start(ring, fill)`,

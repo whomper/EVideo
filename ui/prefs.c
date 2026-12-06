@@ -31,7 +31,9 @@ static struct {
 	char port[6];
 	char last[PREFS_URL_MAX];
 	short wx, wy, have_window;
-} o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0 };
+	short sysfsel;			/* "Use the system file selector" (guidelines 5.12) */
+	char folder[128];		/* the folder last opened from or saved to */
+} o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0, 0, "" };
 
 static char path[200];
 static char *inf;		/* the file as read: written back with its lines changed */
@@ -90,6 +92,9 @@ void prefs_read(void)
 	o.fps = (short)num("FPS", 0, 4, FPS_AUTO);
 	o.own = (short)num("OWNCOLOURS", 0, 1, 1);
 	o.log = (short)num("LOG", 0, 1, 0);
+	o.sysfsel = (short)num("SYSFSEL", 0, 1, 0);
+	if (get("FOLDER", v, sizeof(o.folder)))
+		strcpy(o.folder, v);
 	if (get("GATE", v, sizeof(o.gate)))
 		strcpy(o.gate, v);
 	if (get("GATEPORT", v, sizeof(o.port)))
@@ -124,6 +129,10 @@ static const char *note(const char *key)
 		return "; The window's place: x,y";
 	if (!strcmp(key, "LOG"))
 		return "; Write a log (evideo.log): 1 yes, 0 no";
+	if (!strcmp(key, "SYSFSEL"))
+		return "; Use the system file selector: 1 yes, 0 no (the family's file dialog)";
+	if (!strcmp(key, "FOLDER"))
+		return "; The folder a video was last opened from or saved to";
 	return 0;
 }
 
@@ -192,6 +201,9 @@ void prefs_flush(void)
 	PUTN("FPS", o.fps);
 	PUTN("OWNCOLOURS", o.own);
 	PUTN("LOG", o.log);
+	PUTN("SYSFSEL", o.sysfsel);
+	if (o.folder[0])
+		put(&t, &n, "FOLDER", o.folder);
 	put(&t, &n, "ADDRESS", o.last);
 	if (o.have_window) {
 		snprintf(v, sizeof(v), "%d,%d", o.wx, o.wy);
@@ -215,6 +227,16 @@ int prefs_own_colours(void) { return o.own; }
 const char *prefs_gate(void) { return o.gate; }
 const char *prefs_last(void) { return o.last; }
 int prefs_log(void) { return o.log; }
+int prefs_sysfsel(void) { return o.sysfsel; }
+const char *prefs_folder(void) { return o.folder; }
+
+void prefs_set_folder(const char *dir)
+{
+	if (strcmp(dir, o.folder)) {
+		snprintf(o.folder, sizeof(o.folder), "%s", dir);
+		dirty = 1;
+	}
+}
 
 unsigned short prefs_port(void)
 {
@@ -275,6 +297,7 @@ static void page_picture(SETTINGS *s, short x, short y, void *user)
 	set_text(s, x, set_y(s, 2), "Frames a second:");
 	set_popup(s, (short)(x + 18), set_y(s, 2), 8, fps_l, 5, &o.fps);
 	set_tick(s, x, set_y(s, 4), "The video's own colours", &o.own);
+	set_tick(s, x, set_y(s, 6), "Use the system file selector", &o.sysfsel);
 }
 
 static void page_gateway(SETTINGS *s, short x, short y, void *user)
