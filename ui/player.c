@@ -86,6 +86,7 @@ static long ahead_ms = 2000;		/* the video the Gateway sends ahead of its clock 
    to look at, and the bytes of an 'A' packet already in the ring */
 static long snd_pos, snd_off;
 static int snd_tail;			/* all of the sound written: the 200 Hz clock to the end */
+static int snd_tried;			/* the sound's ring opened (or not) for this start or jump */
 
 static long play_pos;			/* the next packet to play, in the memory (vidcache) */
 static int fh = -1;			/* a file opened (File > Open...): read as the network would be */
@@ -135,7 +136,11 @@ void player_pixel(short w_um, short h_um)
 static long off_need;			/* the picture's buffer: its bytes, size */
 static int off_w, off_h;
 static int fresh;			/* the stream's first frame not shown yet */
-static unsigned long turn_ms = BG_SLICE_000;	/* (see TURN_MS) */
+/* (the family's slice less a step of the 200 Hz clock the time is
+   measured by: a turn that reads 35 ms may be nearly 40, and with the
+   sound on time a stock Falcon's turns came to 55 ms against the
+   guidelines' 50) */
+static unsigned long turn_ms = BG_SLICE_000 - 5;	/* (see TURN_MS) */
 #define TURN_MS turn_ms
 
 /* the video's memory: a chunk of TT RAM where there is some, else ST
@@ -158,7 +163,7 @@ void player_init(void)
 {
 	long free_ = (long)Malloc(-1L);
 	if (get_cookie(0x5F435055L) >= 20)	/* '_CPU' */
-		turn_ms = BG_SLICE_030;
+		turn_ms = BG_SLICE_030 - 5;
 	switch (planes) {
 	case 1: fmt = AVS_MONO; gbs = 2; shift = 1; break;
 	case 2: fmt = AVS_ST2; gbs = 4; shift = 2; break;
@@ -491,7 +496,7 @@ static int start(void)
 	rd = wr = 0;
 	got_header = 0;
 	have_head = 0;
-	any_frame = ended = seeking = 0;
+	any_frame = ended = seeking = snd_tried = 0;
 	n_shown = n_late = 0;
 	last_pts = at_ms;
 	vc_reset(budget, at_ms);	/* (a new stream: what was kept goes) */
@@ -605,7 +610,7 @@ static int seek_kept(unsigned long ms)
 	seek_to = ms;
 	seeking = 1;
 	last_pts = ms;
-	any_frame = ended = 0;
+	any_frame = ended = snd_tried = 0;
 	fresh = 1;		/* (the picture whole on the screen with the first frame) */
 	state = PS_PLAYING;
 	strip_update(STRIP_ALL);
@@ -672,7 +677,7 @@ int player_open_file(const char *path)
 	rd = wr = 0;
 	got_header = 1;		/* (no HTTP answer: the packets at once) */
 	have_head = 0;
-	any_frame = ended = seeking = 0;
+	any_frame = ended = seeking = snd_tried = 0;
 	n_shown = n_late = 0;
 	vc_reset(budget, 0);
 	play_pos = 0;
@@ -1106,15 +1111,16 @@ static void feed_sound(void)
 
 /* the sound from ms, the first frame's time after a start or a jump: the
    ring opened, its place the 'A' packet that holds ms (from the oldest
-   kept: the sound comes a little before its frames), written, started.
-   Without sound (none in the video, Settings, another program's) the 200
-   Hz clock */
-static void sound_start(unsigned long ms)
+   kept: the sound comes a little before its frames); 1 when it was, the
+   rest (sound_go) the next turn. Without sound (none in the video,
+   Settings, another program's) the 200 Hz clock */
+static int sound_prepare(unsigned long ms)
 {
 	long pos = vc_start(), n;
 	snd_tail = 0;
+	snd_tried = 1;
 	if (!head.sound || !vs_open(head.sound, (long)head.rate, ms))
-		return;
+		return 0;
 	snd_pos = -1;
 	for (;;) {
 		const unsigned char *b, *d;
@@ -1144,6 +1150,13 @@ static void sound_start(unsigned long ms)
 		snd_pos = pos;		/* (none come yet: from where memory ends) */
 		snd_off = 0;
 	}
+	return 1;
+}
+
+/* ...and the next turn, the ring's first fill and the DMA started (the
+   two in one turn were 55 ms on a stock Falcon, over the guidelines' 50) */
+static void sound_go(unsigned long ms)
+{
 	feed_sound();
 	vs_play();
 	{
@@ -1185,13 +1198,16 @@ static int packets(int did)
 			if (!any_frame && head.sound && vs_machine() && prefs_sound() && sock >= 0 &&
 			    (vc_last_ms() == VC_NONE || vc_last_ms() < ms + 500))
 				break;
+			if (!any_frame && !snd_tried && sound_prepare(ms))
+				break;		/* (the sound started the next turn) */
 			if (!any_frame) {
-				base = now - ms;
 				any_frame = 1;
 				state = PS_PLAYING;
 				strip_update(STRIP_ALL);
 				last_second = 0;
-				sound_start(ms);
+				if (vs_on() && !vs_playing())
+					sound_go(ms);
+				base = tos_ms() - ms;
 			}
 			clock = clock_ms(now);
 			if (ms > clock)
