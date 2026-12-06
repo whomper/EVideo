@@ -39,8 +39,8 @@ OWN     := main draw prefs urldlg strip player about
 OWNA    := plat_tos
 OWNS    := avs
 CSRC    := util futil conn charset bidi
-CATARI  := libc tos gem crash net_tos sting
-CUI     := mbar alert dialog field clip text settings dlgbuild popup click busy picpens eye av aboutbox aboutline help transport
+CATARI  := libc tos gem crash net_tos sting vidcopy_cf
+CUI     := mbar alert dialog field clip text settings dlgbuild popup click busy picpens eye av aboutbox aboutline help transport cpucheck
 OBJS    := $(O)/crt0.o $(O)/nf.o $(O)/crash_s.o $(O)/sting_s.o $(O)/vidcopy_s.o \
            $(addprefix $(O)/,$(addsuffix .o,$(OWN) $(OWNA) $(OWNS) $(CSRC) $(CATARI) $(CUI))) $(O)/gem_emu.o
 HDRS    := $(wildcard src/*.h ui/*.h atari/*.h common/src/*.h common/atari/*.h common/atari/include/*.h common/ui/*.h)
@@ -94,19 +94,31 @@ binary/evideo.hyp: docs/GUIDE.md common/tools/mkhelp.py VERSION docs/front.json 
 	$(HCP) -q -o $@ $(B)/help/evideo.stg >/dev/null
 	test -s binary/evideo.ref
 
-# what the Releases page has: each file, and all of them in evideo-x.y.zip
+# the FireBee's edition (the guidelines, 7.4): the same rules built for its
+# ColdFire by common's mkfirebee.py (-mcpu=5475; vidcopy_cf.c for the frames)
+fb: binary/evideofb.prg
+binary/evideofb.prg: $(O)/evideo.elf common/tools/mkfirebee.py | binary
+	python3 common/tools/mkfirebee.py --elf $(O)/evideo.elf --outdir $(B)/cf/ $@
+
+# what the Releases page has: each file, and all of them in evideo-x.y.zip;
+# evideo-x.y-firebee.zip, the FireBee's, the same names (its evideo.prg the
+# ColdFire build)
 DIST    := binary/evideo.prg binary/evideo.hyp binary/evideo.ref
 ICONS   := icons/evideo.rsc icons/evideonv.rsc icons/evideo.icn icons/evideomk.icn
-dist: all help
+dist: all fb help
 	rm -rf dist
-	mkdir -p dist/zip/icons
+	mkdir -p dist/zip/icons dist/zipfb/icons
 	cp $(DIST) $(ICONS) dist/
 	cp $(DIST) dist/zip/
 	cp $(ICONS) dist/zip/icons/
+	cp binary/evideofb.prg dist/zipfb/evideo.prg
+	cp binary/evideo.hyp binary/evideo.ref dist/zipfb/
+	cp $(ICONS) dist/zipfb/icons/
 	cd dist/zip && zip -q -9 -r ../evideo-$(VERSION_STR).zip .
-	rm -rf dist/zip
-	@# every name in lowercase (the guidelines, 6.6): the files and the zip's
-	@bad=$$( (ls dist; unzip -Z1 dist/evideo-$(VERSION_STR).zip) | grep '[A-Z]' ); \
+	cd dist/zipfb && zip -q -9 -r ../evideo-$(VERSION_STR)-firebee.zip .
+	rm -rf dist/zip dist/zipfb
+	@# every name in lowercase (the guidelines, 6.6): the files and the zips'
+	@bad=$$( (ls dist; unzip -Z1 dist/evideo-$(VERSION_STR).zip; unzip -Z1 dist/evideo-$(VERSION_STR)-firebee.zip) | grep '[A-Z]' ); \
 	if [ -n "$$bad" ]; then echo "make dist: a capital in a released name: $$bad"; exit 1; fi
 
 $(H)/aeravid: video/aeravid.c | $(H)
@@ -124,4 +136,4 @@ test: $(H)/aeravid $(H)/aeravid-asan $(H)/test_avs
 
 clean:
 	rm -rf $(B) binary
-.PHONY: all test clean help dist FORCE
+.PHONY: all test clean help dist fb FORCE
