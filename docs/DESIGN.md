@@ -316,6 +316,11 @@ the family's Settings dialog, changed; a throwaway copy, never released):
 - **The strip's colours, and 0.2's release** (decided 6 Dec 2026): EPlay's controls in EPlay's colours on 256
   colours and true colour, and as EPlay's monochrome bar (black and white) on 16- and 4-colour screens, where
   the video holds the pens; 0.2 waits for EPlay's controls in common/ before it goes out.
+- **The Performance window** (decided 6 Dec 2026): as EPlay's (its meters with a 10 s peak, a click folds it to
+  one line), with the processor's share in EVideo's turns, the frames a second shown against the video's and
+  those late, the video ready ahead (seconds, the cyan bar), and the picture's size and colours with the
+  network's rate. A mock-up from EPlay's real window comes first; its engine goes through the hub (common/ or
+  not).
 
 **For the hub:**
 - **Q1** Done: the sound layer is in `common/` (common 6034355, AERA-Atari 7cb2583), with its matrix test
