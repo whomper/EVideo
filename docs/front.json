@@ -1,0 +1,8 @@
+{
+ "name": "EVideo",
+ "banner": "EVIDEO",
+ "address": "github.com/whomper/EVideo",
+ "welcome": ["Welcome to **EVideo**, videos on every Atari: give it a video's address, from YouTube or most video sites, and it plays in a window, the picture in your screen's own colours, on an ST, an STE, a TT or a Falcon."],
+ "window": {"title": "The window", "picture": "docs/help/WINDOW.IMG", "intro": "A video playing:", "items": ["The info line: what EVideo is doing, and where the video is.", "The picture, in the screen's own colours.", "Play and Pause (Space).", "10 seconds back and on (Left, Right).", "The position bar: click on it to go there."], "more": "More in [[Windows and menus]] and [[Keyboard]]."},
+ "contents": [["Getting started", ["Getting started", "What EVideo does", "Settings", "The Gateway"]], ["Every day", ["Windows and menus", "Keyboard"]], ["When things go wrong", ["Troubleshooting", "About"]]]
+}

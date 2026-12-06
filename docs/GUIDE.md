@@ -1,0 +1,135 @@
+# EVideo - user guide
+
+EVideo plays videos on every Atari with a screen 640 pixels wide: the ST and STE in monochrome or
+medium resolution, the TT, the Falcon in 16 or 256 colours or true colour. Give it a video's
+address, from YouTube or most video sites, and it plays in a window, the picture in the screen's own
+colours.
+
+## Getting started
+
+| File | What it is |
+|---|---|
+| `EVIDEO.PRG` | the program, for every ST, STE, TT and Falcon |
+| `EVIDEO.HYP`, `EVIDEO.REF` | this guide, for EHypView or ST-Guide |
+| `icons/` | the desktop icons: `EVIDEO.RSC` (`EVIDEONV.RSC` under NVDI with its own palette), or `EVIDEO.ICN` and `EVIDEOMK.ICN` |
+
+- **Install:** copy `EVIDEO.PRG` into a folder of its own, such as `C:\EVIDEO\`. It keeps its
+  settings (`EVIDEO.INF`) beside itself.
+- **This guide:** copy `EVIDEO.HYP` and `EVIDEO.REF` into `C:\GUIDES\`, or beside `EVIDEO.PRG`.
+  **Help** in EVideo opens it in EHypView or ST-Guide.
+- **The Gateway:** EVideo plays through the Gateway's video service. Give its address in
+  **Options > Settings..., Gateway** (see [[The Gateway]]).
+- **Play something:** choose **File > Open address...** (Shift+^O), type or paste the video's
+  address and press Return. The picture comes after a few seconds: the Gateway fetches the video
+  first.
+
+**Needs:** TOS 1.04 or newer, MagiC, N.AES or XaAES; a screen 640 pixels wide (ST high or medium,
+TT medium or high, any Falcon mode 640 wide); 1 MB of memory; a network: STinG or MiNTnet, with a
+NetUSBee, an EtherNEC or a serial line.
+
+**With STinG, set the Delay in `STING.CPX` to suit the machine:** 10 on a Falcon or TT, 25 to 50 on
+an ST. STinG looks at the network card that often, and a video needs every byte it can bring.
+
+## What EVideo does
+
+- **Plays a video by its address:** YouTube's, and those of the other sites the Gateway knows, or a
+  link to an MP4 file.
+- **The picture in the screen's own colours:** in monochrome, black and white dots; in 4 and 16
+  colours, the video's own colours while its window is on top (or the screen's, as Settings say);
+  in 256 colours the video's 64 colours beside the desktop's own; in true colour, true colour.
+- **Picture only, for now:** the sound comes with EVideo 0.3.
+- **Pause, and go back or on:** Space pauses and plays on; the Left and Right keys, and the two
+  buttons beside Play, go 10 seconds back and on; a click on the position bar goes there.
+- **The picture's size and smoothness:** Settings choose them, or leave them to EVideo ("Auto"):
+  320 x 200 in monochrome, 160 x 96 in colour, 12.5 frames a second, which a network card such as
+  the NetUSBee carries.
+
+## Windows and menus
+
+EVideo has one window: the picture at the top, and under it a strip of controls.
+
+- **The info line** under the window's title says what EVideo is doing: "The Gateway is fetching
+  the video...", "Playing: 0:42 of 12:14", "Paused.", "The end."
+- **The strip:** Play/Pause; 10 seconds back and on; the time played, the position bar (click on it
+  to go there) and the video's length; the volume (with the sound, 0.3).
+- **File:** Open address... (Shift+^O); Quit (^Q).
+- **Play:** Play/Pause (Space), Stop (Clr Home), 10 s back (Left), 10 s on (Right).
+- **Options:** Settings... (^,); Write a log.
+- **Help:** EVideo help (Help), this guide; Keys...
+
+## Keyboard
+
+| Key | What it does |
+|---|---|
+| Space | Play and pause |
+| Left, Right | 10 seconds back and on |
+| Clr Home | Stop |
+| Esc, Undo | Stop a video that is still coming |
+| Shift+^O | Open address |
+| ^, | Settings |
+| ^Q, ^U | Quit |
+| Help | This guide |
+
+In a dialog, Esc empties the text field the cursor is in, Undo cancels, and Return chooses the
+default button.
+
+## Settings
+
+**Options > Settings...** (^,) has two pages, chosen in the list at its left.
+
+**Picture:**
+
+- **Size:** the picture's size on the screen: Auto, 160 x 96, 240 x 144, 320 x 200, or 640 x 400
+  where the screen has the room. The picture keeps the video's shape inside it. Auto is 320 x 200
+  in monochrome and 160 x 96 in colour. A larger picture needs more of the network: if the video
+  can't keep up, choose a smaller size or fewer frames a second.
+- **Colours:** the screen's colours, grey, or black and white. Grey and black and white need less
+  of the network on a screen of 16 or 256 colours.
+- **Frames a second:** Auto (12.5), 6.25, 10, 12.5 or 25.
+- **The video's own colours:** with 16 or 4 colours, the picture takes the screen's colours while
+  its window is on top, and the desktop's come back as soon as another window is on top. Untick it
+  to keep the desktop's colours: the picture is then dotted in them.
+
+**Gateway:**
+
+- **Play through:** the Gateway (Direct, without the Gateway, comes with a later EVideo on the fast
+  machines).
+- **Address and Port:** the Gateway's address on your network, and its video service's port,
+  8780.
+
+## The Gateway
+
+EVideo plays through the **AERA Gateway**, a small service on a Raspberry Pi on your network: it
+fetches the video, makes each picture ready for your screen, and sends only what changed from one
+picture to the next. Your Atari only shows it.
+
+On a Raspberry Pi with Raspberry Pi OS:
+
+    sudo apt install -y git
+    git clone https://github.com/whomper/AERA-Gateway
+    cd AERA-Gateway
+    ./update-pi.sh
+    sudo gateway/aera-gateway install video --allow ATARI_IP
+
+To update it: `cd ~/AERA-Gateway && ./update-pi.sh`. To check it: `gateway/aera-gateway status`.
+
+Then in EVideo, **Options > Settings..., Gateway**: its Address (the Pi's address on your network,
+such as 192.168.1.20) and Port 8780.
+
+## Troubleshooting
+
+- **"Where is the Gateway?"** No Gateway address is given yet: Options > Settings..., Gateway.
+- **"The Gateway doesn't answer"** The Pi is off, its video service isn't installed, or the
+  address or port is wrong. On the Pi, `gateway/aera-gateway status` lists what runs.
+- **"There is no network"** Start STinG or MiNTnet first.
+- **The picture stops and goes on:** the network can't carry the picture as it is. Choose a smaller
+  Size or fewer Frames a second in Settings, or Grey.
+- **The desktop's colours change while a video plays:** in 16 or 4 colours the picture takes them
+  while its window is on top. Untick "The video's own colours" in Settings to keep them.
+- **"No video at that address"** The Gateway can't find a video there: check the address.
+
+## About
+
+EVideo is free software, under the GNU General Public License, version 2 or later.
+
+Copyright (C) 2026 AERA | Erez Yaary. github.com/whomper/EVideo

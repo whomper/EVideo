@@ -4,6 +4,9 @@
 #   make            binary/EVIDEO.PRG: 68000 code for every Atari, on
 #                   common's runtime (freestanding; the header written by
 #                   common/tools/elf2tos.py)
+#   make help       binary/EVIDEO.HYP and .REF from docs/GUIDE.md (HCP=path to
+#                   hcp: common/tools/build-hcp.sh DIR)
+#   make dist       dist/: each file and EVIDEO-x.y.zip, as on the Releases page
 #   make test       the stream's reader (src/avs.c, under ASan, against
 #                   aeravid's streams and damaged ones); the Gateway's
 #                   video service on this computer: aeravid against
@@ -30,7 +33,7 @@ OWNA    := plat_tos
 OWNS    := avs
 CSRC    := util futil conn charset bidi
 CATARI  := libc tos gem net_tos sting
-CUI     := mbar alert dialog field clip text settings dlgbuild popup click busy picpens eye av aboutbox aboutline
+CUI     := mbar alert dialog field clip text settings dlgbuild popup click busy picpens eye av aboutbox aboutline help
 OBJS    := $(O)/crt0.o $(O)/nf.o $(O)/sting_s.o $(O)/vidcopy_s.o \
            $(addprefix $(O)/,$(addsuffix .o,$(OWN) $(OWNA) $(OWNS) $(CSRC) $(CATARI) $(CUI))) $(O)/gem_emu.o
 HDRS    := $(wildcard src/*.h ui/*.h atari/*.h common/src/*.h common/atari/*.h common/atari/include/*.h common/ui/*.h)
@@ -69,6 +72,31 @@ $(O)/%_s.o: common/atari/%.S | $(O)
 $(O) $(H) binary:
 	mkdir -p $@
 
+# EVIDEO.HYP from docs/GUIDE.md with the family's front page (docs/front.json,
+# common/tools/helpfront.py; the banner common/help/EVIDEO.IMG is AERA-Atari's),
+# and EVIDEO.REF, its pages' names (the guidelines, 4.3)
+HCP     ?= hcp
+help: binary/EVIDEO.HYP
+binary/EVIDEO.HYP: docs/GUIDE.md common/tools/mkhelp.py VERSION docs/front.json docs/help/WINDOW.IMG \
+                   common/help/EVIDEO.IMG common/tools/helpfront.py common/tools/gemimg.py | binary
+	mkdir -p $(B)/help
+	python3 common/tools/mkhelp.py docs/GUIDE.md VERSION $(B)/help/EVIDEO.STG --database "EVideo - videos on every Atari" --subject Video
+	python3 common/tools/helpfront.py page docs/front.json $(B)/help/EVIDEO.STG $(B)/help/EVIDEO.STG
+	$(HCP) -q -o $@ $(B)/help/EVIDEO.STG >/dev/null
+	test -s binary/EVIDEO.REF
+
+# what the Releases page has: each file, and all of them in EVIDEO-x.y.zip
+DIST    := binary/EVIDEO.PRG binary/EVIDEO.HYP binary/EVIDEO.REF
+ICONS   := icons/EVIDEO.RSC icons/EVIDEONV.RSC icons/EVIDEO.ICN icons/EVIDEOMK.ICN
+dist: all help
+	rm -rf dist
+	mkdir -p dist/zip/icons
+	cp $(DIST) $(ICONS) dist/
+	cp $(DIST) dist/zip/
+	cp $(ICONS) dist/zip/icons/
+	cd dist/zip && zip -q -9 -r ../EVIDEO-$(VERSION_STR).zip .
+	rm -rf dist/zip
+
 $(H)/aeravid: video/aeravid.c | $(H)
 	cc -O2 -Wall -Wextra -Werror -o $@ $<
 $(H)/aeravid-asan: video/aeravid.c | $(H)
@@ -84,4 +112,4 @@ test: $(H)/aeravid $(H)/aeravid-asan $(H)/test_avs
 
 clean:
 	rm -rf $(B) binary
-.PHONY: all test clean FORCE
+.PHONY: all test clean help dist FORCE

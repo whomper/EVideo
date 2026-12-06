@@ -19,6 +19,8 @@
 #include "strip.h"
 #include "prefs.h"
 #include "busy.h"
+#include "help.h"
+#include "aboutbox.h"
 #include "plat.h"
 
 short vdi_h, cw, ch, scr_w, scr_h, desk_x, desk_y, desk_w, desk_h, planes;
@@ -226,6 +228,21 @@ short main_window(void)
 	return wh;
 }
 
+/* Help > Keys...: EVideo's keys, as the menus and the guide have them */
+static void keys_box(void)
+{
+	text_box("Keys",
+		 "Space          Play or pause\n"
+		 "Left, Right    10 seconds back, on\n"
+		 "ClrHome        Stop\n"
+		 "Esc, Undo      Stop a video still coming\n"
+		 "\n"
+		 "Shift+^O       Open address...\n"
+		 "^,             Settings...\n"
+		 "Help           EVideo help\n"
+		 "^Q, ^U         Quit");
+}
+
 static void do_cmd(int c)
 {
 	switch (c) {
@@ -258,8 +275,13 @@ static void do_cmd(int c)
 		menu_icheck(mb.tree, mbar_object(&mb, C_LOG), prefs_log());
 		break;
 	case C_GUIDE:
+		/* EVIDEO.HYP in the viewer that runs, else how to get one, with
+		   the keys for what EVideo shows itself (guidelines 4.3; D10) */
+		if (help_key(app_dir(), "EVIDEO.HYP", 0, "Keys"))
+			keys_box();
+		break;
 	case C_KEYS:
-		alert(1, "[1][Space plays and pauses, Left and|Right go 10 s back and on,|Clr Home stops, ^Q quits.][ OK ]");
+		keys_box();
 		break;
 	}
 }
@@ -399,6 +421,7 @@ int main(void)
 	menu_icheck(mb.tree, mbar_object(&mb, C_LOG), prefs_log());
 	menu_bar(mb.tree, 1);
 	graf_mouse(ARROW, 0);
+	help_init();
 	player_init();
 	strip_init();
 	open_window();
