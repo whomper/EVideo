@@ -112,3 +112,9 @@ These come from AERA-Atari's repo template and are the same in every app's CLAUD
   the Gateway's output is checked against).
 - **Sound is EPlay's code through `common/`**, never copied from EPlay.
 - **Test clips** (Blender's CC-BY films, as vidbench's) are fetched into `build/`, never committed.
+- **Tests:** `make test` (the stream's reader under ASan, aeravid against videnc.py byte for byte,
+  videogate with a stand-in yt-dlp; needs ffmpeg, numpy, Pillow). The Hatari rig, after `make`:
+  `python3 tests/hatari/play.py WORK MACHINE` plays a test card through the real videogate and FAKESTNG
+  (ST:mono, Falcon-4:256, Falcon-4:16, TT:ttmed pass).
+- **Until common has vid_frame6:** f6 frames are copied by avs.c's `avs_apply6`; switch to common's once
+  the patch (branch `patches-for-common`) is in and synced.

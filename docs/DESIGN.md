@@ -93,6 +93,8 @@ GET /play?url=URL&fmt=F&w=W&h=H&fps=R&snd=S&at=SECONDS&kbs=K&par=P
 | `fmt` | `mono`, `st2`, `st4`, `f6`, `f8`, `tc16`, `c8` (`c16` with 0.5) | the screen's own format (3.3) |
 | `w`, `h` | w a multiple of 16, 16-640; h 8-480 | the most the picture may take, in the screen's pixels: the Gateway fits the video inside, its shape kept, the width a multiple of 16, and says the size in `H` |
 | `par` | 25-400 (100) | the screen's pixel, its width over its height x 100 (ST medium 50) |
+| `col` | `screen`, `grey`, `bw` | Settings' Colours: grey turns the video grey before it is reduced, bw also gives the palette black and white only |
+| `pal` | 4 or 16 x `RRGGBB` | `st2`, `st4` with "The video's own colours" off: the screen's colours, which the Gateway dithers to (the Atari's palette left alone) |
 | `fps` | 100 x frames a second, 200-2500 | 12.5 fps is 1250 |
 | `snd` | `none`, `u8m`, `s8m`, `s8s`, `s16s`, with `@RATE` | the sound as the machine's hardware plays it (7) |
 | `at` | seconds | where to start: seeking is a new `/play` |
@@ -166,6 +168,8 @@ picture has changed so much that it no longer fits (a scene change, with a whole
 - **yt-dlp** finds the streams (the lowest that's at least the asked size), **ffmpeg** decodes, scales to
   `w` x `h` (with the pixel aspect of the Atari's mode), and dithers: `paletteuse=dither=bayer` (the same
   ordered dither as videnc.py) for the palette formats, a Bayer step before RGB565, a threshold for mono.
+- In `f6` and `c8` the palette's last pen, 255, is black: TOS's VDI shows hardware register 255 as its pen 1, so it
+  can't be set; the median cut chooses the other 63.
 - **`aeravid`**, a small C program built on the Pi from `video/aeravid.c` as aerapens and aerapdf are (gcc and
   make, which the Gateway already installs for `web` and `pdf`): it reads ffmpeg's raw frames and does what
   standard Python is too slow for at 12.5 fps (64 000 pixels a frame): the planes, the groups, the

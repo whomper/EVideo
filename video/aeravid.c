@@ -359,8 +359,17 @@ int main(int argc, char **argv)
 			die("a frame cut short");
 		if (first && npal) {
 			uint8_t b[4 + 256 * 3];
-			if (!palf)
+			if (!palf) {
+				/* (f6, c8: the last pen, 255, is black whatever is
+				   set: TOS's VDI shows hardware register 255 as its
+				   pen 1. The median cut has the other 63) */
+				int last = fmt == F_F6 || fmt == F_C8;
+				npal -= last;
 				median_cut(in, (long)W * H);
+				npal += last;
+				if (last)
+					pal[npal - 1][0] = pal[npal - 1][1] = pal[npal - 1][2] = 0;
+			}
 			make_lut();
 			put16(b, fmt == F_F6 || fmt == F_C8 ? 192 : 0);
 			put16(b + 2, (unsigned)npal);

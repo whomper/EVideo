@@ -27,6 +27,10 @@ beside this file). The Atari only copies. The protocol is EVideo's
         kbs   the most KB a second the Atari wants (8-4000; 0 no limit)
         par   the screen's pixel, its width over its height x 100 (100;
               ST medium 50)
+        col   screen (the default), grey, or bw (black and white)
+        pal   st2 and st4 only: the screen's own colours, 4 or 16 x RRGGBB
+              in hex, for a picture dithered to them (the Atari keeps its
+              palette); without it the Gateway chooses the video's own
       -> 200, Content-Type: application/x-aera-video, then packets: each
          u8 type, u8 flags, u16 0, u32 length (always even), the body:
            H  u16 version 1, u16 format (1 mono, 2 st2, 4 st4, 6 f6,
@@ -72,6 +76,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -87,6 +92,7 @@ import aeragate  # noqa: E402
 VERSION = "1.0"
 URL_MAX = 2048
 FORMATS = {"mono": 1, "st2": 2, "st4": 4, "f6": 6, "f8": 8, "tc16": 16, "c8": 108}
+PAL_SIZE = {"st2": 4, "st4": 16, "f6": 64, "f8": 256, "c8": 64}
 BASE_THRESH = {"mono": 0}           # the rest 8: videnc.py's defaults
 LEAD = 2.0                          # seconds sent ahead: the preroll
 LATE = 0.25                         # a frame later than this behind real time is left out
@@ -318,10 +324,20 @@ class Handler(BaseHTTPRequestHandler):
         par = number("par", 25, 400, 100) / 100
         if q.get("snd", "none") != "none":
             raise Refused(400, "snd: none (sound comes later)")
-        return fmt, w, h, fps, at, kbs, par
+        col = q.get("col", "screen")
+        if col not in ("screen", "grey", "bw"):
+            raise Refused(400, "col: screen, grey or bw")
+        pal = None
+        if q.get("pal"):
+            n = PAL_SIZE.get(fmt)
+            v = q["pal"]
+            if fmt not in ("st2", "st4") or len(v) != n * 6 or not re.fullmatch(r"[0-9a-fA-F]+", v):
+                raise Refused(400, "pal: 4 (st2) or 16 (st4) colours as RRGGBB")
+            pal = bytes.fromhex(v)
+        return fmt, w, h, fps, at, kbs, par, col, pal
 
     def play(self, q):
-        fmt, w, h, fps, at, kbs, par = self.params(q)
+        fmt, w, h, fps, at, kbs, par, col, pal = self.params(q)
         url = q.get("url", "")
         host = checked_url(url)
         if not Config.jobs.acquire(blocking=False):
@@ -329,7 +345,7 @@ class Handler(BaseHTTPRequestHandler):
         t0, sent, why = time.time(), [0], "ended"
         try:
             info = probe(url, h)
-            why = self.stream(info, fmt, w, h, fps, at, kbs, par, sent)
+            why = self.stream(info, fmt, w, h, fps, at, kbs, par, sent, col, pal)
         except Refused:
             raise
         except OSError:
@@ -339,7 +355,7 @@ class Handler(BaseHTTPRequestHandler):
         aeragate.say("videogate: %s watched a video on %s for %d s, %d KB (%s)" %
                      (self.client_address[0], host, time.time() - t0, sent[0] // 1024, why))
 
-    def stream(self, info, fmt, w, h, fps, at, kbs, par, sent):
+    def stream(self, info, fmt, w, h, fps, at, kbs, par, sent, col="screen", pal=None):
         media = info.get("url")
         if not media and isinstance(info.get("requested_formats"), list) and info["requested_formats"]:
             media = info["requested_formats"][0].get("url")
@@ -360,11 +376,20 @@ class Handler(BaseHTTPRequestHandler):
         if at > 0 and not live:
             ff += ["-ss", "%.3f" % at]
         ff += ["-i", media, "-an", "-sn", "-dn", "-threads", "2",
-               "-vf", "fps=%g,scale=%d:%d:flags=area,setsar=1" % (fps, pw, ph),
+               "-vf", "%sfps=%g,scale=%d:%d:flags=area,setsar=1" % ("hue=s=0," if col != "screen" else "", fps, pw, ph),
                "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
         dec = subprocess.Popen(ff, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         low(dec, Config.memory)
-        enc = subprocess.Popen([Config.aeravid, fmt, str(pw), str(ph)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        palfile = None
+        if col == "bw" and fmt in PAL_SIZE:
+            pal = b"\0\0\0" + b"\xff\xff\xff" * (PAL_SIZE[fmt] - 1)
+        args = [Config.aeravid, fmt, str(pw), str(ph)]
+        if pal:
+            fd, palfile = tempfile.mkstemp(prefix="videogate-pal-")
+            os.write(fd, pal)
+            os.close(fd)
+            args += ["--pal", palfile]
+        enc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         low(enc)
         err = []
         threading.Thread(target=lambda: err.extend(dec.stderr.read().decode("utf-8", "replace").splitlines()[-3:]),
@@ -464,6 +489,11 @@ class Handler(BaseHTTPRequestHandler):
             for f in (dec.stdout, enc.stdin, enc.stdout):
                 try:
                     f.close()
+                except OSError:
+                    pass
+            if palfile:
+                try:
+                    os.unlink(palfile)
                 except OSError:
                     pass
         return "%s, %d frames of %d" % (why, shown, i)

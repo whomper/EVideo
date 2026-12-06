@@ -154,6 +154,16 @@ void player_layout(const GRECT *r)
 
 /* ---- drawing ---- */
 
+static const short inv4[16] = { 0, 2, 3, 6, 4, 7, 5, 8, 9, 10, 11, 14, 12, 15, 13, 1 };	/* hardware -> VDI pen */
+static const short inv2[4] = { 0, 2, 3, 1 };
+
+static short pen_of(int hw)
+{
+	return planes == 4 ? inv4[hw & 15] : planes == 2 ? inv2[hw & 3] : (short)hw;
+}
+
+
+
 static void copy_rect(const GRECT *c)
 {
 	MFDB src, dst;
@@ -180,6 +190,21 @@ static void copy_rect(const GRECT *c)
 	vro_cpyfm(vdi_h, 3, pxy, &src, &dst);
 }
 
+/* the pen around the picture: black, or the video's darkest where it holds the screen's 16 or 4 */
+static short dark_pen(void)
+{
+	int i, best = 0;
+	long bv = 1L << 30;
+	if (!pal_held || fmt == AVS_F6)
+		return 1;
+	for (i = 0; i < pal_n && i < 16; i++) {
+		long v = (long)pal_rgb[i][0] + pal_rgb[i][1] + pal_rgb[i][2];
+		if (v < bv)
+			bv = v, best = i;
+	}
+	return pen_of(best);
+}
+
 void player_draw(const GRECT *clip)
 {
 	GRECT c = *clip, a = area;
@@ -202,21 +227,13 @@ void player_draw(const GRECT *clip)
 		for (i = 0; i < 4; i++) {
 			GRECT k = c;
 			if (s[i].w > 0 && s[i].h > 0 && rc_intersect(&s[i], &k))
-				fill(&k, 1);
+				fill(&k, dark_pen());
 		}
 	}
 	copy_rect(&c);
 }
 
 /* ---- colours ---- */
-
-static const short inv4[16] = { 0, 2, 3, 6, 4, 7, 5, 8, 9, 10, 11, 14, 12, 15, 13, 1 };	/* hardware -> VDI pen */
-static const short inv2[4] = { 0, 2, 3, 1 };
-
-static short pen_of(int hw)
-{
-	return planes == 4 ? inv4[hw & 15] : planes == 2 ? inv2[hw & 3] : (short)hw;
-}
 
 /* the stream's colours on the screen (the window on top), or the screen's back */
 void player_topped(int on)

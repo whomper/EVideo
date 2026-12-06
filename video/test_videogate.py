@@ -219,6 +219,25 @@ def main():
         s, ct, b1 = g.get("/play?" + q(url=url, fmt="tc16", w=320, h=200, fps=1250))
         s, ct, b2 = g.get("/play?" + q(url=url, fmt="tc16", w=320, h=200, fps=1250, kbs=60))
         check(len(b2) < len(b1), "kbs=60 sends less than no limit (%d < %d KB)" % (len(b2) // 1024, len(b1) // 1024))
+        # grey: no colour in the palette; bw: black and white only; pal: the screen's colours as given
+        def palette_of(b):
+            pk, _ = packets(b)
+            p = [x for x in pk if x[0] == "P"][0][2]
+            n = struct.unpack(">H", p[2:4])[0]
+            return [tuple(p[4 + 3 * i:7 + 3 * i]) for i in range(n)]
+        s, _, b = g.get("/play?" + q(url=url, fmt="st4", w=160, h=96, fps=1250, col="grey"))
+        check(s == 200 and all(r == g_ == b_ for r, g_, b_ in palette_of(b)), "col=grey: a palette of greys")
+        s, _, b = g.get("/play?" + q(url=url, fmt="st4", w=160, h=96, fps=1250, col="bw"))
+        check(s == 200 and set(palette_of(b)) == {(0, 0, 0), (255, 255, 255)}, "col=bw: black and white")
+        mine = "ffffff000000ff000000ff00" + "0000ff" + "00ffff" + "ffff00" + "ff00ff" + "bbbbbb" * 8
+        s, _, b = g.get("/play?" + q(url=url, fmt="st4", w=160, h=96, fps=1250, pal=mine))
+        check(s == 200 and palette_of(b) == [tuple(bytes.fromhex(mine)[i:i + 3]) for i in range(0, 48, 3)],
+              "pal=: the screen's 16 colours used as given")
+        s, _, b = g.get("/play?" + q(url=url, fmt="f6", w=160, h=96, fps=1250))
+        check(s == 200 and palette_of(b)[63] == (0, 0, 0), "f6: its last pen, 255, black")
+        for bad in (dict(col="red"), dict(pal="ffffff"), dict(pal="zz" * 48)):
+            s, _, b = g.get("/play?" + q(url=url, fmt="st4", w=160, h=96, fps=1250, **bad))
+            check(s == 400, "400 for %s" % bad)
         # bad requests
         for bad, why in ((dict(fmt="st4", w=320, h=200, fps=1250), "no url"),
                          (dict(url=url, fmt="xx", w=320, h=200, fps=1250), "a format"),
