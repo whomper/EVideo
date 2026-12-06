@@ -301,6 +301,9 @@ the family's Settings dialog, changed; a throwaway copy, never released):
   feels at home; the icon the film strip, refined in 256 colours; the About box's line "Videos on every
   Atari, just press play" (no network words in it); Auto in colour 160 x 96 at 12.5 frames a second until
   0.4 measures the link.
+- **The strip's colours, and 0.2's release** (decided 6 Dec 2026): EPlay's controls in EPlay's colours on 256
+  colours and true colour, and as EPlay's monochrome bar (black and white) on 16- and 4-colour screens, where
+  the video holds the pens; 0.2 waits for EPlay's controls in common/ before it goes out.
 
 **For the hub:**
 - **Q1** Done: the sound layer is in `common/` (common 6034355, AERA-Atari 7cb2583), with its matrix test
