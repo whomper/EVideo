@@ -1,0 +1,335 @@
+From 70be6a60578f17c35d187a2915ecf8a4db62de75 Mon Sep 17 00:00:00 2001
+From: AERA | Erez Yaary <yaary@me.com>
+Date: Sun, 6 Dec 2026 07:17:01 +0000
+Subject: [PATCH 2/2] vidcopy: vid_frame6 for f6, and a test of both under
+ qemu-m68k
+
+vid_frame6 (atari/vidcopy.S, last, in a section of its own: a program
+that doesn't call it links as before; VIDBENCH.TTP byte for byte the
+same) copies a frame of f6, EVideo's 256-colour format: each group its
+six low planes, 12 bytes, onto the screen's 16-byte group of 8
+interleaved planes with planes 6 and 7 all ones, the family's picture
+pens 192-255 (guidelines 5.2), a quarter fewer bytes than f8.
+
+videnc.py makes f6 (a 64-colour palette for pens 192 on). make test in
+tests/vidbench builds test_vidcopy, 68000 code under qemu-m68k -cpu
+m68000 with the ColdFire tests' Linux runtime and tos.o's helpers: every
+frame of videnc.py's .VID for mono, st4, f6, f8 and tc16, at 160x96 and
+320x200, played into a window of a wider screen, and the screen compared
+byte for byte with the frames decoded in Python (the window's
+surroundings untouched): all ten pass.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SZeNoDgEdiAAvsfsmMXqtX
+---
+ common/atari/vidcopy.S                | 44 ++++++++++++++
+ common/atari/vidcopy.h                |  5 ++
+ common/tests/vidbench/Makefile        | 19 ++++++-
+ common/tests/vidbench/test_vidcopy.c  | 59 +++++++++++++++++++
+ common/tests/vidbench/test_vidcopy.py | 82 +++++++++++++++++++++++++++
+ common/tests/vidbench/videnc.py       |  9 ++-
+ 6 files changed, 214 insertions(+), 4 deletions(-)
+ create mode 100644 common/tests/vidbench/test_vidcopy.c
+ create mode 100644 common/tests/vidbench/test_vidcopy.py
+
+diff --git a/common/atari/vidcopy.S b/common/atari/vidcopy.S
+index 7520b3d..a614a85 100644
+--- a/common/atari/vidcopy.S
++++ b/common/atari/vidcopy.S
+@@ -64,3 +64,47 @@ vid_frame:
+ 	move.l	%a0,%d0
+ 	movem.l	(%sp)+,%d2-%d7/%a2
+ 	rts
++
++| const u8 *vid_frame6(const u8 *src, u8 *row, long stride, long upr)
++|
++| The same for f6 (EVideo, 256 colours with the family's picture pens
++| 192-255: guidelines 5.2): each group comes as its six low planes, 12
++| bytes, and goes to the screen's 16-byte group of 8 interleaved planes,
++| planes 6 and 7 all ones (pens 192 and up). A quarter fewer bytes on the
++| network than f8. 68000 code: a group is three move.l and one of all
++| ones (20 + 20 + 20 + 12 cycles).
++
++	.section .text.vid_frame6,"ax"	| (its own: a program that doesn't call it links without it)
++	.globl	vid_frame6
++vid_frame6:
++	movem.l	%d2-%d7/%a2,-(%sp)
++	move.l	32(%sp),%a0		| src
++	move.l	36(%sp),%a1		| the current row's start
++	move.l	40(%sp),%d5		| stride
++	move.l	44(%sp),%d6		| groups a row
++	moveq	#-1,%d7			| planes 6 and 7
++	move.w	(%a0)+,%d4		| runs
++	moveq	#0,%d3			| x, in groups, within the row
++	bra.s	9f
++1:	add.w	(%a0)+,%d3		| skip
++2:	cmp.w	%d6,%d3			| past the row's end: the next rows
++	blo.s	3f
++	sub.w	%d6,%d3
++	add.l	%d5,%a1
++	bra.s	2b
++3:	moveq	#0,%d0
++	move.w	%d3,%d0
++	lsl.l	#4,%d0
++	lea	0(%a1,%d0.l),%a2	| where the run goes
++	move.w	(%a0)+,%d2		| count
++	add.w	%d2,%d3
++	bra.s	5f
++4:	move.l	(%a0)+,(%a2)+
++	move.l	(%a0)+,(%a2)+
++	move.l	(%a0)+,(%a2)+
++	move.l	%d7,(%a2)+
++5:	dbra	%d2,4b
++9:	dbra	%d4,1b
++	move.l	%a0,%d0
++	movem.l	(%sp)+,%d2-%d7/%a2
++	rts
+diff --git a/common/atari/vidcopy.h b/common/atari/vidcopy.h
+index 1cd4768..738229f 100644
+--- a/common/atari/vidcopy.h
++++ b/common/atari/vidcopy.h
+@@ -9,4 +9,9 @@
+ #define VIDCOPY_H
+ const unsigned char *vid_frame(const unsigned char *src, unsigned char *row,
+                                long stride, long upr, long shift);
++/* the same for f6 (EVideo): each group 12 bytes, its six low planes, onto
++   the screen's 16-byte group of 8 interleaved planes, planes 6 and 7 set
++   (pens 192-255) */
++const unsigned char *vid_frame6(const unsigned char *src, unsigned char *row,
++                                long stride, long upr);
+ #endif
+diff --git a/common/tests/vidbench/Makefile b/common/tests/vidbench/Makefile
+index fcde5c0..26e29af 100644
+--- a/common/tests/vidbench/Makefile
++++ b/common/tests/vidbench/Makefile
+@@ -4,6 +4,7 @@
+ # Atari as fast as it goes (vidbench.c, vidcopy.S's copy), 68000 code for
+ # every machine:
+ #   make; python3 run.py WORK MACHINE [FORMAT...]
++#   make test: vid_frame and vid_frame6 under qemu-m68k against videnc.py
+ # The clips (build/src) and the .VIDs (build/vid) stay in build/, which
+ # git leaves out (common/tests/*/build/).
+ CROSS   ?= m68k-linux-gnu-
+@@ -33,8 +34,24 @@ $(B)/crt0.o: $(A)/crt0.S | $(B)
+ 	$(CC) -m68000 -DSTACK_SIZE=8192 -c -o $@ $<
+ $(B)/nf.o: $(A)/nf.S | $(B)
+ 	$(CC) -m68000 -c -o $@ $<
++# vid_frame and vid_frame6 on videnc.py's frames, as 68000 code under qemu-m68k -cpu m68000 (the
++# ColdFire tests' Linux runtime, ../coldfire, built for the 68000): make test
++CF      := ../coldfire
++TCFLAGS := -m68000 -O2 -ffunction-sections -fdata-sections -fomit-frame-pointer -ffreestanding -fno-builtin -fno-pic -fno-pie -nostdinc -isystem $(GCCINC) \
++           -I$(CF) -I../../src -Wall
++$(B)/q_rt.o: $(CF)/rt.S | $(B)
++	$(CC) -m68000 -c -o $@ $<
++$(B)/q_libc.o: $(CF)/libc.c $(CF)/rt.h | $(B)
++	$(CC) $(TCFLAGS) -c -o $@ $<
++$(B)/q_test.o: test_vidcopy.c $(A)/vidcopy.h | $(B)
++	$(CC) $(TCFLAGS) -c -o $@ $<
++# (tos.o for the 68000's multiply and divide helpers, libgcc's being 68020 code; the rest of it left out)
++$(B)/test_vidcopy: $(B)/q_rt.o $(B)/q_libc.o $(B)/q_test.o $(B)/vidcopy.o $(B)/tos.o
++	$(CC) -m68000 -nostdlib -static -no-pie -Wl,-z,noexecstack -Wl,--gc-sections -o $@ $^
++test: $(B)/test_vidcopy
++	python3 test_vidcopy.py $(B)/test_vidcopy
+ $(B):
+ 	mkdir -p $@
+ clean:
+ 	rm -rf $(B)/*.o $(B)/*.elf $(B)/*.TTP
+-.PHONY: all clean
++.PHONY: all clean test
+diff --git a/common/tests/vidbench/test_vidcopy.c b/common/tests/vidbench/test_vidcopy.c
+new file mode 100644
+index 0000000..237e2fd
+--- /dev/null
++++ b/common/tests/vidbench/test_vidcopy.c
+@@ -0,0 +1,59 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * test_vidcopy: common's vid_frame and vid_frame6 (atari/vidcopy.S), as
++ * 68000 code under qemu-m68k -cpu m68000, playing every frame of a .VID
++ * (videnc.py) into a window of a screen buffer; the buffer written out
++ * for test_vidcopy.py to compare with the frames decoded in Python.
++ *
++ *   test_vidcopy FILE.VID OUT
++ */
++#include "rt.h"
++#include "../../atari/vidcopy.h"
++
++static unsigned char vid[4 << 20];
++
++static unsigned be16(const unsigned char *p) { return (unsigned)p[0] << 8 | p[1]; }
++static unsigned long be32(const unsigned char *p) { return (unsigned long)be16(p) << 16 | be16(p + 2); }
++
++int main(int argc, char **argv)
++{
++	long n, fd, stride, at;
++	unsigned fmt, w, h, frames, npal, i, upr, gb, shift;
++	unsigned char *scr;
++	if (argc != 3)
++		return 2;
++	n = read_file(argv[1], vid, sizeof(vid));
++	if (n < 64 || memcmp(vid, "AVID", 4))
++		return 2;
++	fmt = be16(vid + 6), w = be16(vid + 8), h = be16(vid + 10), frames = be16(vid + 14), npal = be16(vid + 18);
++	upr = w / 16;
++	gb = fmt == 6 ? 16 : fmt * 2;		/* a screen group's bytes: f6 lands as 8 planes */
++	for (shift = 0; (1u << shift) < gb; shift++)
++		;
++	/* a window of w x h in a screen 32 groups wider, so a run that went
++	   past its row's end would show */
++	stride = (long)(upr + 32) * gb;
++	scr = calloc((size_t)stride, h);
++	at = 64 + npal * 3;
++	at += at & 1;
++	for (i = 0; i < frames && at + 4 <= n; i++) {
++		unsigned long len = be32(vid + at);
++		const unsigned char *end = fmt == 6 ? vid_frame6(vid + at + 4, scr, stride, upr) :
++			vid_frame(vid + at + 4, scr, stride, upr, shift);
++		if (end != vid + at + 4 + len) {
++			out("frame ");
++			out_num(i);
++			out(": vid_frame ended at the wrong place\n");
++			return 1;
++		}
++		at += 4 + len;
++	}
++	fd = sys_open(argv[2], 0x241, 0644);	/* O_WRONLY | O_CREAT | O_TRUNC */
++	sys_write(fd, scr, stride * h);
++	sys_close(fd);
++	out("frames ");
++	out_num(i);
++	out("\n");
++	return 0;
++}
+diff --git a/common/tests/vidbench/test_vidcopy.py b/common/tests/vidbench/test_vidcopy.py
+new file mode 100644
+index 0000000..d52510e
+--- /dev/null
++++ b/common/tests/vidbench/test_vidcopy.py
+@@ -0,0 +1,82 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: GPL-2.0-or-later
++# Copyright (C) 2026 AERA | Erez Yaary
++"""vid_frame and vid_frame6 (common/atari/vidcopy.S) against videnc.py's
++frames: each format's .VID played by the 68000 code under qemu-m68k -cpu
++m68000 into a window of a wider screen; the screen compared with the
++frames decoded here, byte for byte, the window's surroundings untouched
++(f6: each group's six planes, planes 6 and 7 all ones).
++
++    python3 test_vidcopy.py BUILD/test_vidcopy      (make test)
++"""
++import os
++import struct
++import subprocess
++import sys
++import tempfile
++
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++sys.path.insert(0, HERE)
++import videnc  # noqa: E402
++
++PROG = sys.argv[1]
++failed = 0
++
++
++def expect(vid, fmt):
++    """the screen after every frame, decoded here: (stride, bytes)"""
++    w, h, frames, npal = struct.unpack(">HH", vid[8:12]) + struct.unpack(">H", vid[14:16]) + struct.unpack(">H", vid[18:20])
++    upr = w // 16
++    gin = videnc.FORMATS[fmt] * 2
++    gout = 16 if fmt == "f6" else gin
++    stride = (upr + 32) * gout
++    scr = bytearray(stride * h)
++    at = 64 + npal * 3
++    at += at & 1
++    for _ in range(frames):
++        ln = struct.unpack(">L", vid[at:at + 4])[0]
++        rec = vid[at + 4:at + 4 + ln]
++        runs = struct.unpack(">H", rec[:2])[0]
++        i, pos = 2, 0
++        for _ in range(runs):
++            skip, cnt = struct.unpack(">HH", rec[i:i + 4])
++            i += 4
++            pos += skip
++            y, x = divmod(pos, upr)
++            for k in range(cnt):
++                g = rec[i + k * gin:i + (k + 1) * gin]
++                if fmt == "f6":
++                    g += b"\xff\xff\xff\xff"
++                o = y * stride + (x + k) * gout
++                scr[o:o + gout] = g
++            i += cnt * gin
++            pos += cnt
++        at += 4 + ln
++    return bytes(scr)
++
++
++def main():
++    global failed
++    work = tempfile.mkdtemp()
++    src = os.path.join(work, "clip.mkv")
++    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x200:rate=25:duration=2",
++                    "-c:v", "ffv1", src], check=True)
++    for fmt in ("mono", "st4", "f6", "f8", "tc16"):
++        for size in ("160x96", "320x200"):
++            out = os.path.join(work, "%s_%s" % (fmt, size))
++            subprocess.run([sys.executable, os.path.join(HERE, "videnc.py"), src, out + ".vid", fmt, "--secs", "2",
++                            "--size", size], check=True, stdout=subprocess.DEVNULL)
++            r = subprocess.run(["qemu-m68k", "-cpu", "m68000", PROG, out + ".vid", out + ".scr"],
++                               capture_output=True, text=True)
++            vid = open(out + ".vid", "rb").read()
++            got = open(out + ".scr", "rb").read() if r.returncode == 0 else b""
++            ok = r.returncode == 0 and got == expect(vid, fmt)
++            print(("ok   " if ok else "FAIL ") + "%s %s: %s, the screen as decoded here" % (fmt, size, r.stdout.strip() or r.stderr.strip()))
++            failed += not ok
++    print("vidcopy: %s" % ("all passed" if not failed else "%d FAILED" % failed))
++    sys.exit(1 if failed else 0)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/common/tests/vidbench/videnc.py b/common/tests/vidbench/videnc.py
+index acfc923..7976fa8 100644
+--- a/common/tests/vidbench/videnc.py
++++ b/common/tests/vidbench/videnc.py
+@@ -18,6 +18,9 @@ FORMAT, each as the screen holds it, in a window at the screen's top left:
+   f8    a Falcon's or TT's 8 interleaved planes, 320x200, a 256-colour
+         palette made for the clip (the Falcon's 6 bits a gun; a TT takes 4)
+   tc16  the Falcon's true colour, 16-bit RGB565 pixels, 320x200
++  f6    256 colours with only the family's picture pens 192-255 (EVideo):
++        each group its six low planes, 12 bytes, a 64-colour palette for
++        pens 192 on (the player sets planes 6 and 7: vid_frame6)
+ 
+ --dither: ordered (a 4x4 Bayer matrix: still areas keep the same dots from
+ frame to frame, so the deltas stay small; the default) or fs (Floyd-
+@@ -44,7 +47,7 @@ The file (big-endian, as the 68000 reads it):
+   frames: u32 bytes that follow, u16 runs, then each run: u16 skip (groups
+   from the last run's end, in the window's row order; never crossing a
+   row's end at its start), u16 count (groups), count x group bytes
+-  (mono 2, st4 8, f8 16, tc16 32)
++  (mono 2, st4 8, f6 12, f8 16, tc16 32)
+ """
+ import argparse
+ import os
+@@ -55,7 +58,7 @@ import sys
+ import numpy as np
+ from PIL import Image
+ 
+-FORMATS = {"mono": 1, "st4": 4, "f8": 8, "tc16": 16}
++FORMATS = {"mono": 1, "st4": 4, "f6": 6, "f8": 8, "tc16": 16}
+ BAYER4 = (np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]], dtype=np.float32) + 0.5) / 16 - 0.5
+ 
+ 
+@@ -204,7 +207,7 @@ def encode(clip, fmt, pal, lut, dither, thresh, key, merge=4):
+ def palette_for(clip, fmt):
+     if fmt in ("mono", "tc16"):
+         return None, None
+-    pal = make_palette(clip, 16 if fmt == "st4" else 256, 4 if fmt == "st4" else 6)
++    pal = make_palette(clip, {"st4": 16, "f6": 64}.get(fmt, 256), 4 if fmt == "st4" else 6)
+     return pal, nearest_lut(pal)
+ 
+ 
+-- 
+2.43.0
+

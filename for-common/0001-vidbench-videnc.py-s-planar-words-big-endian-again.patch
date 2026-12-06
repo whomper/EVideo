@@ -1,0 +1,38 @@
+From 0616e6f7ec6f8412ef4676c6894695e6863db9d7 Mon Sep 17 00:00:00 2001
+From: AERA | Erez Yaary <yaary@me.com>
+Date: Sun, 6 Dec 2026 07:07:40 +0000
+Subject: [PATCH 1/2] vidbench: videnc.py's planar words big-endian again
+
+np.stack gives the native byte order (little-endian on a PC) whatever
+its inputs' was, so to_groups sent every word of mono, st4 and f8
+byte-swapped: on the Atari each 16-pixel group showed its two halves of
+8 the other way round. The sizes, the deltas and the timings measured
+are unchanged (the same bytes, in another order); the screen sum the
+player checks was worked out the same way, so it agreed. Found by
+EVideo's aeravid, the Gateway's encoder, checked against videnc.py byte
+for byte.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SZeNoDgEdiAAvsfsmMXqtX
+---
+ common/tests/vidbench/videnc.py | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/common/tests/vidbench/videnc.py b/common/tests/vidbench/videnc.py
+index 0ce7fc1..acfc923 100644
+--- a/common/tests/vidbench/videnc.py
++++ b/common/tests/vidbench/videnc.py
+@@ -141,7 +141,9 @@ def to_groups(px, fmt):
+     planes = FORMATS[fmt]
+     bits = 1 << np.arange(15, -1, -1, dtype=np.uint32)
+     words = [((g.astype(np.uint32) >> p & 1) * bits).sum(-1).astype(">u2") for p in range(planes)]
+-    return np.stack(words, -1).view(np.uint8).reshape(h, w // 16, planes * 2)
++    # (np.stack gives the native byte order, little-endian on a PC, whatever its inputs'
++    # was: back to big-endian, as the 68000 reads a word)
++    return np.stack(words, -1).astype(">u2").view(np.uint8).reshape(h, w // 16, planes * 2)
+ 
+ 
+ def encode(clip, fmt, pal, lut, dither, thresh, key, merge=4):
+-- 
+2.43.0
+
