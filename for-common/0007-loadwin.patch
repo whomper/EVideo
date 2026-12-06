@@ -1,0 +1,1683 @@
+diff --git a/common/tests/loadwin/.gitignore b/common/tests/loadwin/.gitignore
+new file mode 100644
+index 00000000..3d433392
+--- /dev/null
++++ b/common/tests/loadwin/.gitignore
+@@ -0,0 +1,2 @@
++build/
++__pycache__/
+diff --git a/common/tests/loadwin/Makefile b/common/tests/loadwin/Makefile
+new file mode 100644
+index 00000000..2f13867f
+--- /dev/null
++++ b/common/tests/loadwin/Makefile
+@@ -0,0 +1,59 @@
++# SPDX-License-Identifier: GPL-2.0-or-later
++# Copyright (C) 2026 AERA | Erez Yaary
++# ui/loadwin.c, a player's Performance window, on the build machine against a stand-in AES, VDI and app
++# drawing that record what it draws, with AddressSanitizer and UndefinedBehaviorSanitizer: make test.
++# Its pixels on the Atari: make prg, then python3 run.py WORK (LWTEST.PRG, a stand-in app with EPlay's rows
++# and figures, against EPlay's own window's shots in ref/, pixel for pixel)
++CFLAGS := -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all \
++          -Istub -I../../ui -I../../atari -I../../src
++build/test_loadwin: test_loadwin.c ../../ui/loadwin.c ../../ui/loadwin.h | build
++	cc $(CFLAGS) -o $@ test_loadwin.c ../../ui/loadwin.c
++build:
++	mkdir -p $@
++test: build/test_loadwin
++	./build/test_loadwin
++clean:
++	rm -rf build
++.PHONY: test clean
++
++# ---- LWTEST.PRG, the window on its own on the Atari (lwtest.c; run.py) ----
++CROSS   ?= m68k-linux-gnu-
++GCCINC  := $(shell $(CROSS)gcc -print-file-name=include 2>/dev/null)
++A       := ../../atari
++U       := ../../ui
++TCFLAGS := -m68000 -Os -fomit-frame-pointer -ffreestanding -fno-builtin -fno-pic -fno-pie \
++           -fno-tree-loop-distribute-patterns -fno-store-merging -fdisable-tree-bswap -fno-asynchronous-unwind-tables \
++           -Wall -nostdinc -isystem $(GCCINC) -I$(A)/include -I$(A) -I../langs/stub -I$(U) -I../../src
++STRICT  := -Wextra -Wno-unused-parameter -Werror
++TLDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,$(A)/link.ld \
++            -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments
++L       := build/lib
++LIB     := loadwin click alert dialog crash_none text bidi gem libc tos
++LOBJS   := $(L)/crt0.o $(L)/nf.o $(L)/draw.o $(addprefix $(L)/,$(addsuffix .o,$(LIB)))
++prg: build/LWTEST.PRG
++build/LWTEST.PRG: build/lwtest.elf ../../tools/elf2tos.py
++	python3 ../../tools/elf2tos.py $< $@
++build/lwtest.elf: $(L)/lwtest.o $(LOBJS)
++	$(CROSS)gcc $(TLDFLAGS) -o $@ $^ -lgcc
++$(L)/lwtest.o: lwtest.c $(U)/loadwin.h
++	mkdir -p $(L)
++	$(CROSS)gcc $(TCFLAGS) $(STRICT) -c -o $@ $<
++$(L)/loadwin.o: $(U)/loadwin.c $(U)/loadwin.h
++	mkdir -p $(L)
++	$(CROSS)gcc $(TCFLAGS) $(STRICT) -c -o $@ $<
++$(L)/draw.o: ../langs/stub/draw.c ../langs/stub/ui.h
++	mkdir -p $(L)
++	$(CROSS)gcc $(TCFLAGS) -c -o $@ $<
++$(L)/%.o: ../../src/%.c
++	mkdir -p $(L)
++	$(CROSS)gcc $(TCFLAGS) -c -o $@ $<
++$(L)/%.o: $(U)/%.c
++	mkdir -p $(L)
++	$(CROSS)gcc $(TCFLAGS) -c -o $@ $<
++$(L)/%.o: $(A)/%.c
++	mkdir -p $(L)
++	$(CROSS)gcc $(TCFLAGS) -c -o $@ $<
++$(L)/%.o: $(A)/%.S
++	mkdir -p $(L)
++	$(CROSS)gcc -m68000 -c -o $@ $<
++.PHONY: prg
+diff --git a/common/tests/loadwin/lwtest.c b/common/tests/loadwin/lwtest.c
+new file mode 100644
+index 00000000..7c239ae6
+--- /dev/null
++++ b/common/tests/loadwin/lwtest.c
+@@ -0,0 +1,112 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * LWTEST.PRG: ui/loadwin.c, the Performance window, on its own with
++ * EPlay's rows and the figures run.py's references were shot with (EPlay's
++ * own loadwin.c, those figures fixed: 46 % and 72 % "MP3 decoding", 2.4 s
++ * of the music ready on a scale of 5 s): a Falcon's three rows, an
++ * STE's two (no DSP). The small view where C:\SMALL is. Common's stand-in
++ * for an app's drawing (../langs/stub/draw.c, EPlay's). On the console
++ * (NatFeats) "LWTEST window x y w h full|line" as it opens and "LWTEST
++ * ready" once its first look is drawn; it ends at a key.
++ */
++#include <stdio.h>
++#include <string.h>
++#include "tos.h"
++#include "gem.h"
++#include "ui.h"
++#include "text.h"
++#include "loadwin.h"
++
++long nf_on = 1;		/* a test program: NatFeats always */
++
++short vdi_h, cw, ch, scr_w, scr_h, desk_x, desk_y, desk_w, desk_h, planes, gl_wchar, gl_hchar, ap_id;
++
++static int small_on;
++static long cap = -1, seen;
++static int has_dsp;
++
++static int place(short *x, short *y)
++{
++	*x = small_on ? 16 : 120;
++	*y = small_on ? 300 : 230;
++	return 1;
++}
++static void set_place(short x, short y, int open) { (void)x, (void)y, (void)open; }
++static int small_view(void) { return small_on; }
++static void set_small(int on) { small_on = on; }
++
++/* EPlay's look, its figures fixed */
++static void look(void)
++{
++	char fig[16], sfig[16], end[12];
++	long ms = 2400, lead = 2400, most;
++	lw_meter(0, 46, 0, 0);
++	if (has_dsp) {
++		lw_sub(1, "MP3 decoding");
++		lw_meter(1, 72, 0, 0);
++	}
++	if (cap != 600000) {
++		cap = 600000;
++		seen = 0;
++	}
++	if (lead > seen)
++		seen = lead;
++	most = lw_scale_ms(seen, cap);
++	snprintf(fig, sizeof(fig), "%2ld.%ld s", ms / 1000, ms % 1000 / 100);
++	snprintf(sfig, sizeof(sfig), "%ld.%lds", ms / 1000, ms % 1000 / 100);
++	if (most >= 60000 && !(most % 60000))
++		snprintf(end, sizeof(end), "%ld min", most / 60000);
++	else
++		snprintf(end, sizeof(end), "%ld s", (most + 500) / 1000);
++	lw_bar(has_dsp ? 2 : 1, ms, most, fig, sfig, end);
++	lw_foot("Click for one line.");
++}
++
++int main(void)
++{
++	static LW_ROW rows[3];
++	static LW_DEF d;
++	short wo[57], dd, m[8];
++	AEVENT e;
++	int n = 0, said = 0;
++	long cpu;
++	ap_id = appl_init();
++	vdi_h = graf_handle(&gl_wchar, &gl_hchar, &dd, &dd);
++	cw = gl_wchar;
++	ch = gl_hchar;
++	vdi_h = v_opnvwk_(vdi_h, wo);
++	scr_w = wo[0] + 1;
++	scr_h = wo[1] + 1;
++	vq_extnd(vdi_h, 1, wo);
++	planes = wo[4];
++	vst_alignment(vdi_h, 0, 5);
++	text_font(vdi_h, 1, cw, ch);
++	wind_get(0, WF_WORKXYWH, &desk_x, &desk_y, &desk_w, &desk_h);
++	graf_mouse(ARROW, 0);
++	small_on = Fsfirst("C:\\SMALL", 0) == 0;
++	has_dsp = (get_cookie(0x5F4D4348L) >> 16) == 3;	/* '_MCH': a Falcon */
++	cpu = get_cookie(0x5F435055L);
++	rows[n].kind = LW_METER, rows[n].label = cpu >= 30 ? "68030" : "68000", n++;
++	if (has_dsp)
++		rows[n].kind = LW_METER, rows[n].label = "DSP", rows[n].sub = 1, n++;
++	rows[n].kind = LW_BAR, rows[n].label = "Music ready", rows[n].small = "Ready", n++;
++	d.rows = rows, d.nrows = n, d.lab_cols = (short)(has_dsp ? 23 : 13), d.nf = "LWTEST";
++	d.look = look, d.forget = draw_forget;
++	d.place = place, d.set_place = set_place, d.small_view = small_view, d.set_small_view = set_small;
++	lw_open(&d);
++	for (;;) {
++		evnt_multi_(MU_KEYBD | MU_MESAG | MU_TIMER, 1, 1, 1, 100, m, &e);
++		if (e.which & MU_MESAG)
++			lw_message(m);
++		if (e.which & MU_KEYBD)
++			break;
++		lw_step();
++		if (!said++)
++			nf_debug("LWTEST ready\n");
++	}
++	lw_close();
++	v_clsvwk(vdi_h);
++	appl_exit();
++	return 0;
++}
+diff --git a/common/tests/loadwin/ref/Falcon-4-256-regular.png b/common/tests/loadwin/ref/Falcon-4-256-regular.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..b9299be3216143b896fa6b56057d973ba2b7eed4
+GIT binary patch
+literal 2749
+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
+Go&NybhLo}Z
+
+literal 0
+HcmV?d00001
+
+diff --git a/common/tests/loadwin/ref/Falcon-4-256-small.png b/common/tests/loadwin/ref/Falcon-4-256-small.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..6e1dedbee5ad98eb0ef6437b9dd36b130e533a2b
+GIT binary patch
+literal 1307
+zcmV+$1?2jPP)<h;3K|Lk000e1NJLTq00Gnh001xu0ssI2C+8d+000EyNkl<Zc%1E>
+z(Q>RH3_#(|{pNl|`_c5l)}caTKm?R?9x^QpktHEPWOtnd0D$gz=UfQkk_z8I2>`$%
+zY%%lSMJ-=nUoAQV0I&+5pP%k}@IA0abmVFh>X^ZH$Wim9aq!(XACRj_sAC4(AxF&@
+zG5GqwNY&C-$OWb14;5ZyQFvX|49s9V<f!=~2H!YB+gCR;WEJG7On%D6p!u4ZyEB9B
+zkfY{HKKQ0yZuI*ZvI=rkCYJ~y6vgPC+Qu@2?U1A9%YVf)LI~dbB1fMgs~|^Z@*-j{
+z+?5<cxkY)Ao~?Xy?1TQSo`&UFX0RP{)O^wQe6xS+%#c-(qcXXjLn}$iUhch@{<iB$
+zTUoAaDVI8MIyf`f4moPRXe(b=zOI=es~|^Z@=~_8X@ru>Z`HHE5xXAgz1y!lgYA%`
+z=F7=Zv(k0V3|R#^Dw8W-QR+y}xe&tcsnXx2dYqgy{4b^byuu8&Lynp+;>!2nuSTbw
+zA*&!qWpbl?>~xNF3T=C0*EWOgkfY{{w(_+vZL&>}>qwpOi&S0|!SAD0Pwek&2HPP=
+z&6j-e&CZi-&1^N~YVujk)8`p%ha5FuIPHLJmdQ);5!Fg|Jy$f;>5=+xe_u1$4moPR
+zXrFM4k*cMwkPFIE>RO%Zsa9LsP^w?22f3Qu;9Jd*%`$mP2tkQcF{kyVS5qZ=P5ob`
+zKbHDRd6pS$ha5Fu_*OGyvrG=9%wRj@sQJRm7l}k7yUGn#zDOhz*;Q`*e8}SZuK{`Q
+zx8KG900000m=W*(u7m*q;BLJ4jrV*30Kfvl7XV-Y1YZDv0i1l9`aHzv<DSLJTk2SC
+z1;$$Wxt4lN@CAT*sf~aa1Lt$IyE6vg_#N(f=J2-l^6VI8UpmQS@r%A?Nqk88<Kv@Y
+zNfG;K#N&{Te_Sowr1Wz7Mbm3#n~2<IwX`Jej=x}8ol<{pVz0`<H>-W_5;CSNo+Pb$
+z4#N4KZ`RM!!t}#)O7l}au+wuu_G{TMioIew`!j=o;92pc;5Xbt2x(f762+lB{GwE_
+zbobrpu9F@A<{3L(IHa~~c)5on4NF`hTi(Q8ix0kqq9Ga;psjnp*n2Ee>}%yW*)0WV
+zMRR+l6m0`aJ!!R_^#X3%<cX;~YL=SN(zC_QsZ%j6JB%k0S?6GaeL1Y}-8Z+F{dQa0
+z9()J-_-8S0tKNZi<y-1ErM-WvH?*R2-iqDVdrz{Q3T3jScQE==mpdMvTRp#c<$K7S
+zMfX!3ZoVE$#RIOp!?Awy0Sh|W1l^Xs#@o$}Ru`S0i_6}k3RkcO-%^jcyZ&k@<8$Ba
+z(&O)G#~{nC(eR*lshHc4gXiBgjGaDSygM9=Un9mNdUwY@<!Qe1tbYXtE_;<p#OV}e
+zs4ZzPZf;q8T!HU)0O!bs@E81H<JP2A{J^bq`68U29+94+q&1uLWN~v;6OWs;hHAC=
+z-JiZl3pC5ZE%mEMn_e1!slGJt`V4}1XWnq}{9tvt-i-%Qciy{neCn`289zAXO^06Q
+z!Tzk~G{&_unG_(Tcu`j_UGAh~<G$O$KK}ZSMEug};9Tct`{NP&K`)-hF9xeUi@M}7
+z*2)jH)RTfQ0NhQ76(4MP@A*ne0QiAW+Y?SZ000bt;0pjS0D><700022!8bt+y%_=6
+R#N7Y@002ovPDHLkV1fbkl=A=p
+
+literal 0
+HcmV?d00001
+
+diff --git a/common/tests/loadwin/ref/STE-mono-regular.png b/common/tests/loadwin/ref/STE-mono-regular.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..8b7d2908207d13b2743840dee42f52af658f9e8d
+GIT binary patch
+literal 2029
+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
+TU}C!Y#sSAOQ2RHwfw;c`lV<o@
+
+literal 0
+HcmV?d00001
+
+diff --git a/common/tests/loadwin/ref/STE-mono-small.png b/common/tests/loadwin/ref/STE-mono-small.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..994046db076125f0061ba0ac5b83e23b4a6da5a8
+GIT binary patch
+literal 1022
+zcmV<a0|ESrP)<h;3K|Lk000e1NJLTq00BY(001lq0ssI2pGGEC000BUNkl<Zc%1E=
+z(U#*N2!?gfy#Fh^7jv3*RTK~tNdNDGGo=Z!p#IS|lM(>n1r#~;xv;RX589Mcu3zxU
+zS$QG=z?PizpUv}OnHK2qP`dy&jYPHSdDH<=<9(K?RtH3Nz64T@>mD%a4KC)PAePCd
+zbiYseJ=89MP2E7vIhRuEN&VN;Cl~YmK6NJdvx>TWA*33oZYzvBAC_qq<cgt_8CewP
+zdfCUPu50C|8V|d+X{5%f65;FR@R(&8z??dh{oge=_=n@_-?tk7zblGQ1xe^d+vNF9
+z^)kOM=Aj@~M=51k1<HRkPWd2>-@nDbu7}zMunB7XD04NN|4l`!-xbA~mwuwg{C4s`
+z3t&R3F?OoWEt7s+?TEP{w$0#wE)TT}U=wz#ABCe@96$B0NG&gC?$mhaZ+`oMf;?2?
+z;Yx-&AC_rj;b)k6s9gY?@GGuInX6XK&f1t6r*Zb`I*-FYzV`z)V>M3I2IG83(ZxIz
+z#7eR1+)W&HSm}w>@zOXRY8SvNGJBnjc@%)hA=Q|FJ}lD$9Uf}u-vR)_gL`8DVzYZw
+z4FK=}hA{x)!7v6OJU>r2fJ@vRIcz=fdA7=ND-~uKr<hreJNrCH{iAM?-MMJ!O0kA<
+z{R!uftr_~MmNYf9@;Kqj2K9r=<|mEKLoB*$HNiJgx2K8V<hxT*|Lo7Yr-QB6#={)-
+zPAZ`~KSlHKjiJXacec<;HcIsmr1<s((*F4ri(%a80RQ19D}Udf7pw8S(+u-(GV8la
+zLUN|Yzlc(F|4`?yjh$4wUkh1zoI^d~aIVK}E{+<f=;mLyHkN<HTRF6Z`9=AKQ(wG$
+z2E&WhSkV#BC7*vYc|s5UsB!tgPc?H9Y72K5=MVhjP5cd~*T$UgtMhCk&A&7__1171
+zHN3s2j#uDkZEQ}dFbpeJ<7WQ5;qI=v`cXCJEdF(#<>!(fc|wXgp^i={*CiD8bbFFk
+zibV(L;0|MHUy;t%%=o9(*e#R%+$q%er0acZT(|H<v4Z^=^Tli9hIyrJrFe2nMco7*
+z&6_JVo}`*Hf!3!tgW0f=!G`hIs&RBgd48W7UmR*G_X{VhEi0+NKkSui-0NY}uqHqC
+zyH<jHDH|mk95LzJshBAJsBs;ca|cA#@w8ej)R@}5Iqjdfr|-o39-r)Qo>^U2=TEDh
+z?Mbv(s_}(wo3nYuL&UxN4UyhM468QZt~=SB1wkv7a}M)_Q_vKH2F~3UkP>DXgNR^Q
+s-b1jRY5+hFhA{x)!7v5@005rmFDe=z5y;u`;Q#;t07*qoM6N<$g2}J_1poj5
+
+literal 0
+HcmV?d00001
+
+diff --git a/common/tests/loadwin/run.py b/common/tests/loadwin/run.py
+new file mode 100755
+index 00000000..6b8fd938
+--- /dev/null
++++ b/common/tests/loadwin/run.py
+@@ -0,0 +1,61 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: GPL-2.0-or-later
++# Copyright (C) 2026 AERA | Erez Yaary
++"""The Performance window (ui/loadwin.c) on the Atari against EPlay's own:
++LWTEST.PRG (make prg) with EPlay's rows and fixed figures, on each machine
++in the regular and the small view; the window, cut from the screen by the
++place it says it opened at, compared pixel for pixel with ref/MACHINE-VIEW.png,
++EPlay 1.70's own loadwin.c shot with the same figures (the references are
++EPlay's shots, made once; nothing of EPlay runs here). Exit 1 when one
++differs by a pixel.
++
++    run.py WORK [MACHINE...]       (Falcon-4:256 STE:mono unless given)
++"""
++import os
++import re
++import sys
++import time
++
++from PIL import Image, ImageChops
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++sys.path.insert(0, os.path.join(HERE, "..", "speed"))
++import speed  # noqa: E402
++
++work = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "build", "work"))
++machines = sys.argv[2:] or ["Falcon-4:256", "STE:mono"]
++failed = 0
++
++
++def shoot(machine, view):
++    w = os.path.join(work, "%s-%s" % (machine.replace(":", "-"), view))
++    r = speed.Rig(w, machine, display=os.environ.get("RIG_DISPLAY", ":94"))
++    r.put(os.path.join(HERE, "build", "LWTEST.PRG"))
++    if view == "small":
++        r.write("SMALL", "small view\n")
++    try:
++        r.start("C:\\LWTEST.PRG", ready="LWTEST ready", boot=120)
++        g = dict(l.split("=") for l in r.xdo("getwindowgeometry", "--shell", r.win()).split())
++        r.xdo("mousemove", str(int(g["X"]) + int(g["WIDTH"]) - 3), str(int(g["Y"]) + int(g["HEIGHT"]) - 3))
++        time.sleep(4)
++        shot = r.shot("window")
++        m = re.findall(r"LWTEST window (\d+) (\d+) (\d+) (\d+)", r.console())
++    finally:
++        r.stop()
++    x, y, ww, hh = (int(v) for v in m[-1])
++    return Image.open(shot).convert("RGB").crop((x, y, x + ww, y + hh))
++
++
++for machine in machines:
++    for view in ("regular", "small"):
++        got = shoot(machine, view)
++        ref = os.path.join(HERE, "ref", "%s-%s.png" % (machine.replace(":", "-"), view))
++        want = Image.open(ref).convert("RGB")
++        same = got.size == want.size and ImageChops.difference(got, want).getbbox() is None
++        print(("ok   " if same else "FAIL ") + "%s, the %s view: EPlay's window, pixel for pixel %s" % (
++            machine, view, "" if same else "(%s against %s)" % (got.size, want.size)), flush=True)
++        failed += not same
++        if not same:
++            got.save(os.path.join(work, "%s-%s-got.png" % (machine.replace(":", "-"), view)))
++print("loadwin on the Atari: %s" % ("all passed" if not failed else "%d FAILED" % failed))
++sys.exit(1 if failed else 0)
+diff --git a/common/tests/loadwin/stub/tos.h b/common/tests/loadwin/stub/tos.h
+new file mode 100644
+index 00000000..fda13ce6
+--- /dev/null
++++ b/common/tests/loadwin/stub/tos.h
+@@ -0,0 +1,8 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/* the host test's stand-in for tos.h: what loadwin.c calls of it */
++#ifndef STUB_TOS_H
++#define STUB_TOS_H
++unsigned long tos_hz200(void);
++void nf_debug(const char *s);
++#endif
+diff --git a/common/tests/loadwin/stub/ui.h b/common/tests/loadwin/stub/ui.h
+new file mode 100644
+index 00000000..b5e8426e
+--- /dev/null
++++ b/common/tests/loadwin/stub/ui.h
+@@ -0,0 +1,13 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/* the host test's stand-in for an app's ui.h: what gemui.h asks of it */
++#ifndef STUB_UI_H
++#define STUB_UI_H
++typedef struct {
++	short x, y, w, h;
++} GRECT;
++#define TX_BOLD 1
++#define TX_INVERSE 2
++#define TX_LTR 4
++#define TX_DIM 8
++#endif
+diff --git a/common/tests/loadwin/test_loadwin.c b/common/tests/loadwin/test_loadwin.c
+new file mode 100644
+index 00000000..5e1c3514
+--- /dev/null
++++ b/common/tests/loadwin/test_loadwin.c
+@@ -0,0 +1,304 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * test_loadwin.c - ui/loadwin.c, a player's Performance window, on the
++ * build machine against a stand-in AES, VDI and app drawing that record
++ * what it draws: the layout of EPlay's rows (a Falcon's three, an STE's
++ * two) and of EVideo's four in both views, the meters' colours by zone and
++ * a green meter's, the patterns on a mono screen, the peak held, the bar,
++ * and nothing drawn again when nothing changed. make test
++ */
++#include <stdio.h>
++#include <stdarg.h>
++#include <string.h>
++#include "gemui.h"
++#include "click.h"
++#include "loadwin.h"
++
++static int fails, checks;
++
++static void check(int ok, const char *what)
++{
++	checks++;
++	if (!ok) {
++		fails++;
++		printf("FAIL %s\n", what);
++	}
++}
++
++/* ---- the app's globals and its drawing, recorded ---- */
++
++short vdi_h = 1, cw = 8, ch = 16, scr_w = 640, scr_h = 480, desk_x = 0, desk_y = 19, desk_w = 640, desk_h = 461, planes = 4;
++short gl_wchar = 8, gl_hchar = 16;
++
++typedef struct {
++	short x, y, w, h, pen, pat;	/* pat: 0 the app's fill, else the VDI's interior*10+style */
++} FILL;
++static FILL fills[2000];
++static int n_fill, n_text;
++static short f_col, f_int, f_sty;
++static char last_text[64];
++
++static void rec(short x, short y, short w, short h, short pen, short pat)
++{
++	if (n_fill < 2000) {
++		fills[n_fill].x = x, fills[n_fill].y = y, fills[n_fill].w = w, fills[n_fill].h = h;
++		fills[n_fill].pen = pen, fills[n_fill].pat = pat;
++	}
++	n_fill++;
++}
++
++void fill(GRECT *r, short color) { rec(r->x, r->y, r->w, r->h, color, 0); }
++void frame(GRECT *r, short color) { (void)r; (void)color; }
++void hline(short x1, short x2, short y) { (void)x1; (void)x2; (void)y; }
++void line_col(short x1, short y1, short x2, short y2, short color) { (void)x1; (void)y1; (void)x2; (void)y2; (void)color; }
++void text_at(short x, short y, const char *s, long n, short cols, short flags)
++{
++	(void)x, (void)y, (void)cols, (void)flags;
++	snprintf(last_text, sizeof(last_text), "%.*s", (int)n, s);
++	n_text++;
++}
++void clip_on(GRECT *r) { (void)r; }
++void clip_off(void) {}
++void font_sys_push(void) {}
++void font_sys_pop(void) {}
++void *st_ram(long n) { (void)n; return 0; }
++int rc_intersect(const GRECT *a, GRECT *b)
++{
++	short x1 = a->x > b->x ? a->x : b->x, y1 = a->y > b->y ? a->y : b->y;
++	short x2 = a->x + a->w < b->x + b->w ? a->x + a->w : b->x + b->w;
++	short y2 = a->y + a->h < b->y + b->h ? a->y + a->h : b->y + b->h;
++	b->x = x1, b->y = y1, b->w = (short)(x2 - x1), b->h = (short)(y2 - y1);
++	return x2 > x1 && y2 > y1;
++}
++static int n_forget;
++static void forget(void) { n_forget++; }
++
++/* ---- the VDI ---- */
++
++void vswr_mode(short h, short m) { (void)h; (void)m; }
++void vsf_color(short h, short c) { (void)h; f_col = c; }
++void vsf_interior(short h, short s) { (void)h; f_int = s; }
++void vsf_style(short h, short s) { (void)h; f_sty = s; }
++void vsf_perimeter(short h, short on) { (void)h; (void)on; }
++void vst_color(short h, short c) { (void)h; (void)c; }
++void vst_effects(short h, short fx) { (void)h; (void)fx; }
++void vst_height(short h, short height, short *a, short *b) { (void)h; (void)height; *a = *b = 0; }
++void vr_recfl(short h, const short *p)
++{
++	(void)h;
++	rec(p[0], p[1], (short)(p[2] - p[0] + 1), (short)(p[3] - p[1] + 1), f_col, (short)(f_int * 10 + (f_int == 2 ? f_sty : 0)));
++}
++void text_n(short h, short x, short y, const char *s, long n)
++{
++	(void)h, (void)x, (void)y;
++	snprintf(last_text, sizeof(last_text), "%.*s", (int)n, s);
++	n_text++;
++}
++
++/* ---- the AES ---- */
++
++static GRECT win;		/* the window's work area: wind_calc and wind_open give it */
++static short win_w, win_h, opened;
++short wind_create(short kind, short x, short y, short w, short h) { (void)kind, (void)x, (void)y, (void)w, (void)h; return 3; }
++short wind_open(short wh, short x, short y, short w, short h) { (void)wh; win.x = x, win.y = y, win.w = w, win.h = h; opened = 1; return 1; }
++short wind_close(short wh) { (void)wh; opened = 0; return 1; }
++short wind_delete(short wh) { (void)wh; return 1; }
++short wind_calc(short type, short kind, short x, short y, short w, short h, short *ox, short *oy, short *ow, short *oh)
++{
++	(void)type, (void)kind;
++	*ox = x, *oy = y, *ow = w, *oh = h;	/* (no border: the work area is the window) */
++	win_w = w, win_h = h;
++	return 1;
++}
++short wind_x8(short kind, short x, short y, short w, short h) { (void)kind, (void)y, (void)w, (void)h; return x; }
++short wind_set(short wh, short what, short a, short b, short c, short d)
++{
++	(void)wh;
++	if (what == WF_CURRXYWH)
++		win.x = a, win.y = b, win.w = c, win.h = d;
++	return 1;
++}
++short wind_set_str(short wh, short what, const char *s) { (void)wh, (void)what, (void)s; return 1; }
++static int rect_done;
++short wind_get(short wh, short what, short *a, short *b, short *c, short *d)
++{
++	(void)wh;
++	if (what == WF_NEXTXYWH && rect_done) {
++		*a = *b = *c = *d = 0;
++		return 1;
++	}
++	rect_done = what == WF_FIRSTXYWH;
++	*a = win.x, *b = win.y, *c = win.w, *d = win.h;
++	return 1;
++}
++short wind_update(short m) { (void)m; return 1; }
++short wind_find(short x, short y) { (void)x, (void)y; return 3; }
++short graf_mouse(short m, void *f) { (void)m, (void)f; return 1; }
++short alert(short def, const char *fmt, ...) { (void)def, (void)fmt; return 1; }
++void nf_debug(const char *s) { (void)s; }
++unsigned long tos_hz200(void)
++{ static unsigned long t; return t += 200; }
++int press_track(const GRECT *r, short x, short y, void (*idle)(void), void (*msg)(short *m), short *dx, short *dy)
++{
++	(void)r, (void)x, (void)y, (void)idle, (void)msg;
++	*dx = *dy = 0;
++	return PRESS_IN;
++}
++
++/* ---- the cases ---- */
++
++static int small_on;
++static int place(short *x, short *y) { *x = 120; *y = 230; return 1; }
++static void set_place(short x, short y, int open) { (void)x, (void)y, (void)open; }
++static int small_view(void) { return small_on; }
++static void set_small(int on) { small_on = on; }
++
++static const LW_ROW eplay_falcon[] = { { LW_METER, "68030", 0, 0, 0, 0 }, { LW_METER, "DSP", 0, 1, 0, 0 },
++				       { LW_BAR, "Music ready", "Ready", 0, 0, 0 } };
++static const LW_ROW eplay_ste[] = { { LW_METER, "68000", 0, 0, 0, 0 }, { LW_BAR, "Music ready", "Ready", 0, 0, 0 } };
++static const LW_ROW evideo[] = { { LW_METER, "68030", 0, 0, 0, 0 }, { LW_METER, "Frames", 0, 1, 1, 0 },
++				 { LW_BAR, "Video ready", "Ready", 0, 0, 0 }, { LW_BAR, "Kept", 0, 0, 0, 1 } };
++
++static LW_DEF def_of(const LW_ROW *rows, int n, short lab)
++{
++	LW_DEF d;
++	memset(&d, 0, sizeof(d));
++	d.rows = rows, d.nrows = n, d.lab_cols = lab, d.forget = forget;
++	d.place = place, d.set_place = set_place, d.small_view = small_view, d.set_small_view = set_small;
++	return d;
++}
++
++/* the fills of one pen and pattern, n_from on, at y (-1: any) */
++static int count(int from, short pen, short pat, short y)
++{
++	int i, n = 0;
++	for (i = from; i < n_fill && i < 2000; i++)
++		if (fills[i].pen == pen && fills[i].pat == pat && (y < 0 || fills[i].y == y))
++			n++;
++	return n;
++}
++
++static void test_layout(void)
++{
++	LW_DEF d;
++	small_on = 0;
++	planes = 4;
++	/* EPlay on a Falcon, as its loadwin.c laid it out: 23 columns of
++	   label, 25 segments of 8, the figure 7 columns; rows 12, 47 (the
++	   DSP's two lines), 89; the footer at 126 */
++	d = def_of(eplay_falcon, 3, 23);
++	lw_open(&d);
++	check(win_w == 472 && win_h == 146, "EPlay on a Falcon: the window 472 x 146");
++	lw_close();
++	d = def_of(eplay_ste, 2, 13);
++	lw_open(&d);
++	check(win_w == 392 && win_h == 104, "EPlay on an STE: the window 392 x 104");
++	lw_close();
++	small_on = 1;
++	d = def_of(eplay_falcon, 3, 23);
++	lw_open(&d);
++	check(win_w == 466 && win_h == 24, "EPlay on a Falcon, the small view: 466 x 24");
++	lw_close();
++	small_on = 0;
++	d = def_of(evideo, 4, 13);
++	lw_open(&d);
++	check(win_w == 392 && win_h == 181, "EVideo's four rows: the window 392 x 181");
++	lw_close();
++	small_on = 1;
++	d = def_of(evideo, 4, 13);
++	lw_open(&d);
++	check(win_w == 490 && win_h == 24, "EVideo's small view, Kept left out: 490 x 24");
++	lw_close();
++	small_on = 0;
++}
++
++static void test_meters(void)
++{
++	LW_DEF d = def_of(evideo, 4, 13);
++	int from;
++	short y0, y1;
++	planes = 4;
++	lw_open(&d);
++	y0 = (short)(win.y + 12 + 1);		/* the CPU's segments' top */
++	y1 = (short)(win.y + 12 + 25 + 10 + 1);	/* the frames' (the row with a second line: 2 ch high) */
++	from = n_fill;
++	lw_meter(0, 100, 0, 0);
++	check(count(from, 3, 0, y0) == 15 && count(from, 6, 0, y0) == 6 && count(from, 2, 0, y0) == 4,
++	      "a full meter: 15 green, 6 yellow, 4 red");
++	check(!strcmp(last_text, "100 %"), "its figure: \"100 %\"");
++	from = n_fill;
++	lw_meter(1, 100, "12.5/s", "12.5");
++	check(count(from, 3, 0, y1) == 25 && count(from, 2, 0, y1) == 0, "a green meter (more is better): 25 green, no red");
++	check(!strcmp(last_text, "12.5/s"), "a figure the app gives: \"12.5/s\"");
++	from = n_fill;
++	lw_meter(0, 100, 0, 0);
++	check(n_fill == from, "the same figures again: nothing drawn");
++	from = n_fill;
++	lw_meter(0, 40, 0, 0);
++	/* 40 %: 10 lit; the most of the last 10 s, 100 %, held on the 25th:
++	   the 11th to the 24th go grey */
++	check(count(from, 9, 0, y0) == 14, "40 % after 100 %: 14 segments go grey, the 25th held");
++	from = n_fill;
++	lw_bar(2, 2400, 5000, "2.4 s", "2.4s", "5 s");
++	check(count(from, 5, 0, -1) == 1, "the bar: one cyan fill");
++	{
++		int i, w = -1;
++		for (i = from; i < n_fill; i++)
++			if (fills[i].pen == 5)
++				w = fills[i].w;
++		check(w == 2400 * 200 / 5000, "the bar: 2.4 s of 5 s is 96 pixels");
++	}
++	lw_close();
++}
++
++static void test_mono(void)
++{
++	LW_DEF d = def_of(eplay_ste, 2, 13);
++	int from;
++	short y0;
++	planes = 1;
++	lw_open(&d);
++	y0 = (short)(win.y + 12 + 1);
++	from = n_fill;
++	lw_meter(0, 100, 0, 0);
++	/* lit: half (interior 2 style 4), three quarters (style 6), solid (interior 1) */
++	check(count(from, 1, 24, y0) == 15 && count(from, 1, 26, y0) == 6 && count(from, 1, 10, y0) == 4,
++	      "mono: 15 half, 6 three quarters, 4 solid");
++	from = n_fill;
++	lw_meter(0, 0, 0, 0);
++	/* (0 % after 100 %: 24 unlit, white with a dot each; the 25th held lit, solid) */
++	check(count(from, 0, 0, y0) == 24 && count(from, 1, 0, -1) == 24 && count(from, 1, 10, y0) == 1,
++	      "mono, unlit: white with a dot each, the most held lit");
++	from = n_fill;
++	lw_bar(1, 1000, 2000, "1.0 s", "1.0s", "2 s");
++	check(count(from, 1, 26, -1) == 1, "mono: the bar three quarters");
++	lw_close();
++	planes = 4;
++}
++
++static void test_small(void)
++{
++	LW_DEF d = def_of(evideo, 4, 13);
++	AEVENT ev;
++	small_on = 0;
++	lw_open(&d);
++	check(!lw_small(), "opened in the regular view");
++	memset(&ev, 0, sizeof(ev));
++	ev.mx = (short)(win.x + 10), ev.my = (short)(win.y + 10), ev.mbutton = 1;
++	check(lw_button(&ev, 0, 0) && lw_small() && small_on, "a click: the small view, and the INF told");
++	check(win.w == 490 && win.h == 24, "the small view's size");
++	lw_button(&ev, 0, 0);
++	check(!lw_small() && !small_on && win.w == 392, "a click again: the regular view");
++	lw_close();
++}
++
++int main(void)
++{
++	test_layout();
++	test_meters();
++	test_mono();
++	test_small();
++	printf("%s: %d of %d checks\n", fails ? "FAILED" : "ok", checks - fails, checks);
++	return fails ? 1 : 0;
++}
+diff --git a/common/ui/loadwin.c b/common/ui/loadwin.c
+new file mode 100644
+index 00000000..b6007971
+--- /dev/null
++++ b/common/ui/loadwin.c
+@@ -0,0 +1,810 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * loadwin.c - a player's Performance window (loadwin.h): EPlay's loadwin.c
++ * (3 Dec 2026 as the Load window, named again 4 Dec 2026), its rows the
++ * app's, for EVideo's as for EPlay's (decided 6 Dec 2026). The drawing is
++ * EPlay's, call for call, so EPlay's window stays as it was, pixel for
++ * pixel: the meters of 25 segments (8 pixels each), the most of the last
++ * 10 s held lit; a bar in cyan on its scale; one line a row (two with a
++ * meter's grey second line); the grey footer under a grey rule; the small
++ * view side by side, meters of 10 segments 6 pixels wide, bars 40. The
++ * look once a second; only the segments, figures and lines that changed
++ * are drawn again. Fewer than 16 colours give patterns: half, three
++ * quarters, solid; an unlit segment white with a dot.
++ */
++#include <stdio.h>
++#include <string.h>
++#include "tos.h"
++#include "gemui.h"
++#include "text.h"
++#include "click.h"
++#include "alert.h"
++#include "loadwin.h"
++
++#define LKIND (NAME | CLOSER | MOVER)
++#define SEGS_FULL 25
++#define SEGS_LINE 10
++#define PEAK_S 10		/* seconds the most is held */
++
++static const LW_DEF *def;
++static short lw = -1;
++static GRECT work;
++static unsigned long next_at;	/* (200 Hz: the next look) */
++
++/* a meter's state as last drawn: lit segments, the held one (-1 none),
++   its figure; and the last PEAK_S looks */
++typedef struct {
++	int lit, peak, pc, most;
++	int hist[PEAK_S], hn;
++	char fig[2][12];	/* its figure as the app gave it: regular, small ("" the default) */
++} METER;
++static METER met[LW_MAX_ROWS];
++
++/* a bar's, as last drawn */
++typedef struct {
++	long value, max;
++	int px;
++	char fig[2][12], end[12];
++} BAR;
++static BAR bar[LW_MAX_ROWS];
++
++static char sub[LW_MAX_ROWS][32], foot[64];
++static int line;		/* the small view (a click switches) */
++
++/* the layout, from the system font's cell (set at the open) */
++static short mx, lab_w, seg_w, seg_h, foot_y, win_w, win_h, row_y[LW_MAX_ROWS];
++static short segs, bar_w, tdy;	/* a meter's segments, a bar's width, the text above the meters (small view) */
++static short lab_x[LW_MAX_ROWS], met_x[LW_MAX_ROWS], fig_x[LW_MAX_ROWS], fig_c[LW_MAX_ROWS];
++
++static int colour(void)
++{
++	return planes >= 4;
++}
++
++/* the VDI's standard pens */
++#define C_WHITE 0
++#define C_BLACK 1
++#define C_RED 2
++#define C_GREEN 3
++#define C_CYAN 5
++#define C_YELLOW 6
++#define C_DGREY 9
++
++static void forget(void)
++{
++	if (def && def->forget)
++		def->forget();
++}
++
++static int zone(int k)
++{
++	int pc = (k + 1) * 100 / segs;
++	return pc <= 60 ? 0 : pc <= 84 ? 1 : 2;
++}
++
++/* the row drawn in the view shown */
++static int shown(int row)
++{
++	return !line || !def->rows[row].no_small;
++}
++
++static const char *label_of(int row)
++{
++	const LW_ROW *r = &def->rows[row];
++	return line && r->small ? r->small : r->label;
++}
++
++/* the second lines (a meter's, the footer): the dark grey pen where there
++   is one, not the VDI's light effect (a proper grey, not greyed out);
++   black on a mono or four-colour screen */
++static void grey_text(short x, short y, const char *s, short cols)
++{
++	long n = (long)strlen(s);
++	short a, b;
++	if (n > cols)
++		n = cols;
++	if (n <= 0)
++		return;
++	if (!colour()) {
++		text_at(x, y, s, n, cols, 0);
++		return;
++	}
++	font_sys_push();
++	vst_height(vdi_h, ch >= 16 ? 13 : 6, &a, &b);	/* (the window's height: after a scale's small figures) */
++	vswr_mode(vdi_h, 2);
++	vst_effects(vdi_h, 0);
++	vst_color(vdi_h, C_DGREY);
++	text_n(vdi_h, x, y, s, n);
++	forget();
++}
++
++/* a scale's figures, in the system font's small size (height 4, as the
++   badges'), then the window's height again */
++static void small_text(short x, short y, const char *s, short cols)
++{
++	long n = (long)strlen(s);
++	short a, b;
++	if (n > cols)
++		n = cols;
++	if (n <= 0)
++		return;
++	if (!(cw & 7))
++		x = (short)((x + 3) & ~7);	/* (text on a byte, as text_at puts it) */
++	font_sys_push();
++	vswr_mode(vdi_h, 2);
++	vst_height(vdi_h, 4, &a, &b);
++	vst_color(vdi_h, C_BLACK);
++	vst_effects(vdi_h, 0);
++	text_n(vdi_h, x, y, s, n);
++	vst_height(vdi_h, ch >= 16 ? 13 : 6, &a, &b);
++	forget();
++}
++
++static void pat_fill(GRECT *r, int density)
++{
++	/* (two colours or four: half, three quarters, solid; the VDI's
++	   pattern fills, its attributes put back for the app after) */
++	short p[4];
++	if (r->w <= 0 || r->h <= 0)
++		return;
++	p[0] = r->x;
++	p[1] = r->y;
++	p[2] = (short)(r->x + r->w - 1);
++	p[3] = (short)(r->y + r->h - 1);
++	vswr_mode(vdi_h, 1);
++	vsf_color(vdi_h, C_BLACK);
++	vsf_perimeter(vdi_h, 0);
++	if (density >= 3)
++		vsf_interior(vdi_h, 1);
++	else {
++		vsf_interior(vdi_h, 2);
++		vsf_style(vdi_h, density == 1 ? 4 : 6);	/* (the sparser ones too near an unlit segment's dot: an STE) */
++	}
++	vr_recfl(vdi_h, p);
++	forget();
++}
++
++static short meter_y(int row)
++{
++	return (short)(work.y + row_y[row]);
++}
++
++static void seg_rect(int row, int k, GRECT *r)
++{
++	r->x = (short)(work.x + met_x[row] + k * seg_w + 1);
++	r->y = (short)(meter_y(row) + 1);
++	r->w = (short)(seg_w - 2);
++	r->h = (short)(seg_h - 2);
++}
++
++static void draw_seg(int row, int k, int on)
++{
++	GRECT r;
++	int z = def->rows[row].green ? 0 : zone(k);
++	seg_rect(row, k, &r);
++	if (colour()) {
++		static const short lit_c[3] = { C_GREEN, C_YELLOW, C_RED };
++		fill(&r, on ? lit_c[z] : C_DGREY);	/* (the darker pens too near the lit ones: Hatari's Falcon) */
++	} else if (on) {
++		pat_fill(&r, 1 + z);
++	} else {
++		fill(&r, C_WHITE);
++		r.x = (short)(r.x + r.w / 2);
++		r.y = (short)(r.y + r.h / 2);
++		r.w = r.h = 1;
++		fill(&r, C_BLACK);
++	}
++}
++
++static void meter_box(int row)
++{
++	GRECT r;
++	r.x = (short)(work.x + met_x[row] - 1);
++	r.y = (short)(meter_y(row) - 1);
++	r.w = (short)(segs * seg_w + 2);
++	r.h = (short)(seg_h + 2);
++	frame(&r, C_BLACK);
++	r.x++;
++	r.y++;
++	r.w = (short)(r.w - 2);
++	r.h = (short)(r.h - 2);
++	fill(&r, colour() ? C_BLACK : C_WHITE);
++}
++
++static void scale(int row, int pc_marks)
++{
++	short y = (short)(meter_y(row) + seg_h + 1), x0 = (short)(work.x + met_x[row]), w = (short)(segs * seg_w);
++	int t;
++	for (t = 0; t <= 4; t++) {
++		short x = (short)(x0 + t * w / 4 - (t == 4));
++		line_col(x, y, x, (short)(y + 2), C_BLACK);
++	}
++	if (pc_marks) {
++		small_text(x0, (short)(y + 3), "0", 1);
++		small_text((short)(x0 + w / 2 - 6), (short)(y + 3), "50", 2);
++		small_text((short)(x0 + w - 18), (short)(y + 3), "100", 3);
++	}
++}
++
++static void figure(int row)
++{
++	const METER *m = &met[row];
++	char b[16];
++	GRECT r;
++	r.x = (short)(work.x + fig_x[row]);
++	r.y = (short)(meter_y(row) - tdy);
++	r.w = (short)(fig_c[row] * cw);
++	r.h = ch;
++	fill(&r, C_WHITE);
++	if (m->pc < 0) {
++		text_at(r.x, r.y, "  -", 3, 3, TX_BOLD);
++		return;
++	}
++	if (m->fig[line][0])
++		snprintf(b, sizeof(b), "%s", m->fig[line]);
++	else
++		snprintf(b, sizeof(b), line ? "%3d%%" : "%3d %%", m->pc);
++	text_at(r.x, r.y, b, (long)strlen(b), fig_c[row], TX_BOLD);
++}
++
++static void label(int row)
++{
++	const char *l = label_of(row);
++	int has_sub = def->rows[row].kind == LW_METER && def->rows[row].sub;
++	GRECT r;
++	r.x = (short)(work.x + lab_x[row]);
++	r.y = (short)(meter_y(row) - tdy);
++	r.w = (short)(line ? (short)strlen(l) * cw : lab_w - cw);
++	r.h = (short)(has_sub && !line ? 2 * ch : ch);
++	fill(&r, C_WHITE);
++	text_at(r.x, r.y, l, (long)strlen(l), (short)(r.w / cw), TX_BOLD);
++	if (has_sub && !line)
++		grey_text(r.x, (short)(r.y + ch), sub[row], (short)(r.w / cw));
++}
++
++static void bar_draw(int row)
++{
++	BAR *b = &bar[row];
++	GRECT r;
++	short w = bar_w;
++	int px = b->max > 0 && b->value > 0 ? (int)((b->value > b->max ? b->max : b->value) * w / b->max) : 0;
++	r.x = (short)(work.x + met_x[row] - 1);
++	r.y = (short)(meter_y(row) - 1);
++	r.w = (short)(w + 2);
++	r.h = (short)(seg_h + 2);
++	frame(&r, C_BLACK);
++	r.x++;
++	r.y++;
++	r.h = (short)(seg_h);
++	r.w = (short)px;
++	if (colour())
++		fill(&r, C_CYAN);
++	else
++		pat_fill(&r, 2);
++	r.x = (short)(r.x + px);
++	r.w = (short)(w - px);
++	fill(&r, C_WHITE);
++	b->px = px;
++}
++
++static void bar_text(int row)
++{
++	const BAR *b = &bar[row];
++	GRECT r;
++	r.x = (short)(work.x + fig_x[row]);
++	r.y = (short)(meter_y(row) - tdy);
++	r.w = (short)(fig_c[row] * cw);
++	r.h = ch;
++	fill(&r, C_WHITE);
++	{
++		const char *f = b->value < 0 ? "  -" : b->fig[line];
++		text_at(r.x, r.y, f, (long)strlen(f), fig_c[row], TX_BOLD);
++	}
++	if (b->max > 0 && b->end[0] && !line) {
++		short y = (short)(meter_y(row) + seg_h + 4), x0 = (short)(work.x + met_x[row]);
++		GRECT s;
++		s.x = (short)(x0 + bar_w - 6 * 6);
++		s.y = y;
++		s.w = 6 * 6;
++		s.h = 8;
++		fill(&s, C_WHITE);
++		small_text((short)(x0 + bar_w - 6 * (short)strlen(b->end)), y, b->end, 6);
++		small_text(x0, y, "0", 1);
++	}
++}
++
++static void footer(void)
++{
++	GRECT r;
++	r.x = (short)(work.x + 1);
++	r.y = (short)(work.y + foot_y);
++	r.w = (short)(work.w - 2);
++	r.h = ch;
++	fill(&r, C_WHITE);
++	grey_text((short)(work.x + mx), r.y, foot, (short)((work.w - 2 * mx) / cw));
++}
++
++/* everything, within the clip */
++static void draw_all(void)
++{
++	int row, k;
++	fill(&work, C_WHITE);
++	for (row = 0; row < def->nrows; row++) {
++		if (!shown(row))
++			continue;
++		label(row);
++		if (def->rows[row].kind == LW_METER) {
++			meter_box(row);
++			for (k = 0; k < segs; k++)
++				draw_seg(row, k, k < met[row].lit || k == met[row].peak);
++			if (!line)
++				scale(row, 1);
++			figure(row);
++		} else {
++			bar_draw(row);
++			bar_text(row);
++		}
++	}
++	if (line)
++		return;
++	for (row = 0; row < def->nrows; row++)
++		if (def->rows[row].kind == LW_BAR)
++			scale(row, 0);
++	line_col((short)(work.x + 1), (short)(work.y + foot_y - 4), (short)(work.x + work.w - 2), (short)(work.y + foot_y - 4),
++		 C_DGREY);
++	footer();
++}
++
++/* b cut to a: 0 when nothing is left (the AES's rc_intersect, kept here:
++   gemui.h doesn't ask it of the app) */
++static int cut(const GRECT *a, GRECT *b)
++{
++	short x1 = a->x > b->x ? a->x : b->x, y1 = a->y > b->y ? a->y : b->y;
++	short x2 = a->x + a->w < b->x + b->w ? (short)(a->x + a->w) : (short)(b->x + b->w);
++	short y2 = a->y + a->h < b->y + b->h ? (short)(a->y + a->h) : (short)(b->y + b->h);
++	b->x = x1;
++	b->y = y1;
++	b->w = (short)(x2 - x1);
++	b->h = (short)(y2 - y1);
++	return x2 > x1 && y2 > y1;
++}
++
++/* the drawing fn once for each of the window's rectangles over area */
++static void each(const GRECT *area, void (*fn)(void *), void *arg)
++{
++	GRECT r;
++	if (lw <= 0)
++		return;
++	wind_update(BEG_UPDATE);
++	graf_mouse(M_OFF, 0);
++	forget();
++	wind_get(lw, WF_FIRSTXYWH, &r.x, &r.y, &r.w, &r.h);
++	while (r.w && r.h) {
++		GRECT c = r;
++		if (cut(area, &c) && cut(&work, &c)) {
++			clip_on(&c);
++			fn(arg);
++		}
++		wind_get(lw, WF_NEXTXYWH, &r.x, &r.y, &r.w, &r.h);
++	}
++	clip_off();
++	forget();
++	graf_mouse(M_ON, 0);
++	wind_update(END_UPDATE);
++}
++
++static void draw_all_fn(void *a)
++{
++	(void)a;
++	draw_all();
++}
++
++/* a meter's changes: the segments that differ, its figure */
++typedef struct {
++	int row, lo, hi, opk, npk;
++} SEGCHG;
++
++static void seg_fn(void *a)
++{
++	const SEGCHG *c = a;
++	const METER *m = &met[c->row];
++	int k;
++	for (k = c->lo; k < c->hi; k++)
++		draw_seg(c->row, k, k < m->lit || k == m->peak);
++	if (c->opk >= 0 && (c->opk < c->lo || c->opk >= c->hi))
++		draw_seg(c->row, c->opk, c->opk < m->lit || c->opk == m->peak);
++	if (c->npk >= 0 && (c->npk < c->lo || c->npk >= c->hi))
++		draw_seg(c->row, c->npk, 1);
++	figure(c->row);
++}
++
++/* its segments lit and held, from its figure and its most */
++static void meter_segs(METER *m)
++{
++	int pc = m->pc, lit, pk;
++	lit = pc > 0 ? (pc * segs + 50) / 100 : 0;
++	if (pc > 0 && !lit)
++		lit = 1;		/* (some load: a segment) */
++	pk = pc >= 0 && m->most > pc ? (m->most * segs + 50) / 100 - 1 : -1;
++	if (pk >= segs)
++		pk = segs - 1;
++	if (pk >= 0 && pk < lit)
++		pk = -1;
++	m->lit = lit;
++	m->peak = pk;
++}
++
++void lw_meter(int row, int pc, const char *figure_text, const char *small_figure)
++{
++	METER *m;
++	int lit, pk, i, most = 0, olit, opk, opc, omost, figs;
++	if (row < 0 || !def || row >= def->nrows)
++		return;
++	m = &met[row];
++	olit = m->lit, opk = m->peak, opc = m->pc, omost = m->most;
++	figs = strcmp(m->fig[0], figure_text ? figure_text : "") || strcmp(m->fig[1], small_figure ? small_figure : "");
++	snprintf(m->fig[0], sizeof(m->fig[0]), "%s", figure_text ? figure_text : "");
++	snprintf(m->fig[1], sizeof(m->fig[1]), "%s", small_figure ? small_figure : "");
++	if (pc >= 0) {
++		m->hist[m->hn++ % PEAK_S] = pc;
++		for (i = 0; i < PEAK_S && i < m->hn; i++)
++			if (m->hist[i] > most)
++				most = m->hist[i];
++	} else
++		m->hn = 0;
++	m->pc = pc;
++	m->most = most;
++	meter_segs(m);
++	lit = m->lit;
++	pk = m->peak;
++	if (lw > 0 && shown(row) && (lit != olit || pk != opk || pc != opc || most != omost || figs)) {
++		SEGCHG c;
++		GRECT a;
++		c.row = row;
++		c.lo = olit < lit ? olit : lit;
++		c.hi = olit < lit ? lit : olit;
++		c.opk = opk;
++		c.npk = pk;
++		a.x = work.x;
++		a.y = (short)(meter_y(row) - tdy);
++		a.w = work.w;
++		a.h = (short)((ch > seg_h ? ch : seg_h) + tdy);	/* (the figure's line too: ch 16, seg_h 14) */
++		each(&a, seg_fn, &c);
++	}
++}
++
++static void bar_fn(void *a)
++{
++	int row = (int)(long)a;
++	bar_draw(row);
++	bar_text(row);
++}
++
++void lw_bar(int row, long value, long max, const char *figure_text, const char *small_figure, const char *scale_end)
++{
++	BAR *b;
++	int changed;
++	if (row < 0 || !def || row >= def->nrows)
++		return;
++	b = &bar[row];
++	changed = value != b->value || max != b->max || strcmp(b->fig[0], figure_text ? figure_text : "") ||
++		  strcmp(b->fig[1], small_figure ? small_figure : "") || strcmp(b->end, scale_end ? scale_end : "");
++	b->value = value;
++	b->max = max;
++	snprintf(b->fig[0], sizeof(b->fig[0]), "%s", figure_text ? figure_text : "");
++	snprintf(b->fig[1], sizeof(b->fig[1]), "%s", small_figure ? small_figure : "");
++	snprintf(b->end, sizeof(b->end), "%s", scale_end ? scale_end : "");
++	if (lw > 0 && shown(row) && changed) {
++		GRECT a;
++		a.x = work.x;
++		a.y = (short)(meter_y(row) - 1 - tdy);
++		a.w = work.w;
++		a.h = (short)(seg_h + 12 + tdy);	/* (the bar and its scale's figures; small view, its figure) */
++		each(&a, bar_fn, (void *)(long)row);
++	}
++}
++
++static void sub_fn(void *a)
++{
++	label((int)(long)a);
++}
++
++void lw_sub(int row, const char *text)
++{
++	if (row < 0 || !def || row >= def->nrows || !strcmp(sub[row], text ? text : ""))
++		return;
++	snprintf(sub[row], sizeof(sub[row]), "%s", text ? text : "");
++	if (lw > 0 && !line) {
++		GRECT a;
++		a.x = work.x;
++		a.y = meter_y(row);
++		a.w = lab_w;
++		a.h = (short)(2 * ch);
++		each(&a, sub_fn, (void *)(long)row);
++	}
++}
++
++static void foot_fn(void *a)
++{
++	(void)a;
++	footer();
++}
++
++void lw_foot(const char *text)
++{
++	if (!strcmp(foot, text ? text : ""))
++		return;
++	snprintf(foot, sizeof(foot), "%s", text ? text : "");
++	if (lw > 0 && !line) {
++		GRECT a;
++		a.x = work.x;
++		a.y = (short)(work.y + foot_y);
++		a.w = work.w;
++		a.h = ch;
++		each(&a, foot_fn, 0);
++	}
++}
++
++long lw_scale_ms(long seen, long cap)
++{
++	static const long steps[] = { 1000, 2000, 5000, 10000, 20000, 30000, 60000, 120000, 300000, 600000 };
++	long s = 0;
++	int i;
++	if (cap <= 0)
++		return cap;
++	for (i = 0; i < (int)(sizeof(steps) / sizeof(steps[0])); i++)
++		if (steps[i] >= seen) {
++			s = steps[i];
++			break;
++		}
++	if (!s)
++		s = (seen + 599999) / 600000 * 600000;
++	return s < cap ? s : cap;
++}
++
++static void layout(void)
++{
++	short y, r, h, x;
++	mx = cw;
++	if (line) {
++		/* side by side: the label, a meter of 10 segments 6 wide (a bar
++		   40 wide), the figure */
++		segs = SEGS_LINE;
++		seg_w = 6;
++		seg_h = ch >= 14 ? (short)(ch - 3) : 8;
++		tdy = (short)((ch - seg_h) / 2);
++		bar_w = 40;
++		x = mx;
++		for (r = 0; r < def->nrows; r++) {
++			int is_bar = def->rows[r].kind == LW_BAR;
++			const char *l = label_of(r);
++			if (def->rows[r].no_small)
++				continue;
++			row_y[r] = (short)(4 + tdy);
++			lab_x[r] = x;
++			x = (short)(x + ((short)strlen(l) + 1) * cw);
++			met_x[r] = x;
++			x = (short)(x + (is_bar ? bar_w : segs * seg_w) + 6);
++			fig_x[r] = x;
++			fig_c[r] = (short)(is_bar ? 6 : 4);	/* ("123.4s", "100%") */
++			x = (short)(x + fig_c[r] * cw + 2 * cw);
++		}
++		win_w = (short)(x - cw);
++		win_h = (short)(ch + 8);
++		foot_y = win_h;
++		return;
++	}
++	segs = SEGS_FULL;
++	tdy = 0;
++	lab_w = (short)(def->lab_cols * cw);
++	seg_w = 8;
++	seg_h = ch >= 14 ? (short)(ch - 2) : 10;
++	bar_w = (short)(segs * seg_w);
++	y = (short)(ch / 2 + 4);
++	for (r = 0; r < def->nrows; r++) {
++		/* a meter (a bar), its scale's ticks and figures under it; a
++		   meter with a second line two lines of text, the others one */
++		row_y[r] = y;
++		lab_x[r] = mx;
++		met_x[r] = (short)(mx + lab_w);
++		fig_x[r] = (short)(mx + lab_w + segs * seg_w + 2 * cw);
++		fig_c[r] = 7;		/* ("100 %", "123.4 s") */
++		h = (short)(seg_h + 11);
++		if (def->rows[r].kind == LW_METER && def->rows[r].sub && h < 2 * ch)
++			h = (short)(2 * ch);
++		y = (short)(y + h + ch / 2 + 2);
++	}
++	foot_y = (short)(y + 2);
++	win_w = (short)(fig_x[0] + fig_c[0] * cw + mx);
++	win_h = (short)(foot_y + ch + 4);
++}
++
++int lw_is_open(void)
++{
++	return lw > 0;
++}
++
++int lw_small(void)
++{
++	return line;
++}
++
++static void say_window(short x, short y, short bw, short bh)
++{
++	char l[80];
++	if (!def->nf)
++		return;
++	snprintf(l, sizeof(l), "%s window %d %d %d %d %s\n", def->nf, x, y, bw, bh, line ? "line" : "full");
++	nf_debug(l);		/* (the rigs') */
++}
++
++int lw_open(const LW_DEF *d)
++{
++	short x, y, bw, bh;
++	int r;
++	if (lw > 0) {
++		wind_set(lw, WF_TOP, 0, 0, 0, 0);
++		return 1;
++	}
++	def = d;
++	line = def->small_view ? def->small_view() : 0;
++	layout();
++	wind_calc(0, LKIND, 0, 0, win_w, win_h, &x, &y, &bw, &bh);
++	x = (short)(desk_x + (desk_w - bw) / 2);
++	y = (short)(desk_y + desk_h - bh);
++	{
++		short sx, sy;
++		if (def->place && def->place(&sx, &sy) && sx >= desk_x && sy >= desk_y && sx + bw <= desk_x + desk_w &&
++		    sy + bh <= desk_y + desk_h) {
++			x = sx;
++			y = sy;
++		}
++	}
++	lw = wind_create(LKIND, desk_x, desk_y, desk_w, desk_h);	/* (the most: the desk, for either view) */
++	if (lw <= 0) {
++		lw = -1;
++		alert(1, "[3][No window is left for the Performance|window: close one, then try again.][ OK ]");
++		return 0;
++	}
++	wind_set_str(lw, WF_NAME, " Performance ");
++	x = wind_x8(LKIND, x, y, bw, bh);
++	wind_open(lw, x, y, bw, bh);
++	wind_get(lw, WF_WORKXYWH, &work.x, &work.y, &work.w, &work.h);
++	memset(met, 0, sizeof(met));
++	memset(bar, 0, sizeof(bar));
++	for (r = 0; r < LW_MAX_ROWS; r++) {
++		met[r].pc = -1;
++		met[r].peak = -1;
++		bar[r].value = bar[r].max = -1;
++		sub[r][0] = 0;
++	}
++	foot[0] = 0;
++	if (def->watch)
++		def->watch(1);
++	next_at = 0;
++	if (def->set_place)
++		def->set_place(x, y, 1);
++	say_window(x, y, bw, bh);
++	return 1;
++}
++
++/* the other view: its place kept (inside the desk), drawn whole */
++static void set_line(int l)
++{
++	short x, y, w, h, bw, bh, d;
++	int r;
++	line = l;
++	layout();
++	for (r = 0; r < def->nrows; r++)
++		meter_segs(&met[r]);
++	wind_get(lw, WF_CURRXYWH, &x, &y, &w, &h);
++	wind_calc(0, LKIND, 0, 0, win_w, win_h, &d, &d, &bw, &bh);
++	if (x + bw > desk_x + desk_w)
++		x = (short)(desk_x + desk_w - bw);
++	if (y + bh > desk_y + desk_h)
++		y = (short)(desk_y + desk_h - bh);
++	if (x < desk_x)
++		x = desk_x;
++	if (y < desk_y)
++		y = desk_y;
++	x = wind_x8(LKIND, x, y, bw, bh);
++	wind_set(lw, WF_CURRXYWH, x, y, bw, bh);
++	wind_get(lw, WF_WORKXYWH, &work.x, &work.y, &work.w, &work.h);
++	if (def->set_place)
++		def->set_place(x, y, 1);
++	if (def->set_small_view)
++		def->set_small_view(line);
++	each(&work, draw_all_fn, 0);
++	say_window(x, y, bw, bh);
++}
++
++/* a click in it: let go over it, the other view */
++int lw_button(const AEVENT *ev, void (*idle)(void), void (*msg)(short *m))
++{
++	short dx, dy;
++	GRECT r;
++	if (lw <= 0 || wind_find(ev->mx, ev->my) != lw)
++		return 0;
++	if (!(ev->mbutton & 1) || ev->mx < work.x || ev->my < work.y || ev->mx >= work.x + work.w ||
++	    ev->my >= work.y + work.h)
++		return 1;
++	r = work;
++	if (press_track(&r, ev->mx, ev->my, idle, msg, &dx, &dy) == PRESS_IN && lw > 0)
++		set_line(!line);
++	return 1;
++}
++
++static void keep_place(int open)
++{
++	short x, y, w, h;
++	if (lw <= 0)
++		return;
++	wind_get(lw, WF_CURRXYWH, &x, &y, &w, &h);
++	if (def->set_place)
++		def->set_place(x, y, open);
++}
++
++void lw_quitting(void)
++{
++	keep_place(1);
++}
++
++void lw_close(void)
++{
++	keep_place(0);
++	if (lw > 0) {
++		wind_close(lw);
++		wind_delete(lw);
++	}
++	lw = -1;
++	if (def && def->watch)
++		def->watch(0);
++}
++
++int lw_message(short *msg)
++{
++	if (lw <= 0 || msg[3] != lw)
++		return 0;
++	switch (msg[0]) {
++	case WM_REDRAW: {
++		GRECT a;
++		a.x = msg[4];
++		a.y = msg[5];
++		a.w = msg[6];
++		a.h = msg[7];
++		each(&a, draw_all_fn, 0);
++		break;
++	}
++	case WM_TOPPED:
++		wind_set(lw, WF_TOP, 0, 0, 0, 0);
++		break;
++	case WM_BOTTOMED:
++		wind_set(lw, WF_BOTTOM, 0, 0, 0, 0);
++		break;
++	case WM_CLOSED:
++		lw_close();
++		break;
++	case WM_MOVED:
++		msg[4] = wind_x8(LKIND, msg[4], msg[5], msg[6], msg[7]);
++		wind_set(lw, WF_CURRXYWH, msg[4], msg[5], msg[6], msg[7]);
++		wind_get(lw, WF_WORKXYWH, &work.x, &work.y, &work.w, &work.h);
++		break;
++	default:
++		return 0;
++	}
++	return 1;
++}
++
++/* each turn: a look each second while the window is open */
++void lw_step(void)
++{
++	unsigned long now;
++	if (lw <= 0 || !def->look)
++		return;
++	now = tos_hz200();
++	if (next_at && (long)(now - next_at) < 0)
++		return;
++	next_at = now + 200;
++	def->look();
++}
+diff --git a/common/ui/loadwin.h b/common/ui/loadwin.h
+new file mode 100644
+index 00000000..4406c7a6
+--- /dev/null
++++ b/common/ui/loadwin.h
+@@ -0,0 +1,87 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * loadwin.h - a player's Performance window (EPlay's, 3-4 Dec 2026, its
++ * engine shared from EPlay's loadwin.c for EVideo's, decided 6 Dec 2026):
++ * rows of meters (25 segments, 4 % each, green to 60 %, yellow to 84 %, red
++ * above, the most of the last 10 s a segment held lit, the figure beside)
++ * and bars (a cyan bar on a scale the app gives), each with its label and,
++ * for a meter, a grey second line; a grey footer under them. A click in it
++ * folds it to one line, the small view (meters of 10 segments, no scales,
++ * no second lines), and back. Fewer than 16 colours give patterns in place
++ * of the colours: half, three quarters, solid. Only what changed is drawn
++ * again. Drawn with the app's own drawing (gemui.h), the small figures and
++ * the grey lines with the VDI's, as EPlay drew them.
++ *
++ * The app gives the rows and, once a second while the window is open, its
++ * figures: its look() calls lw_meter, lw_bar, lw_sub and lw_foot. The INF
++ * keeps the window's place, whether it was open and which view (the app's
++ * place callbacks: EPlay's LOADWINDOW=x,y,open,line).
++ *
++ *     static const LW_ROW rows[] = {
++ *         { LW_METER, "68030", 0, 0, 0, 0 },
++ *         { LW_METER, "Frames", 0, 1, 1, 0 },        (a second line, green to full)
++ *         { LW_BAR, "Video ready", "Ready", 0, 0, 0 },
++ *         { LW_BAR, "Kept", 0, 0, 0, 1 },            (not in the small view)
++ *     };
++ *     lw_open(&def);         View > Performance, or at the start when it was open
++ *     lw_step();             each turn: look() once a second
++ *     lw_message(msg), lw_button(&ev, idle, msg), lw_quitting(), lw_close()
++ */
++#ifndef AERA_LOADWIN_H
++#define AERA_LOADWIN_H
++
++#include "gemui.h"
++
++#define LW_MAX_ROWS 4
++
++enum { LW_METER, LW_BAR };
++
++typedef struct {
++	int kind;			/* LW_METER or LW_BAR */
++	const char *label;		/* the regular view's (the meter's row: the CPU's name, the app's) */
++	const char *small;		/* the small view's (0: label) */
++	int sub;			/* a meter's grey second line (lw_sub), the regular view's */
++	int green;			/* a meter green to full: more is better (EVideo's frames) */
++	int no_small;			/* left out of the small view (EVideo's Kept: four in a line are wider than 640) */
++} LW_ROW;
++
++typedef struct {
++	const LW_ROW *rows;
++	int nrows;			/* up to LW_MAX_ROWS */
++	short lab_cols;			/* the regular view's labels, in columns (EPlay: 23 with the DSP's line, 13 without) */
++	const char *nf;			/* the rigs' NatFeats lines' start: "EPLAY load" gives "EPLAY load window x y w h full" */
++	void (*look)(void);		/* once a second while open: lw_meter, lw_bar, lw_sub, lw_foot */
++	void (*watch)(int on);		/* the window opened (1) or closed (0): the app measures meanwhile (0: none) */
++	void (*forget)(void);		/* the app's drawing attributes not as it left them (its draw_forget) */
++	/* the INF: the place (1 when there is one), whether open, the small view */
++	int (*place)(short *x, short *y);
++	void (*set_place)(short x, short y, int open);
++	int (*small_view)(void);
++	void (*set_small_view)(int on);
++} LW_DEF;
++
++int lw_open(const LW_DEF *d);	/* opened, or topped when open: 0 when no window is left */
++void lw_close(void);
++int lw_is_open(void);
++int lw_message(short *msg);	/* 1 when the message was its own */
++void lw_step(void);		/* each turn: the look once a second */
++void lw_quitting(void);		/* its place kept, open, for the INF */
++/* 1: a click of its own (let go over it: the other view) */
++int lw_button(const AEVENT *ev, void (*idle)(void), void (*msg)(short *m));
++int lw_small(void);		/* the small view shown */
++
++/* the look's figures, for row: a meter's percent (-1: none, "-"), and its
++   figure as text (0: "n %" as EPlay's; the small view "n%"); a bar's
++   value of max (value -1: none, "-"), its figure, and its scale's end at
++   the right ("5 s"; 0: none); a meter's second line; the footer */
++void lw_meter(int row, int pc, const char *figure, const char *small_figure);
++void lw_bar(int row, long value, long max, const char *figure, const char *small_figure, const char *scale_end);
++void lw_sub(int row, const char *text);
++void lw_foot(const char *text);
++
++/* a bar's scale over a value: 1, 2, 5, 10, 20, 30 s, then minutes, at or
++   over seen and no more than cap (EPlay's music ready ahead; ms) */
++long lw_scale_ms(long seen, long cap);
++
++#endif
