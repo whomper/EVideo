@@ -97,7 +97,7 @@ def main():
     work = tempfile.mkdtemp()
     src = os.path.join(work, "clip.mkv")
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x400:rate=25:duration=3",
-                    "-f", "lavfi", "-i", "gradients=size=640x400:rate=25:duration=3:speed=0.05",
+                    "-f", "lavfi", "-i", "gradients=size=640x400:rate=25:duration=3:speed=0.05:seed=7",
                     "-filter_complex", "[0][1]blend=all_mode=average", "-c:v", "ffv1", src], check=True)
     for fmt in ("mono", "st4", "f8", "tc16"):
         for size in ((320, 200), (160, 96)):
