@@ -31,5 +31,10 @@ void prefs_set_folder(const char *dir);
 void prefs_set_log(int on);
 int prefs_window(short *x, short *y);	/* 1 when a place is kept */
 void prefs_set_window(short x, short y);
+int prefs_loadwindow(short *x, short *y);	/* the Performance window's place: 1 when kept */
+int prefs_loadwindow_open(void);	/* open at the end before */
+int prefs_loadwindow_line(void);	/* its small view */
+void prefs_set_loadwindow(short x, short y, int open);
+void prefs_set_loadwindow_line(int on);
 
 #endif

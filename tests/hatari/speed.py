@@ -95,6 +95,23 @@ try:
     r.act("Settings over the playing video", speed.DIALOG, lambda: r.key("ctrl+comma"), moving=True)
     r.act("Settings closed: the picture and the strip drawn again", speed.WINDOW, undo, job=True, moving=True)
     r.act("Playing: the frames and the strip's times (its turns)", job, lambda: time.sleep(6), moving=True)
+    # View > Performance over the playing video (decided 6 Dec 2026): opened from the menu (the View
+    # title the third, its one item; the menu bar's rows 16 high on the rig's screens), its look each
+    # second in a turn of its own, a click to its small view
+    def perf_menu():
+        """View > Performance, once more when no window came (a mouse packet lost while FAKESTNG works,
+        as play.py's --perf found)"""
+        n = len(lines())
+        r.menu(148, 27)
+        if not wait_for("EVIDEO load window", 6, n):
+            print("  View > Performance again")
+            r.menu(148, 27)
+            wait_for("EVIDEO load window", 6, n)
+    r.act("View > Performance opened over the playing video", speed.WINDOW, perf_menu, moving=True)
+    r.act("Playing, the Performance window open (its turns)", job, lambda: time.sleep(6), moving=True)
+    x, y, w, h = [int(v) for v in [l for l in lines() if l.startswith("EVIDEO load window")][-1].split()[3:7]]
+    r.act("The Performance window: a click, its small view", speed.WINDOW, lambda: r.click(x + w // 2, y + h * 2 // 3),
+          moving=True)
     rc = r.report()
 finally:
     r.stop()

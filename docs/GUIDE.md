@@ -46,7 +46,8 @@ an ST. STinG looks at the network card that often, and a video needs every byte 
 
 ## Windows and menus
 
-EVideo has one window: the picture at the top, and under it a strip of controls.
+EVideo's window holds the picture at the top, and under it a strip of controls. View > Performance
+opens a second, small one (see [[The Performance window]]).
 
 - **The info line** under the window's title says what EVideo is doing: "The Gateway is fetching
   the video...", "Playing: 0:42 of 12:14", "Paused.", "The end."
@@ -56,9 +57,29 @@ EVideo has one window: the picture at the top, and under it a strip of controls.
   the right (with the sound, 0.3).
 - **File:** Open... (^O) a video saved by EVideo; Open URL... (Shift+^O) a video's address; Save as...
   (Shift+^S) the video played, once all of it is in memory (see [[Saving a video]]); Quit (^Q).
+- **View:** Performance, the window of how EVideo keeps up.
 - **Play:** Play/Pause (Space), Stop (Clr Home), 10 s back (Left), 10 s on (Right).
 - **Options:** Settings... (^,); Write a log.
 - **Help:** EVideo help (Help), this guide; Keys...
+
+## The Performance window
+
+**View > Performance** shows how EVideo keeps up with the video, each second:
+
+- **The processor** (68000, 68030 ...): the share of its time EVideo's work takes: the video's data
+  read, kept in memory and drawn. The meter turns yellow, then red, near the top; the mark that stays
+  is the most of the last 10 seconds.
+- **Frames:** the frames shown a second, against the video's own (green to full: more is better);
+  under it the video's frames a second and how many of them came late.
+- **Video ready:** how much of the video has come ahead of the place played (the cyan bar). Through
+  the Gateway a few seconds are enough; a video all in memory has the rest of it ready.
+- **Kept:** how much of the video is kept in memory to jump back in, of its length, and the memory it
+  takes.
+- **The line at the bottom:** the picture's size and colours, and the rate the video comes at
+  ("from a file" for a saved video, "all in memory" once all of it has come).
+
+A click in the window folds it to one line (the processor, the frames and the video ready) and back.
+EVideo opens it again at the start where it was if it was open at the end, in the same view.
 
 ## Saving a video
 

@@ -33,7 +33,8 @@ static struct {
 	short wx, wy, have_window;
 	short sysfsel;			/* "Use the system file selector" (guidelines 5.12) */
 	char folder[128];		/* the folder last opened from or saved to */
-} o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0, 0, "" };
+	short lx, ly, have_lw, lw_open, lw_line;	/* the Performance window's: LOADWINDOW=x,y,open,one line (EPlay's) */
+} o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0, 0, "", 0, 0, 0, 0, 0 };
 
 static char path[200];
 static char *inf;		/* the file as read: written back with its lines changed */
@@ -106,6 +107,17 @@ void prefs_read(void)
 		o.wy = (short)atoi(strchr(v, ',') + 1);
 		o.have_window = 1;
 	}
+	if (get("LOADWINDOW", v, 32) && strchr(v, ',')) {
+		const char *c = strchr(v, ',') + 1;
+		o.lx = (short)atoi(v);
+		o.ly = (short)atoi(c);
+		o.have_lw = 1;
+		if ((c = strchr(c, ',')) != 0) {
+			o.lw_open = (short)(atoi(c + 1) == 1);
+			if ((c = strchr(c + 1, ',')) != 0)
+				o.lw_line = (short)(atoi(c + 1) == 1);
+		}
+	}
 }
 
 /* one setting's paragraph for a key the file hasn't got yet */
@@ -133,6 +145,8 @@ static const char *note(const char *key)
 		return "; Use the system file selector: 1 yes, 0 no (the family's file dialog)";
 	if (!strcmp(key, "FOLDER"))
 		return "; The folder a video was last opened from or saved to";
+	if (!strcmp(key, "LOADWINDOW"))
+		return "; The Performance window's place: x,y, 1 if it was open at the end, 1 if one line";
 	return 0;
 }
 
@@ -209,6 +223,10 @@ void prefs_flush(void)
 		snprintf(v, sizeof(v), "%d,%d", o.wx, o.wy);
 		put(&t, &n, "WINDOW", v);
 	}
+	if (o.have_lw) {
+		snprintf(v, sizeof(v), "%d,%d,%d,%d", o.lx, o.ly, o.lw_open, o.lw_line);
+		put(&t, &n, "LOADWINDOW", v);
+	}
 	if (pf_save(path, t, (long)strlen(t)) == 0) {
 		free(inf);
 		inf = t;
@@ -272,6 +290,34 @@ void prefs_set_window(short x, short y)
 {
 	if (!o.have_window || x != o.wx || y != o.wy) {
 		o.wx = x, o.wy = y, o.have_window = 1;
+		dirty = 1;
+	}
+}
+
+/* the Performance window's place, whether it was open, its view */
+int prefs_loadwindow(short *x, short *y)
+{
+	if (!o.have_lw)
+		return 0;
+	*x = o.lx, *y = o.ly;
+	return 1;
+}
+
+int prefs_loadwindow_open(void) { return o.have_lw && o.lw_open; }
+int prefs_loadwindow_line(void) { return o.lw_line; }
+
+void prefs_set_loadwindow(short x, short y, int open)
+{
+	if (!o.have_lw || x != o.lx || y != o.ly || open != o.lw_open) {
+		o.lx = x, o.ly = y, o.lw_open = (short)open, o.have_lw = 1;
+		dirty = 1;
+	}
+}
+
+void prefs_set_loadwindow_line(int on)
+{
+	if (on != o.lw_line) {
+		o.lw_line = (short)on;
 		dirty = 1;
 	}
 }

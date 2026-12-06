@@ -14,6 +14,7 @@
  */
 #include <string.h>
 #include "ui.h"
+#include "click.h"
 #include "strip.h"
 #include "player.h"
 #include "transport.h"
@@ -124,10 +125,11 @@ void strip_update(int parts)
 {
 	short wh = main_window();
 	GRECT r, a;
+	int took;
 	if (wh <= 0)
 		return;
 	area(parts, &a);
-	wind_update(BEG_UPDATE);
+	took = press_update_begin();	/* (a press tracked meanwhile: click.h) */
 	graf_mouse(M_OFF, 0);
 	wind_get(wh, WF_FIRSTXYWH, &r.x, &r.y, &r.w, &r.h);
 	while (r.w && r.h) {
@@ -137,7 +139,7 @@ void strip_update(int parts)
 		wind_get(wh, WF_NEXTXYWH, &r.x, &r.y, &r.w, &r.h);
 	}
 	graf_mouse(M_ON, 0);
-	wind_update(END_UPDATE);
+	press_update_end(took);
 }
 
 /* the button held down over a control: drawn pressed while the pointer is

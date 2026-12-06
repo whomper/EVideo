@@ -8,7 +8,7 @@ its serial bridge (common/tools/machines.py's network). EVideo starts with
 the video's address in its INF and plays it at Space; the rig reads its
 NatFeats lines and takes screenshots while it plays and after the end.
 
-    python3 tests/hatari/play.py WORK MACHINE [--rate BYTES_A_SECOND] [--secs N] [--shots]
+    python3 tests/hatari/play.py WORK MACHINE [--rate BYTES_A_SECOND] [--secs N] [--ui] [--files] [--perf]
 
 MACHINE as machines.py names it (ST:mono, Falcon-4:256, Falcon-4:16, TT:ttmed ...).
 Exit 1 when it didn't play to the end, or a frame was refused.
@@ -34,9 +34,11 @@ ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":95"))
 ap.add_argument("--nvdi", action="store_true", help="NVDI 5 too (the reference configuration on Falcon-4:256)")
 ap.add_argument("--ui", action="store_true", help="also: Settings' pages, Open URL, pause, 10 s on, a dialog over the picture")
 ap.add_argument("--files", action="store_true", help="also: Save as... once it has played whole, then Open... of that file, played")
+ap.add_argument("--perf", action="store_true", help="also: the Performance window (open from the INF): its figures while "
+                "it plays, a click to its small view, the INF's LOADWINDOW at the end")
 a = ap.parse_args()
 if a.secs is None:
-    a.secs = 40 if a.ui else 8
+    a.secs = 40 if a.ui else 20 if a.perf else 8
 
 work = os.path.abspath(a.work)
 shutil.rmtree(work, ignore_errors=True)
@@ -48,7 +50,8 @@ r.extra += r.m.network(a.rate)
 fifo = os.path.join(work, "cmd.fifo")
 r.extra += ["--cmd-fifo", fifo]
 r.put(os.path.join(ROOT, "binary", "evideo.prg"))
-r.write("evideo.inf", "NATFEATS=1\n\nLOG=1\n\nGATE=127.0.0.1\n\nGATEPORT=%d\n\nADDRESS=%s\n" % (gate.port, page))
+r.write("evideo.inf", "NATFEATS=1\n\nLOG=1\n\nGATE=127.0.0.1\n\nGATEPORT=%d\n\nADDRESS=%s\n" % (gate.port, page) +
+        ("\nLOADWINDOW=0,0,1,0\n" if a.perf else ""))
 failed = 0
 
 
@@ -126,6 +129,54 @@ try:
     time.sleep(2)
     away()
     print(r.shot("playing"))
+    if a.perf:
+        # View > Performance, open at the start as the INF says (its place none on the desk: the
+        # engine's own, the desk's bottom); its figures each second while the video plays
+        check(any(l.startswith("EVIDEO load window") and l.endswith("full") for l in lines()),
+              "the Performance window open from the INF, the regular view")
+        time.sleep(4)
+        print(r.shot("perf-regular"))
+        ld = [l.split() for l in lines() if l.startswith("EVIDEO load cpu")]
+        fig = [dict(zip(v[2::2], (int(x) for x in v[3::2]))) for v in ld]
+        play = [f for f in fig if f["frames"] > 0]
+        print("  " + (" ".join(ld[-1]) if ld else "no figures"))
+        check(len(play) >= 3, "its figures each second while it plays (%d looks, %d with frames)" % (len(fig), len(play)))
+        if play:
+            f = play[-1]
+            check(0 <= f["cpu"] <= 100 and f["ready"] >= 0 and f["kept"] > 0 and f["bytes"] > 0 and f["rate"] > 0,
+                  "the processor, the video ready, kept and the rate given")
+        heights = [l for l in lines() if l.startswith("EVIDEO load height")]
+        check(heights and all(l.split()[3] == l.split()[5] for l in heights[-3:]), "its rows whole (%s)" %
+              (heights[-1] if heights else "no heights"))
+        x, y, w, h = [int(v) for v in [l for l in lines() if l.startswith("EVIDEO load window")][-1].split()[3:7]]
+        n = count("EVIDEO load window")
+
+        def press():
+            """a press held a quarter of a second, as a hand's (xdotool's own click, at once up, can fall
+            between two turns of an 8 MHz ST that is busy playing), and the pointer moved a pixel a second
+            after: in the rig a mouse packet can be lost while FAKESTNG works (TT:ttmed: the release's,
+            the button held for TOS until the next packet, 12 s on, graf_mkstate saying held too;
+            Falcon-4:16: the press's). Two pixels, not one: a packet whose head is lost leaves its
+            bytes read as keys, and a move of 1 is 0x01, Esc, which stops the video (Falcon-4:256);
+            0x02 is the 1 key, which EVideo doesn't use"""
+            g = dict(l.split("=") for l in r.xdo("getwindowgeometry", "--shell", r.win()).split())
+            r.xdo("mousemove", str(int(g["X"]) + x + w // 2), str(int(g["Y"]) + y + h * 2 // 3))
+            time.sleep(0.4)
+            r.xdo("mousedown", "1")
+            time.sleep(0.25)
+            r.xdo("mouseup", "1")
+            time.sleep(1)
+            r.xdo("mousemove_relative", "--", "2", "0")
+        press()
+        if not wait_count("EVIDEO load window", n, 5):
+            print("  press again (the first one's packet lost)")
+            press()
+        check(wait_count("EVIDEO load window", n, 10) and lines() and
+              [l for l in lines() if l.startswith("EVIDEO load window")][-1].endswith("line"),
+              "a click: the small view")
+        time.sleep(3)
+        away()
+        print(r.shot("perf-small"))
     if a.ui:
         r.key("space")
         check(wait_for("EVIDEO status: Paused", 20), "Space pauses")
@@ -256,6 +307,11 @@ try:
     text = open(os.path.join(r.hd, logs[0]), errors="replace").read() if logs else ""
     check(all(t in text for t in ("EVideo ", "to the Gateway", "the Gateway answered: HTTP/1.0 200", "the video: ",
                                   "ended", "quit")), "evideo.log written: the request, the answer, the video, the end")
+    if a.perf:
+        infs = [n for n in os.listdir(r.hd) if n.lower() == "evideo.inf"]
+        inf = open(os.path.join(r.hd, infs[0]), errors="replace").read() if infs else ""
+        lw = [l for l in inf.splitlines() if l.startswith("LOADWINDOW=")]
+        check(lw and lw[-1].endswith(",1,1"), "the INF keeps the window open in its small view (%s)" % (lw[-1] if lw else "none"))
 finally:
     r.stop()
     gate.stop()

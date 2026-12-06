@@ -15,6 +15,8 @@ in C for GEM.
 - **Pause, 10 s back and on, and a position bar** to go anywhere in the video.
 - **Kept in memory as it comes** (TT RAM where there is some): a jump back plays at once; a video come
   whole can be saved to a disk and played again without the Gateway.
+- **A Performance window, as EPlay's:** the processor's share, the frames shown, the video ready and
+  the video kept, in a full view or one line.
 - **Modern but Atari:** a GEM window, the family's Settings, help in EHypView or ST-Guide.
 
 ![EVideo on a Falcon in 256 colours: a test card playing](docs/mockups/0.2-strip/playing-falcon256.png)

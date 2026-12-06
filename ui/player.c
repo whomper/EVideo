@@ -73,6 +73,14 @@ static long off_stride;
 static unsigned long base, last_pts, paused_at, last_turn, last_second;
 static int any_frame, ended;
 static long n_shown, n_late;		/* (the rigs: frames shown, and shown later than a frame's time) */
+/* the Performance window's counts, never set back (player_load takes their
+   change between its looks): frames shown, late, bytes come, and the time
+   the work took, ms: the reads that brought bytes, the packets taken into
+   memory, the frames drawn, the second's line (a read that found nothing
+   isn't counted: while the stream comes the turns follow each other with
+   no wait, and the processor would read as always full) */
+static unsigned long c_shown, c_late, c_bytes, c_busy;
+static long ahead_ms = 2000;		/* the video the Gateway sends ahead of its clock (videogate's ahead=) */
 
 static long play_pos;			/* the next packet to play, in the memory (vidcache) */
 static int fh = -1;			/* a file opened (File > Open...): read as the network would be */
@@ -424,8 +432,11 @@ static int start(void)
 	enc(e, sizeof(e), url);
 	n = snprintf(req, sizeof(req), "GET /play?url=%s&fmt=%s&w=%d&h=%d&fps=%d&at=%lu.%03lu&par=%d", e, fmt_name(), w,
 		     h, fps[prefs_fps()], at_ms / 1000, at_ms % 1000, (int)(100L * pix_w / pix_h));
-	if (budget >= (1L << 20))
+	ahead_ms = 2000;		/* (videogate's own) */
+	if (budget >= (1L << 20)) {
 		n += snprintf(req + n, sizeof(req) - (size_t)n, "&ahead=10");	/* (memory for it: a reserve) */
+		ahead_ms = 10000;
+	}
 	if (prefs_colours() == COL_GREY)
 		n += snprintf(req + n, sizeof(req) - (size_t)n, "&col=grey");
 	else if (prefs_colours() == COL_BW)
@@ -872,7 +883,7 @@ static void got_palette(const AVS_PKT *p)
 static void show(const AVS_PKT *p)
 {
 	const unsigned char *src = p->body + 4;
-	short mx, my, d;
+	short mx, my, mb, d;
 	if (fmt == AVS_F6)
 		vid_frame6(src, off, off_stride, head.w / 16);
 	else
@@ -886,10 +897,14 @@ static void show(const AVS_PKT *p)
 	}
 	if (bytes_line() && main_whole(&pic)) {
 		unsigned char *scr = Logbase() + (long)pic.y * bytes_line() + (long)(pic.x / 16) * gbs;
-		int hide;
-		graf_mkstate(&mx, &my, &d, &d);
+		int hide, took;
+		graf_mkstate(&mx, &my, &mb, &d);
 		hide = mx >= pic.x - 16 && mx < pic.x + pic.w && my >= pic.y - 16 && my < pic.y + pic.h;
-		wind_update(BEG_UPDATE);
+		/* (not on TOS with the button held, a press tracked meanwhile:
+		   BEG_UPDATE would wait for the release and take it, click.h) */
+		took = aes_count() != 1 || !(mb & 1);
+		if (took)
+			wind_update(BEG_UPDATE);
 		if (hide)
 			graf_mouse(M_OFF, 0);
 		if (fmt == AVS_F6)
@@ -898,7 +913,8 @@ static void show(const AVS_PKT *p)
 			vid_frame(src, scr, bytes_line(), head.w / 16, shift);
 		if (hide)
 			graf_mouse(M_ON, 0);
-		wind_update(END_UPDATE);
+		if (took)
+			wind_update(END_UPDATE);
 	} else
 		main_redraw(&pic);
 }
@@ -1041,14 +1057,15 @@ static int packets(int did)
 			if ((shown || did) && tos_ms() - turn_t0 + frame_ms >= TURN_MS)
 				break;		/* (the rest the next turn, 10 ms on: the events in between) */
 			if (now - base > ms + 80)
-				n_late++;
+				n_late++, c_late++;
 			{
 				unsigned long t = tos_ms();
 				show(&p);
 				frame_ms = tos_ms() - t;	/* (the next frame's time guessed by this one's) */
+				c_busy += frame_ms;
 			}
 			shown = 1;
-			n_shown++;
+			n_shown++, c_shown++;
 			last_pts = ms;
 			play_pos += n;
 			vc_playing(play_pos);
@@ -1160,7 +1177,7 @@ static int reading(unsigned long now, int busy)
 		   a while) */
 		read_ms = t > read_ms ? t : read_ms - (read_ms + 7) / 8;
 		if (n > 0)
-			wr += n;
+			wr += n, c_bytes += (unsigned long)n, c_busy += t;
 		else {
 			if (n < 0) {
 				close_sock();
@@ -1189,6 +1206,7 @@ void player_step(void)
 	if (state == PS_PLAYING && now - last_second >= 1000) {
 		last_second = now;
 		second();
+		c_busy += tos_ms() - now;
 		return;
 	}
 	/* the frames due and the network, in a turn no longer than TURN_MS:
@@ -1203,8 +1221,11 @@ void player_step(void)
 			return;
 		busy = 1;
 	}
-	if (got_header && rd < wr && state != PS_IDLE && state != PS_PAUSED)
+	if (got_header && rd < wr && state != PS_IDLE && state != PS_PAUSED) {
+		unsigned long t = tos_ms();
 		take();
+		c_busy += tos_ms() - t;
+	}
 	if (state == PS_WAITING || state == PS_PLAYING)
 		busy |= packets(busy);
 	if (net && !owed && (sock >= 0 || fh >= 0) && reading(now, busy))
@@ -1236,4 +1257,72 @@ unsigned long player_wait(void)
 	if (state == PS_PLAYING || state == PS_WAITING)
 		return 10;
 	return 1000;
+}
+
+/* ---- the Performance window's figures (perfwin.c) ---- */
+
+static unsigned long ld_at, ld_busy, ld_shown, ld_late, ld_bytes;
+static int ld_on;
+
+void player_load_watch(int on)
+{
+	ld_on = on;
+	ld_at = 0;
+}
+
+static int colours(void)
+{
+	switch (fmt) {
+	case AVS_MONO: return 2;
+	case AVS_ST2: return 4;
+	case AVS_ST4: return 16;
+	case AVS_F6: return 64;
+	}
+	return 0;		/* (true colour) */
+}
+
+void player_load(PLOAD *l)
+{
+	unsigned long now = tos_ms(), dt = now - ld_at;
+	memset(l, 0, sizeof(*l));
+	l->cpu = -1;
+	l->shown10 = l->ready_ms = l->kept_ms = -1;
+	if (state != PS_PLAYING && state != PS_PAUSED && state != PS_WAITING)
+		return;
+	l->on = state == PS_PAUSED ? 2 : 1;
+	if (have_head) {
+		l->w = head.w;
+		l->h = head.h;
+		l->colours = colours();
+		l->fps100 = head.fps100;
+	}
+	l->len_ms = (long)total_ms;
+	l->file = fh >= 0;
+	l->whole = vc_whole() || (sock < 0 && fh < 0);
+	/* the video ready: come ahead of the place played; its scale's most
+	   the Gateway's lead, or the rest of a video all here */
+	if (any_frame && vc_last_ms() != VC_NONE && vc_last_ms() >= last_pts) {
+		l->ready_ms = (long)(vc_last_ms() - last_pts);
+		l->ready_most = l->whole || l->file ? (long)(total_ms > last_pts ? total_ms - last_pts : 0) : ahead_ms;
+	}
+	/* kept: from the first place to jump back to, to the last come */
+	if (vc_first_ms() != VC_NONE && vc_last_ms() != VC_NONE && vc_last_ms() >= vc_first_ms())
+		l->kept_ms = (long)(vc_last_ms() - vc_first_ms());
+	l->kept_bytes = vc_bytes();
+	l->budget = vc_budget();
+	if (!ld_at || dt < 400) {
+		if (!ld_at) {	/* (figures from the next look: a second's) */
+			ld_at = now;
+			ld_busy = c_busy, ld_shown = c_shown, ld_late = c_late, ld_bytes = c_bytes;
+		}
+		return;
+	}
+	l->cpu = (int)((c_busy - ld_busy) * 100 / dt);
+	if (l->cpu > 100)
+		l->cpu = 100;
+	l->shown10 = state == PS_PLAYING ? (long)((c_shown - ld_shown) * 10000UL / dt) : -1;
+	l->late = (long)(c_late - ld_late);
+	l->rate = (long)((c_bytes - ld_bytes) * 1000UL / dt);
+	ld_at = now;
+	ld_busy = c_busy, ld_shown = c_shown, ld_late = c_late, ld_bytes = c_bytes;
 }

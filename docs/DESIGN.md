@@ -331,7 +331,13 @@ the family's Settings dialog, changed; a throwaway copy, never released):
   and a small one (one line; a click switches, and the INF keeps which), with the processor's share in EVideo's turns, the frames a second shown against the video's and
   those late, the video ready ahead (seconds, the cyan bar), and the picture's size and colours with the
   network's rate. Its mock-up (docs/mockups/0.4-performance, from EPlay's real window) approved as shown
-  (6 Dec 2026); its engine goes to common/ui/loadwin.c, drafted from EPlay's.
+  (6 Dec 2026); its engine is common/ui/loadwin.c (AERA-Atari 332ef189), EVideo's rows ui/perfwin.c.
+  Built (0.4): under View > Performance, as EPlay's (EVideo's menu bar gains View for it); the INF's
+  LOADWINDOW=x,y,open,one line as EPlay's. The processor's share counts EVideo's work (reads that
+  brought data, the packets taken into memory, the frames drawn, the second's line), not a read that
+  found nothing: while the stream comes the turns follow each other with no wait. A look is drawn in
+  three turns (the processor; the frames; the bars and the footer): in one, an 8 MHz ST's turn was
+  110-160 ms, over the guidelines' 100.
 - **The video kept in memory** (decided 6 Dec 2026, in 0.4 with the Performance window and sound): the stream as
   it comes is kept, in TT RAM where there is some, with a whole picture every few seconds, so that 10 s back
   and any jump to a part already come are at once (the nearest whole picture, then the frames from it); a

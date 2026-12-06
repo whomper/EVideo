@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "ui.h"
+#include "click.h"
 #include "text.h"
 #include "mbar.h"
 #include "alert.h"
@@ -25,13 +26,14 @@
 #include "aboutbox.h"
 #include "plat.h"
 #include "vfile.h"
+#include "perfwin.h"
 
 short vdi_h, cw, ch, scr_w, scr_h, desk_x, desk_y, desk_w, desk_h, planes;
 short gl_wchar, gl_hchar, ap_id;
 extern const char app_version[];
 void dlg_about(void);
 
-enum { C_ABOUT = 1, C_OPEN, C_OPENFILE, C_SAVE, C_QUIT, C_PLAY, C_STOP, C_BACK, C_ON, C_SETTINGS, C_LOG, C_GUIDE, C_KEYS };
+enum { C_ABOUT = 1, C_OPEN, C_OPENFILE, C_SAVE, C_QUIT, C_PLAY, C_STOP, C_BACK, C_ON, C_SETTINGS, C_LOG, C_GUIDE, C_KEYS, C_PERF };
 
 static const MBAR_ITEM m_desk[] = {
 	{ "About EVideo...", 0, C_ABOUT },
@@ -43,6 +45,10 @@ static const MBAR_ITEM m_file[] = {
 	{ "Save as...", "\x01^S", C_SAVE },	/* (greyed till the whole video is in memory) */
 	{ "-", 0, 0 },
 	{ "Quit", "^Q", C_QUIT },
+	{ 0, 0, 0 }
+};
+static const MBAR_ITEM m_view[] = {
+	{ "Performance", 0, C_PERF },
 	{ 0, 0, 0 }
 };
 static const MBAR_ITEM m_play[] = {
@@ -66,6 +72,7 @@ static const MBAR_ITEM m_help[] = {
 static const MBAR_TITLE bar[] = {
 	{ " EVideo ", m_desk },
 	{ " File ", m_file },
+	{ " View ", m_view },
 	{ " Play ", m_play },
 	{ " Options ", m_options },
 	{ " Help ", m_help },
@@ -201,9 +208,10 @@ static void open_window(void)
 void main_redraw(const GRECT *area)
 {
 	GRECT r, a = area ? *area : work;
+	int took;
 	if (wh <= 0)
 		return;
-	wind_update(BEG_UPDATE);
+	took = press_update_begin();	/* (a press tracked meanwhile: click.h) */
 	graf_mouse(M_OFF, 0);
 	wind_get(wh, WF_FIRSTXYWH, &r.x, &r.y, &r.w, &r.h);
 	while (r.w && r.h) {
@@ -218,18 +226,16 @@ void main_redraw(const GRECT *area)
 		wind_get(wh, WF_NEXTXYWH, &r.x, &r.y, &r.w, &r.h);
 	}
 	graf_mouse(M_ON, 0);
-	wind_update(END_UPDATE);
+	press_update_end(took);
 }
 
-/* 1 when the picture lies whole on the screen, the window on top: frames
-   then go straight into the screen */
+/* 1 when the picture lies whole on the screen, in the window's first
+   rectangle (none over it: the window on top, or the Performance window
+   beside it on top): frames then go straight into the screen */
 int main_whole(const GRECT *pic)
 {
-	short top, d, x, y, w, h;
+	short x, y, w, h;
 	if (wh <= 0)
-		return 0;
-	wind_get(0, WF_TOP, &top, &d, &d, &d);
-	if (top != wh)
 		return 0;
 	wind_get(wh, WF_FIRSTXYWH, &x, &y, &w, &h);
 	return x <= pic->x && y <= pic->y && x + w >= pic->x + pic->w && y + h >= pic->y + pic->h;
@@ -317,6 +323,9 @@ static void do_cmd(int c)
 	case C_KEYS:
 		keys_box();
 		break;
+	case C_PERF:
+		perf_open();
+		break;
 	}
 }
 
@@ -348,8 +357,10 @@ static void on_key(const AEVENT *e)
 		player_stop();
 }
 
-static void on_message(const short *m)
+static void on_message(short *m)
 {
+	if (perf_message(m))
+		return;		/* (the Performance window's own) */
 	switch (m[0]) {
 	case MN_SELECTED:
 		do_cmd(mbar_command(&mb, m[4]));
@@ -411,6 +422,8 @@ static int turn(unsigned long wait)
 		on_message(m);
 	if (e.which & MU_KEYBD)
 		on_key(&e);
+	if ((e.which & MU_BUTTON) && perf_button(&e, player_step, on_message))
+		e.which &= ~MU_BUTTON;	/* (a click in the Performance window: the other view) */
 	if ((e.which & MU_BUTTON) && wh > 0 && wind_find(e.mx, e.my) == wh)
 		strip_click(e.mx, e.my);
 	return (e.which & (MU_KEYBD | MU_MESAG | MU_BUTTON)) != 0;
@@ -423,6 +436,8 @@ static int turn(unsigned long wait)
 static void redraw_under(const short *m)
 {
 	GRECT a;
+	if (m[0] == WM_REDRAW && perf_message((short *)m))
+		return;
 	if (m[0] != WM_REDRAW || m[3] != wh)
 		return;
 	a.x = m[4], a.y = m[5], a.w = m[6], a.h = m[7];
@@ -505,12 +520,16 @@ int app_main(void)
 	strip_init();
 	open_window();
 	crash_offer("EVideo", "in EVideo's folder");
+	if (prefs_loadwindow_open())
+		perf_open();	/* (open at the end before: where it was) */
 	nf_debug("EVIDEO ready\n");
 	while (!quit) {
 		menus();
-		if (!turn(player_wait()))
+		/* (the Performance window's look, once a second: a turn of its own) */
+		if (!turn(player_wait()) && !perf_step())
 			player_step();
 	}
+	perf_quitting();
 	player_stop();
 	player_exit();
 	evlog("quit");

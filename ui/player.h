@@ -35,6 +35,25 @@ unsigned long player_pos_ms(void);
 unsigned long player_len_ms(void);
 const char *player_title(void);
 
+/* the Performance window's figures (perfwin.c), over the time since the
+   last call: on 0 when nothing plays (the rest none), 2 paused */
+typedef struct {
+	int on;
+	int cpu;			/* EVideo's turns' share of the time, % (-1 none yet) */
+	long shown10;			/* frames shown a second, x 10 (-1 none: paused) */
+	long late;			/* of them shown late */
+	int fps100;			/* the video's frames a second, x 100 */
+	long ready_ms, ready_most;	/* come ahead of the place played (-1 none); its scale's most */
+	long kept_ms, kept_bytes, budget;	/* the time kept to jump in (-1 none), its memory, the most */
+	long len_ms;			/* the video's length (0 unknown) */
+	short w, h;			/* the picture */
+	int colours;			/* 2, 4, 16, 64; 0 true colour */
+	long rate;			/* bytes come a second */
+	int file, whole;		/* from a file; all of it come */
+} PLOAD;
+void player_load(PLOAD *l);
+void player_load_watch(int on);
+
 /* main.c */
 short main_window(void);
 int main_whole(const GRECT *pic);
