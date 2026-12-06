@@ -1,0 +1,73 @@
+diff --git a/docs/LIBRARY.md b/docs/LIBRARY.md
+index 8d95d50..ee44fb7 100644
+--- a/docs/LIBRARY.md
++++ b/docs/LIBRARY.md
+@@ -311,6 +311,68 @@ a PDF; the same step serves pdfgate for EPDF's Open on the Gateway and
+ EConvert's Gateway mode. Later the Atari reads a `.docx` itself (EPDF and
+ EConvert, no `.doc`). The Pi side is AERA-Gateway's.
+ 
++## Videos (EVideo)
++
++Proposed by EVideo for its 0.4 (decided 6 Dec 2026: EVideo's File > Open has the
++Library beside the drives, showing video files only, and a video chosen there is
++streamed by the Gateway's video service). For EPDF's review; the Pi side is
++AERA-Gateway's.
++
++- **What a video is.** A file whose name ends in `.mp4 .m4v .mov .mkv .webm
++  .avi .mpg .mpeg .ogv .flv .3gp .wmv` (any case) and whose first bytes say
++  so: `ftyp` at offset 4 (MP4, MOV, 3GP), `1A 45 DF A3` (Matroska, WebM),
++  `RIFF` then `AVI ` at 8, `00 00 01 BA` or `00 00 01 B3` (MPEG),
++  `FLV`, `OggS`, or ASF's GUID `30 26 B2 75` (WMV). It is a document of its
++  own, `AERA.kind=video`, indexed by its name only: no pages, no text, no
++  title but its name, never searched by its contents.
++- **Kept as it is.** A video has no variants: `SITE PREPARE` on one is `504 a
++  video: the video service plays it`, and RETR with the variant original
++  sends the file itself (EFTP). The video service makes the Atari's stream
++  itself, for the Atari's size, colours and frame rate, as for an address.
++- **Listed only where it is asked for.** A session starts with the kind
++  `document` (PDFs, pictures and Word documents, as today), so EPDF, which
++  never asks, lists and finds exactly what it does now, and an ordinary FTP
++  client (EFTP) sees a video as a plain file, as the non-PDF rule keeps it:
++  under the kind `document` a video is listed with `type`, `size` and
++  `modify` only, no AERA facts, so EPDF's dialog (which offers only what has
++  an `AERA.id`) doesn't offer it, and its tests/hatari/libview.py rows stay
++  as they are.
++  EVideo asks for videos:
++
++      SITE KIND video
++      200 kind video
++
++  Then MLSD lists folders and videos only, each with its facts, and SITE
++  SEARCH finds videos by name:
++
++      type=file;size=81234567;modify=20261206170000;AERA.id=912;AERA.ver=1;AERA.kind=video;AERA.secs=634; Sintel.mkv
++
++  `AERA.secs` is the length in whole seconds where the Pi can tell it
++  (ffprobe, where the video service installed ffmpeg; left out where not).
++  `SITE KIND document` goes back; `SITE KIND all` lists both (not used by
++  EPDF or EVideo). A kind it doesn't know is `501 kind: document, video or
++  all`. The kind holds for the session, as SORT does.
++- **Storing.** A video comes into the Library from a PC or Mac through the
++  share, or by STOR from an ordinary client (EFTP), and is kept by the
++  non-PDF rule. EVideo stores nothing: its Save As... writes to the Atari's
++  own disks.
++- **Played by the video service.** EVideo asks videogate, not eftpgate, for
++  the picture: `GET /play?lib=PATH&...` with the other parameters as for an
++  address. PATH is the MLSD path, `/Films/Sintel.mkv`. videogate is
++  installed with the Library's ROOT (`--library ROOT`, AERA-Gateway's
++  install). It refuses, in videogate's own words and codes: a path with `..`,
++  one that isn't absolute in the Library, one that leaves ROOT through a
++  symbolic link, one under `.aera` (all `403 not in the Library`); one
++  that isn't there (`404 no video at that address`); a file that isn't a
++  video by the test above (`415 not a video`). The Library needs no
++  password for it: the video service answers only the Atari's address, as
++  every gateway does (`--allow`). The log names no path.
++- **On the Atari.** EVideo logs in with common's repo.c on ftp.c (USER
++  library, as EPDF), sends `SITE KIND video` once a session, and offers the
++  Library as filepick's FP_PLACE, as EPDF's 2.52 does. The rows are the
++  videos' names without their extension, with their length in place of
++  pages ("10:34").
++
+ ## What EPDF's sources give the Pi (built by AERA-Gateway from pdf/)
+ 
+ - `build/pdftext --index FILE.pdf`: the index's text and facts in one run.
