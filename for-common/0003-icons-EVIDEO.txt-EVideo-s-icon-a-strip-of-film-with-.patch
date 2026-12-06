@@ -1,0 +1,134 @@
+From 2b7c97d4c48904f3fad304b477cfed4e4922a834 Mon Sep 17 00:00:00 2001
+From: AERA | Erez Yaary <yaary@me.com>
+Date: Sun, 6 Dec 2026 08:16:36 +0000
+Subject: [PATCH 3/3] icons/EVIDEO.txt: EVideo's icon, a strip of film with a
+ play triangle
+
+Decided 6 Dec 2026: a strip of film, its perforations above and below, a
+white play triangle in its frame; the 256-colour drawing shaded (the
+film lit from the top left, a blue frame from light to deep, the
+triangle's shadow), the 16-colour and monochrome ones plain.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SZeNoDgEdiAAvsfsmMXqtX
+---
+ common/icons/EVIDEO.txt | 107 ++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 107 insertions(+)
+ create mode 100644 common/icons/EVIDEO.txt
+
+diff --git a/common/icons/EVIDEO.txt b/common/icons/EVIDEO.txt
+new file mode 100644
+index 0000000..5e61610
+--- /dev/null
++++ b/common/icons/EVIDEO.txt
+@@ -0,0 +1,107 @@
++# SPDX-License-Identifier: GPL-2.0-or-later
++# Copyright (C) 2026 AERA | Erez Yaary
++# EVideo: a strip of film, its perforations above and below, a play triangle in its frame
++# (decided 6 Dec 2026; refined in 256 colours the same day). 32x32 in three depths; the letters are common/tools/appicon.py's
++# (see there); selected images are made from these. Edit by hand; run appicon.py.
++
++[256]
++................................
++................................
++................................
++................................
++................................
++..KKKKKKKKKKKKKKKKKKKKKKKKKKKK..
++..KddddddddddddddddddddddddddK..
++..KvxjjxxjjxxjjxxjjxxjjxxjjxyK..
++..KvxlhxxlhxxlhxxlhxxlhxxlhxyK..
++..KyyyyyyyyyyyyyyyyyyyyyyyyyyK..
++..KKKKKKKKKKKKKKKKKKKKKKKKKKKK..
++..KS00000000W0000000000000088K..
++..K099999999WWW99999999999977K..
++..K988888888WWWWW888888888866K..
++..K977777777WWWWWWW77777777UUK..
++..K866666666WWWWWWWWw66666644K..
++..K7UUUUUUUUWWWWWWw111UUUUU33K..
++..K644444444WWWWw1114444444uuK..
++..KU33333333WWh11133333333322K..
++..K4uuuuuuuuh111uuuuuuuuuuu22K..
++..K32222222221222222222222222K..
++..KKKKKKKKKKKKKKKKKKKKKKKKKKKK..
++..KddddddddddddddddddddddddddK..
++..KvxjjxxjjxxjjxxjjxxjjxxjjxyK..
++..KvxlhxxlhxxlhxxlhxxlhxxlhxyK..
++..KyyyyyyyyyyyyyyyyyyyyyyyyyyK..
++..KKKKKKKKKKKKKKKKKKKKKKKKKKKK..
++................................
++................................
++................................
++................................
++................................
++
++[16]
++................................
++................................
++................................
++................................
++................................
++..KKKKKKKKKKKKKKKKKKKKKKKKKKKK..
++..KmmmmmmmmmmmmmmmmmmmmmmmmmmK..
++..KmmWWmmWWmmWWmmWWmmWWmmWWmmK..
++..KmmWWmmWWmmWWmmWWmmWWmmWWmmK..
++..KmmmmmmmmmmmmmmmmmmmmmmmmmmK..
++..KKKKKKKKKKKKKKKKKKKKKKKKKKKK..
++..KUUUUUUUUUWUUUUUUUUUUUUUUuuK..
++..KUUUUUUUUUWWWUUUUUUUUUUUUuuK..
++..KUUUUUUUUUWWWWWUUUUUUUUUUuuK..
++..KUUUUUUUUUWWWWWWWUUUUUUUUuuK..
++..KUUUUUUUUUWWWWWWWWWUUUUUUuuK..
++..KUUUUUUUUUWWWWWWlUUUUUUUUuuK..
++..KUUUUUUUUUWWWWlUUUUUUUUUUuuK..
++..KUUUUUUUUUWWlUUUUUUUUUUUUuuK..
++..KUUUUUUUUUlUUUUUUUUUUUUUUuuK..
++..KuuuuuuuuuuuuuuuuuuuuuuuuuuK..
++..KKKKKKKKKKKKKKKKKKKKKKKKKKKK..
++..KmmmmmmmmmmmmmmmmmmmmmmmmmmK..
++..KmmWWmmWWmmWWmmWWmmWWmmWWmmK..
++..KmmWWmmWWmmWWmmWWmmWWmmWWmmK..
++..KmmmmmmmmmmmmmmmmmmmmmmmmmmK..
++..KKKKKKKKKKKKKKKKKKKKKKKKKKKK..
++................................
++................................
++................................
++................................
++................................
++
++[2]
++................................
++................................
++................................
++................................
++................................
++..XXXXXXXXXXXXXXXXXXXXXXXXXXXX..
++..XXXXXXXXXXXXXXXXXXXXXXXXXXXX..
++..XXXooXXooXXooXXooXXooXXooXXX..
++..XXXooXXooXXooXXooXXooXXooXXX..
++..XXXXXXXXXXXXXXXXXXXXXXXXXXXX..
++..XXXXXXXXXXXXXXXXXXXXXXXXXXXX..
++..XXXXXXXXXXoXXXXXXXXXXXXXXXXX..
++..XXXXXXXXXXoooXXXXXXXXXXXXXXX..
++..XXXXXXXXXXoooooXXXXXXXXXXXXX..
++..XXXXXXXXXXoooooooXXXXXXXXXXX..
++..XXXXXXXXXXoooooooooXXXXXXXXX..
++..XXXXXXXXXXoooooooXXXXXXXXXXX..
++..XXXXXXXXXXoooooXXXXXXXXXXXXX..
++..XXXXXXXXXXoooXXXXXXXXXXXXXXX..
++..XXXXXXXXXXoXXXXXXXXXXXXXXXXX..
++..XXXXXXXXXXXXXXXXXXXXXXXXXXXX..
++..XXXXXXXXXXXXXXXXXXXXXXXXXXXX..
++..XXXXXXXXXXXXXXXXXXXXXXXXXXXX..
++..XXXooXXooXXooXXooXXooXXooXXX..
++..XXXooXXooXXooXXooXXooXXooXXX..
++..XXXXXXXXXXXXXXXXXXXXXXXXXXXX..
++..XXXXXXXXXXXXXXXXXXXXXXXXXXXX..
++................................
++................................
++................................
++................................
++................................
+-- 
+2.43.0
+
