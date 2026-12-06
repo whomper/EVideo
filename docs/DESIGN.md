@@ -184,8 +184,8 @@ picture has changed so much that it no longer fits (a scene change, with a whole
   in the program, the Direct route in overlays loaded only when chosen: `VDEC.OVL` (FFmpeg's H.264 and AAC,
   68060/68080 code; `VDECFB.OVL` for the FireBee's ColdFire) and the family's `TLS.OVL` / `TLSFB.OVL` for
   HTTPS. An ST never loads them. No accessory: a player wants the machine's memory (D6).
-- **The window:** a family main window (WINDOWS.md), the picture in its work area at the top left, a
-  status line (time, duration, the phase: guideline 7.3's three phases while the Gateway fetches). Drawn as
+- **The window:** a family main window (WINDOWS.md), the picture at the top of its work area, a slim strip of
+  controls under it (D1: Play/Pause, 10 s back and on, the position bar and times, the volume), the info line (time, duration, the phase: guideline 7.3's three phases while the Gateway fetches). Drawn as
   vidbench draws, straight into the screen, when the window is on top and its rectangle list is the whole
   work area; otherwise into an off-screen copy in the screen's format and out through the rectangle list
   with `vro_cpyfm`. The off-screen copy is kept always, so a redraw never asks the Gateway again.
@@ -274,23 +274,23 @@ Each phase starts once it is approved (guidelines, Who decides what); each ends 
 | 0.5 | Direct on CT63, FireBee and V4SA: VDEC.OVL at 144p, MP4 files and HTTP(S) addresses, the graphics cards' formats | 0.5 released |
 | 0.6 | 240p where it keeps up (FireBee with corners cut, V4SA) | 1.0 proposed |
 
-## 10. Open questions
+## 10. Decisions and questions
 
-**Decisions open** (each put with the mock-ups or a short context):
-- **D1** Settings: the pages, words and defaults (5); the route's words ("Through the Gateway" / "Direct").
-- **D2** Colours on a 16-colour or 4-colour screen: the video takes pens 0-15 while its window is on top (the
-  desktop's colours change while it plays) or keeps the screen's own palette (no change, a poorer picture).
-  `f8` (all 256 pens) only full screen, or never.
-- Mock-ups for D1-D4, D6, D7: `docs/mockups/` (Hatari shots of EPlay's window and the family's Settings
-  dialog, changed; a throwaway copy, never released).
-- **D3** Finding a video: an address typed or pasted only, or a search through the Gateway (yt-dlp's search:
-  a list of titles); and whether the Gateway can hand a fast machine a ready 144p MP4 for Direct.
-- **D4** Saving to disk: the Gateway's stream written to a file and played from the disk, where vidbench shows
-  even 320x200 `f6` and `tc16` keep up; the network then sets only how long the saving takes.
-- **D5** decided 5 Dec 2026 (3.5).
-- **D6** No accessory, a program only.
-- **D7** Sound on a plain ST (the YM, at a large share of the CPU), and the default sound quality given the
-  network.
+**Decisions** (6 Dec 2026; the mock-ups they were taken on: `docs/mockups/`, Hatari shots of EPlay's window and
+the family's Settings dialog, changed; a throwaway copy, never released):
+- **D1** The window: **the picture at the top, a slim strip of controls under it** (one row: Play/Pause, 10 s
+  back and on, the position bar with its times, the volume; the title in the window's title only, no thumbnail,
+  no badges). The menus and the Settings pages Picture, Sound and Gateway as in the mock-ups. The strip is
+  shown again in Hatari with 0.2's first build.
+- **D2** On 16- and 4-colour screens the video takes the screen's pens while its window is on top: the tick "The
+  video's own colours", on by default; the screen's colours back the moment it isn't on top. `f8` (all 256
+  pens) is not used: `f6` (pens 192-255) on 256-colour screens.
+- **D3** An address typed or pasted in 0.2; File > Find video... (a search through the Gateway, as EPlay's Find
+  station) in 0.4. Direct plays MP4 files and plain MP4 links; YouTube only through the Gateway.
+- **D4** File > Save to disk... in 0.4: the Gateway's stream written to a file and played from the disk.
+- **D5** yt-dlp on the Gateway (3.5).
+- **D6** A program only, `EVIDEO.PRG`; no accessory.
+- **D7** No sound on a plain ST for now (its YM measured later); 8-bit mono at 12.5 kHz the default elsewhere.
 
 **For the hub:**
 - **Q1** Done: the sound layer is in `common/` (common 6034355, AERA-Atari 7cb2583), with its matrix test
