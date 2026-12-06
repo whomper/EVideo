@@ -2,7 +2,9 @@
 # Copyright (C) 2026 AERA | Erez Yaary
 """The Hatari rigs' Gateway: videogate running here with real ffmpeg and
 aeravid and a stand-in yt-dlp (video/test_videogate.py's), its one video a
-test card made here (play.py, speed.py)."""
+test card made here (play.py, speed.py). With EVIDEO_GATEWAY=1 in the
+environment, the service is the gateway/ copy (videogate.py and aeravid.c
+as AERA-Gateway installs them: its regression gate's step 2)."""
 import json
 import os
 import stat
@@ -11,7 +13,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..", "..")
-sys.path.insert(0, os.path.join(ROOT, "video"))
+GATEWAY = os.environ.get("EVIDEO_GATEWAY") == "1"
+sys.path.insert(0, os.path.join(ROOT, "gateway" if GATEWAY else "video"))
 import test_videogate as tv  # noqa: E402
 
 
@@ -34,6 +37,11 @@ def gateway(work, secs):
     with open(yt, "w") as f:
         f.write(tv.STANDIN % os.path.join(gw, "known.json"))
     os.chmod(yt, os.stat(yt).st_mode | stat.S_IEXEC)
-    subprocess.run(["make", "-s", "-C", ROOT, "build/host/aeravid"], check=True)
-    tv.AERAVID = os.path.join(ROOT, "build", "host", "aeravid")
+    if GATEWAY:
+        tv.AERAVID = os.path.join(work, "aeravid")
+        subprocess.run(["cc", "-O2", "-Wall", "-Werror", "-o", tv.AERAVID, os.path.join(ROOT, "gateway", "aeravid.c"),
+                        "-lm"], check=True)
+    else:
+        subprocess.run(["make", "-s", "-C", ROOT, "build/host/aeravid"], check=True)
+        tv.AERAVID = os.path.join(ROOT, "build", "host", "aeravid")
     return tv.Gate(gw, ["--allow-local"]), page, srv
