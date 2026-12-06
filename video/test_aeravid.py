@@ -124,6 +124,12 @@ def main():
         bits = 4 if fmt in ("st2", "st4") else 6
         lv = (1 << bits) - 1
         check(set(int(v) for v in pal.reshape(-1)) <= {k * 255 // lv for k in range(lv + 1)}, "%s: the palette at %d bits a gun" % (fmt, bits))
+        if fmt == "st4":
+            check(list(pal[0]) == [255, 255, 255] and list(pal[-1]) == [0, 0, 0],
+                  "st4: the first pen white and the last black (the strip's pens 0 and 1)")
+        if fmt == "st2":
+            sums = [int(c.sum()) for c in pal]
+            check(sums == sorted(sums, reverse=True), "st2: the lightest pen first, the darkest last (the strip's pens 0 and 1)")
         scr = screen(pk, fmt, w, h)
         if fmt == "c8":
             v = np.frombuffer(scr, np.uint8).reshape(h, w)
