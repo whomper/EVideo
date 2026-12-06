@@ -37,7 +37,7 @@ a = ap.parse_args()
 
 work = os.path.abspath(a.work)
 shutil.rmtree(work, ignore_errors=True)
-gate, page, srv = card.gateway(work, a.secs)
+gate, page, srv = card.gateway(work, a.secs, 3 if a.ui else 0)
 gw = os.path.join(work, "gate")
 
 r = speed.Rig(os.path.join(work, "atari"), a.machine, nvdi=a.nvdi, display=a.display)
@@ -120,6 +120,34 @@ try:
         r.key("Right")
         check(wait_for("EVIDEO status: Playing: 0:1", 60) or len([l for l in lines() if "request sent" in l]) > n,
               "Right: 10 s on, a new request")
+        # Left, 10 s back: the picture stays on the screen while the Gateway is asked again (0.3 drew it
+        # black, and the times went to 0:00), then plays on
+        wait_for("EVIDEO status: Playing", 60)
+        time.sleep(1)
+        away()
+        before = r.shot("before-left")
+        n = len([l for l in lines() if "request sent" in l])
+        nf = len([l for l in lines() if "status: Fetching the video" in l])
+        r.key("Left")
+        # (the new stream's head in, the Gateway fetching: where 0.3 drew the picture black)
+        end = time.time() + 30
+        while time.time() < end and len([l for l in lines() if "status: Fetching the video" in l]) <= nf:
+            time.sleep(0.1)
+        during = r.shot("during-left")
+        wx, wy, ww, wh = [int(v) for v in [l for l in lines() if l.startswith("EVIDEO work")][-1].split()[2:6]]
+        from PIL import Image
+        top = (wx, wy, wx + ww, wy + 24)
+        pb = Image.open(before).convert("RGB").crop(top)
+        pd = Image.open(during).convert("RGB").crop(top)
+        # (a cleared picture is one colour, black or the video's pen 192, all over; the test card kept has
+        # many, or on a mono screen a dither of both: the commonest colour's share tells them apart)
+        def most(im):
+            px = list(im.getdata())
+            return max(px.count(c) for c in set(px)) * 100 // len(px)
+        check(most(pd) < 95, "Left: the picture kept on the screen while the Gateway answers "
+              "(the commonest colour %d%% of it, %d%% before)" % (most(pd), most(pb)))
+        check(wait_for("EVIDEO status: Playing", 60) and len([l for l in lines() if "request sent" in l]) > n,
+              "Left: 10 s back, a new request, playing again")
         # a dialog over the playing picture, then closed: the picture drawn again from the copy kept off
         # the screen (the AES's WM_REDRAW), and the video goes on from where it waited
         n = len([l for l in lines() if l.startswith("EVIDEO settings")])

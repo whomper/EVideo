@@ -102,6 +102,9 @@ void player_pixel(short w_um, short h_um)
 	pix_h = h_um > 0 ? h_um : 1;
 }
 
+static long off_need;			/* the picture's buffer: its bytes, size */
+static int off_w, off_h;
+static int fresh;			/* the stream's first frame not shown yet */
 static unsigned long turn_ms = BG_SLICE_000;	/* (see TURN_MS) */
 #define TURN_MS turn_ms
 
@@ -441,6 +444,7 @@ void player_play(const char *u, unsigned long from)
 		total_ms = 0;		/* (another video: its length not known yet) */
 	snprintf(url, sizeof(url), "%s", u);
 	at_ms = from;
+	last_pts = 0;		/* (the position shown from the jump's own while it connects) */
 	start();
 }
 
@@ -519,6 +523,7 @@ static int got_head(const AVS_PKT *p)
 {
 	const char *why;
 	long need;
+	int same;
 	if (avs_head(p, &head, &why)) {
 		fail(why);
 		return 0;
@@ -530,13 +535,21 @@ static int got_head(const AVS_PKT *p)
 	evlog("the video: \"%s\", %d x %d, %d.%02d frames a second, %lu s", head.title, head.w, head.h,
 	      head.fps100 / 100, head.fps100 % 100, head.duration_ms / 1000);
 	need = (long)(head.w / 16) * gbs * head.h;
-	free(off);
-	off_stride = (long)(head.w / 16) * gbs;
-	off = malloc((size_t)need);
-	if (!off) {
-		fail("Not enough memory for the picture.");
-		return 0;
+	/* a jump in the same video, the same size: the picture stays on the
+	   screen until the new stream's first frame is whole (fresh), not
+	   black meanwhile (a fault of 0.3) */
+	same = off && off_need == need && off_w == head.w && off_h == head.h;
+	if (!same) {
+		free(off);
+		off = malloc((size_t)need);
+		if (!off) {
+			fail("Not enough memory for the picture.");
+			return 0;
+		}
+		off_need = need, off_w = head.w, off_h = head.h;
 	}
+	off_stride = (long)(head.w / 16) * gbs;
+	fresh = 1;
 	/* the picture as the Gateway thinks the Atari has it: all zeros (f6:
 	   pens 192, planes 6 and 7 set) */
 	memset(off, 0, (size_t)need);
@@ -549,8 +562,10 @@ static int got_head(const AVS_PKT *p)
 	if (head.duration_ms)
 		total_ms = at_ms + head.duration_ms;
 	main_title(head.title);
-	main_resize();
-	main_redraw(0);
+	if (!same) {
+		main_resize();
+		main_redraw(0);
+	}
 	return 1;
 }
 
@@ -587,6 +602,13 @@ static void show(const AVS_PKT *p)
 		vid_frame6(src, off, off_stride, head.w / 16);
 	else
 		vid_frame(src, off, off_stride, head.w / 16, shift);
+	if (fresh) {
+		/* (a new stream's first frame: the whole picture, over what
+		   the screen kept from before the jump) */
+		fresh = 0;
+		main_redraw(&pic);
+		return;
+	}
 	if (bytes_line() && main_whole(&pic)) {
 		unsigned char *scr = Logbase() + (long)pic.y * bytes_line() + (long)(pic.x / 16) * gbs;
 		int hide;

@@ -73,8 +73,9 @@ static void state(TP_STATE *s)
 	memset(s, 0, sizeof(*s));
 	s->loaded = ps >= PS_WAITING;
 	s->playing = ps == PS_PLAYING;
-	s->len_ms = s->loaded ? (long)player_len_ms() : 0;
-	s->at_ms = s->loaded ? (long)player_pos_ms() : 0;
+	/* (a jump connecting: its position and the length known, not 0:00) */
+	s->len_ms = s->loaded || (ps == PS_CONNECTING && player_len_ms()) ? (long)player_len_ms() : 0;
+	s->at_ms = s->loaded || s->len_ms ? (long)player_pos_ms() : 0;
 	s->live = s->loaded && !s->len_ms;	/* (no length: a stream) */
 	s->can_skip = s->loaded && s->len_ms > 0;
 	s->held = held;
