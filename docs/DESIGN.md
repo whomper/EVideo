@@ -296,6 +296,11 @@ the family's Settings dialog, changed; a throwaway copy, never released):
 - **D5** yt-dlp on the Gateway (3.5).
 - **D6** A program only, `EVIDEO.PRG`; no accessory.
 - **D7** No sound on a plain ST for now (its YM measured later); 8-bit mono at 12.5 kHz the default elsewhere.
+- **The first build** (decided 6 Dec 2026, on its Hatari shots, `docs/mockups/0.2`): the strip a little taller
+  with EPlay's own controls (its Play/Pause, its 10 s buttons, its position bar and volume), so the user
+  feels at home; the icon the film strip, refined in 256 colours; the About box's line "Videos on every
+  Atari, just press play" (no network words in it); Auto in colour 160 x 96 at 12.5 frames a second until
+  0.4 measures the link.
 
 **For the hub:**
 - **Q1** Done: the sound layer is in `common/` (common 6034355, AERA-Atari 7cb2583), with its matrix test

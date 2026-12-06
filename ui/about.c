@@ -20,7 +20,7 @@ extern const char app_version[];
 void dlg_about(void)
 {
 	static char what[80], mem[80];
-	ABOUT a = { "EVideo", app_version, "Videos on every Atari, through the Gateway",
+	ABOUT a = { "EVideo", app_version, "Videos on every Atari, just press play",
 		    { what, mem, 0 }, { 0, 0, 0 },
 		    icon_bits, icon16_px, icon16_rgb, icon256_px, icon256_rgb };
 	if (player_state() == PS_PLAYING || player_state() == PS_PAUSED)
