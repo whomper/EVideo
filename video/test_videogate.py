@@ -369,6 +369,45 @@ def main():
             fs = [ex.submit(g.get, "/play?" + q(url=url, fmt="tc16", w=320, h=200, fps=1250)) for _ in range(3)]
             codes = sorted(f.result()[0] for f in fs)
         check(codes == [200, 200, 503], "two at once, the third 503: %s" % codes)
+        # an Atari that stops reading for a while (paused, its memory full): the clock waits, no
+        # frame is left out for the time it didn't read (a small receive buffer, so the Gateway's
+        # sends are held)
+        def held_read(pause, **kw):
+            sk = socket.socket()
+            sk.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            sk.connect(("127.0.0.1", g.port))
+            sk.sendall(("GET /play?%s HTTP/1.0\r\n\r\n" % q(**kw)).encode())
+            data = b""
+            t0 = time.time()
+            while True:
+                if pause and time.time() - t0 > 0.5:
+                    time.sleep(pause)
+                    pause = 0
+                d = sk.recv(4096)
+                if not d:
+                    break
+                data += d
+            sk.close()
+            body = data.partition(b"\r\n\r\n")[2]
+            t = [struct.unpack(">L", p[2][:4])[0] for p in packets(body)[0] if p[0] == "V"]
+            return max(b - a for a, b in zip(t, t[1:])) if len(t) > 1 else 99999
+        # (a clip of noise: every frame a whole picture's bytes, more than the loopback's buffers hold)
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=480x270:rate=25:duration=4",
+                        "-vf", "noise=alls=100:allf=t", "-c:v", "ffv1", os.path.join(www, "noise.mkv")], check=True)
+        noisy = "http://127.0.0.1:%d/noisy" % wport
+        known[noisy] = {"title": "noise", "duration": 4, "width": 480, "height": 270,
+                        "url": "http://127.0.0.1:%d/noise.mkv" % wport}
+        with open(os.path.join(work, "known.json"), "w") as f:
+            json.dump(known, f)
+        gap = held_read(5, url=noisy, fmt="tc16", w=640, h=480, fps=1250)
+        check(gap < 1500, "a 5 s pause in reading: the frames go on from where it stopped (the longest gap %d ms)" % gap)
+        for bad in (dict(ahead=0), dict(ahead=500)):
+            s, _, b = g.get("/play?" + q(url=url, fmt="st4", w=160, h=96, fps=1250, **bad))
+            check(s == 400 and b"ahead out of" in b, "400 for %s" % bad)
+        s, _, b = g.get("/play?" + q(url=url, fmt="mono", w=160, h=96, fps=1250, at="1.5", ahead=10))
+        pk, _ = packets(b)
+        dur = struct.unpack(">L", pk[0][2][16:20])[0] if s == 200 else 0
+        check(s == 200 and dur == 2500 and pk[-1][0] == "E", "at=1.5, ahead=10: 2500 ms left, played to its end")
         # an Atari that stops reading: the service carries on with others
         sk = socket.create_connection(("127.0.0.1", g.port))
         sk.sendall(("GET /play?%s HTTP/1.0\r\n\r\n" % q(url=url, fmt="st4", w=320, h=200, fps=1250)).encode())

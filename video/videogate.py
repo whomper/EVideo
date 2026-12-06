@@ -32,8 +32,11 @@ beside this file). The Atari only copies. The protocol is EVideo's
               the video's shape inside it, its width a multiple of 16
         fps   frames a second x 100, 200-2500 (1250: 12.5)
         snd   none (sound comes with EVideo 0.3)
-        at    where to start, in seconds (0)
+        at    where to start, in seconds (0; to the thousandth: 12.345)
         kbs   the most KB a second the Atari wants (8-4000; 0 no limit)
+        ahead the seconds sent ahead of the picture's time, after the
+              first (1-120; 2): an Atari keeping the video in memory asks
+              more, against a network's pauses
         par   the screen's pixel, its width over its height x 100 (100;
               ST medium 50)
         col   screen (the default), grey, or bw (black and white)
@@ -59,12 +62,13 @@ beside this file). The Atari only copies. The protocol is EVideo's
     "no such video in Jellyfin", 415 "not a video" (a song, a folder),
     502 "Jellyfin isn't answering on the Pi.".
 
-Pacing (DESIGN.md 3.4): the first two seconds as fast as the link takes
-them, then in real time. aeravid codes each frame against what it sent,
-so a frame the Atari's link can't take in its time is left out and the
-next carries the change. Over kbs, the threshold goes up, then the frame
-rate halves. A paused Atari stops reading: after 10 minutes the
-connection is closed.
+Pacing (DESIGN.md 3.4): the first two seconds (ahead) as fast as the
+link takes them, then in real time. aeravid codes each frame against what
+it sent, so a frame the Atari's link can't take in its time is left out
+and the next carries the change. Over kbs, the threshold goes up, then the
+frame rate halves. An Atari that stops reading (paused, its memory full)
+stops the clock: a send held a second or more is time the video waited,
+not frames to leave out. After 10 minutes the connection is closed.
 
 The rules are aeragate's: the home network only, or --allow; nothing on
 the home network reached without --allow-local: yt-dlp and ffmpeg go out
@@ -120,6 +124,7 @@ PAL_SIZE = {"st2": 4, "st4": 16, "f6": 64, "f8": 256, "c8": 64}
 BASE_THRESH = {"mono": 0}           # the rest 8: videnc.py's defaults
 LEAD = 2.0                          # seconds sent ahead: the preroll
 LATE = 0.25                         # a frame later than this behind real time is left out
+HELD = 1.0                          # a send held this long: the Atari stopped reading (the clock waits)
 PAUSE_MAX = 600                     # seconds an Atari may stop reading
 TITLE_MAX = 120
 JF_HOST = "jellyfin.invalid"        # ffmpeg's way to Jellyfin: through the proxy, with a lease
@@ -635,6 +640,7 @@ class Handler(BaseHTTPRequestHandler):
         if 0 < kbs < 8:
             raise Refused(400, "kbs out of 8 to 4000")
         par = number("par", 25, 400, 100) / 100
+        ahead = number("ahead", 1, 120, LEAD)
         if q.get("snd", "none") != "none":
             raise Refused(400, "snd: none (sound comes later)")
         col = q.get("col", "screen")
@@ -647,10 +653,10 @@ class Handler(BaseHTTPRequestHandler):
             if fmt not in ("st2", "st4") or len(v) != n * 6 or not re.fullmatch(r"[0-9a-fA-F]+", v):
                 raise Refused(400, "pal: 4 (st2) or 16 (st4) colours as RRGGBB")
             pal = bytes.fromhex(v)
-        return fmt, w, h, fps, at, kbs, par, col, pal
+        return fmt, w, h, fps, at, kbs, par, col, pal, ahead
 
     def play(self, q):
-        fmt, w, h, fps, at, kbs, par, col, pal = self.params(q)
+        fmt, w, h, fps, at, kbs, par, col, pal, ahead = self.params(q)
         jf = "jf" in q
         if jf:
             url, host = None, "Jellyfin"
@@ -667,7 +673,7 @@ class Handler(BaseHTTPRequestHandler):
                 info["url"] = "http://%s/%s/Videos/%s/stream?static=true" % (JF_HOST, lease, info["_jf"][0])
             else:
                 info = probe(url, h)
-            why = self.stream(info, fmt, w, h, fps, at, kbs, par, sent, col, pal)
+            why = self.stream(info, fmt, w, h, fps, at, kbs, par, sent, col, pal, ahead)
         except Refused:
             raise
         except OSError:
@@ -679,7 +685,7 @@ class Handler(BaseHTTPRequestHandler):
         aeragate.say("videogate: %s watched a video on %s for %d s, %d KB (%s)" %
                      (self.client_address[0], host, time.time() - t0, sent[0] // 1024, why))
 
-    def stream(self, info, fmt, w, h, fps, at, kbs, par, sent, col="screen", pal=None):
+    def stream(self, info, fmt, w, h, fps, at, kbs, par, sent, col="screen", pal=None, ahead=LEAD):
         media = media_of(info)
         if not media:
             aeragate.say("videogate: no stream for that video: " + why_none(info))
@@ -722,9 +728,15 @@ class Handler(BaseHTTPRequestHandler):
                          daemon=True).start()
         self.connection.settimeout(PAUSE_MAX)
 
+        held = [0.0]                    # seconds the Atari didn't read: the clock stopped
+
         def send(b):
+            t = time.time()
             self.wfile.write(b)
             sent[0] += len(b)
+            t = time.time() - t
+            if t >= HELD:
+                held[0] += t
 
         self.send_response(200)
         self.send_header("Content-Type", "application/x-aera-video")
@@ -751,10 +763,10 @@ class Handler(BaseHTTPRequestHandler):
                 now = time.time()
                 if start is None:
                     start = now
-                el = now - start
-                if pts - el > LEAD:     # ahead: wait for its time
-                    time.sleep(pts - el - LEAD)
-                    el = time.time() - start
+                el = now - start - held[0]
+                if pts - el > ahead:    # ahead: wait for its time
+                    time.sleep(pts - el - ahead)
+                    el = time.time() - start - held[0]
                 if el - pts > LATE + LEAD and shown:      # behind real time: left out
                     continue
                 if skip_every > 1 and i % skip_every and shown:
