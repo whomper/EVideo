@@ -22,6 +22,7 @@
 #include "settings.h"
 #include "prefs.h"
 #include "vsound.h"
+#include "snd.h"
 
 #define INF_MAX 8192
 #define PREFS_URL_MAX 400
@@ -36,7 +37,8 @@ static struct {
 	char folder[128];		/* the folder last opened from or saved to */
 	short lx, ly, have_lw, lw_open, lw_line;	/* the Performance window's: LOADWINDOW=x,y,open,one line (EPlay's) */
 	short sound, quality;		/* Sound: on; its Quality (vsound.h's VQ_*) */
-} o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 1, VQ_8M12 };
+	short volume;			/* the strip's volume, 0 to SND_VOL_MAX */
+} o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 1, VQ_8M12, SND_VOL_MAX };
 
 static char path[200];
 static char *inf;		/* the file as read: written back with its lines changed */
@@ -98,6 +100,7 @@ void prefs_read(void)
 	o.sysfsel = (short)num("SYSFSEL", 0, 1, 0);
 	o.sound = (short)num("SOUND", 0, 1, 1);
 	o.quality = (short)num("QUALITY", 0, VQ_N - 1, VQ_8M12);
+	o.volume = (short)num("VOLUME", 0, SND_VOL_MAX, SND_VOL_MAX);
 	if (get("FOLDER", v, sizeof(o.folder)))
 		strcpy(o.folder, v);
 	if (get("GATE", v, sizeof(o.gate)))
@@ -154,6 +157,8 @@ static const char *note(const char *key)
 	if (!strcmp(key, "QUALITY"))
 		return "; The sound's quality: 0 8-bit mono 12.5 kHz, 1 8-bit mono 25 kHz, 2 8-bit stereo 12.5 kHz,\r\n"
 		       "; 3 8-bit stereo 25 kHz, 4 16-bit stereo 12.5 kHz, 5 16-bit stereo 25 kHz, 6 16-bit stereo 49 kHz";
+	if (!strcmp(key, "VOLUME"))
+		return "; The volume: 0 silent to 24 full";
 	if (!strcmp(key, "LOADWINDOW"))
 		return "; The Performance window's place: x,y, 1 if it was open at the end, 1 if one line";
 	return 0;
@@ -227,6 +232,7 @@ void prefs_flush(void)
 	PUTN("SYSFSEL", o.sysfsel);
 	PUTN("SOUND", o.sound);
 	PUTN("QUALITY", o.quality);
+	PUTN("VOLUME", o.volume);
 	if (o.folder[0])
 		put(&t, &n, "FOLDER", o.folder);
 	put(&t, &n, "ADDRESS", o.last);
@@ -259,6 +265,15 @@ int prefs_log(void) { return o.log; }
 int prefs_sysfsel(void) { return o.sysfsel; }
 int prefs_sound(void) { return o.sound; }
 int prefs_quality(void) { return o.quality; }
+int prefs_volume(void) { return o.volume; }
+
+void prefs_set_volume(int v)
+{
+	if (v != o.volume) {
+		o.volume = (short)v;
+		dirty = 1;
+	}
+}
 const char *prefs_folder(void) { return o.folder; }
 
 void prefs_set_folder(const char *dir)

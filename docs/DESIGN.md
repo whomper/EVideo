@@ -296,13 +296,14 @@ FireBee's, V4SA's) are unmeasured; their rate decides what the Gateway route giv
   - **Settings, Sound:** as the mock-up, the Quality from what the machine plays (8-bit mono and
     stereo at its nearest to 12.5 and 25 kHz; 16-bit stereo at 12.5, 25 and 49 kHz on a Falcon);
     INF `SOUND=`, `QUALITY=`.
-  - **Not yet:**
-    - The strip's volume: EPlay's steps and their split between the hardware and the samples are
-      EPlay's own; asked of the hub for common.
-    - The terminate handler that gives the sound and Timer A back after a crash: EPlay's term.c;
-      asked of the hub for common.
-    - The FireBee's XBIOS raw ring takes only 49,170 Hz: 192 KB/s of sound there (noted, not
-      measured).
+  - **The volume:** the strip's, common's (sndvol.c, EPlay's steps). The hardware takes its share
+    (the STE's LMC1992); the rest goes on the samples as they are written (snd_scale), and there the
+    ring holds at most half a second ahead, so a new volume is heard within it. INF `VOLUME=`.
+  - **However EVideo ends:** common's term.c (`term_install` at the start). Its terminate handler
+    puts the tick and the sound away after a crash or a MiNT signal.
+  - **The FireBee:** its XBIOS raw ring takes only 49,170 Hz, so about 192 KB/s of sound there.
+    Decided with the hub, 6 Dec 2026: lived with for 0.4 (the FireBee's network has the room);
+    resampling on the Atari only if a FireBee tester reports a problem.
 
 ## 8. Tests
 

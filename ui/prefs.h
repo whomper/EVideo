@@ -27,7 +27,9 @@ void prefs_set_last(const char *url);
 int prefs_log(void);
 int prefs_sysfsel(void);
 int prefs_sound(void);		/* Settings' Sound: on */
-int prefs_quality(void);	/* its Quality (vsound.h's VQ_*) */	/* "Use the system file selector" (guidelines 5.12) */
+int prefs_quality(void);	/* its Quality (vsound.h's VQ_*) */
+int prefs_volume(void);		/* the strip's volume, 0 to SND_VOL_MAX (snd.h) */
+void prefs_set_volume(int v);	/* "Use the system file selector" (guidelines 5.12) */
 const char *prefs_folder(void);	/* the folder last opened from or saved to ("" none) */
 void prefs_set_folder(const char *dir);
 void prefs_set_log(int on);

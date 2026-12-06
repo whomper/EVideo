@@ -12,6 +12,7 @@
 #define STRIP_PLAY 1
 #define STRIP_TIME 2
 #define STRIP_NAV 4
+#define STRIP_VOL 8
 #define STRIP_ALL 0xff
 
 void strip_init(void);

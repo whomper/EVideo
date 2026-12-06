@@ -55,7 +55,8 @@ opens a second, small one (see [[The Performance window]]).
 - **The strip:** the same controls as EPlay's: Play/Pause in the middle, the 10 s buttons either side of
   it (10 seconds back and on), Previous and Next further out (dim: they wait for a list of videos); under
   them the time played, the position bar (click on it to go there) and the video's length; the volume on
-  the right (it comes with a later EVideo: until then the sound plays at the machine's own volume).
+  the right: press on it, or drag along it, for the sound's volume (from silent to full; EVideo keeps it
+  for the next time).
 - **File:** Open... (^O) a video saved by EVideo; Open URL... (Shift+^O) a video's address; Save as...
   (Shift+^S) the video played, once all of it is in memory (see [[Saving a video]]); Quit (^Q).
 - **View:** Performance, the window of how EVideo keeps up.

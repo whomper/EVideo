@@ -12,10 +12,14 @@
  * Only what changed is drawn again: the times each second, Play/Pause as
  * it changes, a button as it is pressed.
  */
+#include <stdio.h>
 #include <string.h>
 #include "ui.h"
 #include "click.h"
 #include "strip.h"
+#include "prefs.h"
+#include "snd.h"
+#include "vsound.h"
 #include "player.h"
 #include "transport.h"
 
@@ -80,7 +84,9 @@ static void state(TP_STATE *s)
 	s->live = s->loaded && !s->len_ms;	/* (no length: a stream) */
 	s->can_skip = s->loaded && s->len_ms > 0;
 	s->held = held;
-	s->vol_max = 0;			/* (the sound comes with 0.3) */
+	/* the volume where there is sound to play (common's steps, snd.h) */
+	s->vol_max = vs_machine() && prefs_sound() ? SND_VOL_MAX : 0;
+	s->vol = s->vol_max ? prefs_volume() : 0;
 }
 
 void strip_draw(const GRECT *clip, int parts)
@@ -103,7 +109,7 @@ void strip_draw(const GRECT *clip, int parts)
 		tp_draw(TPP_ALL, &s);
 	} else
 		tp_draw((parts & STRIP_PLAY ? TPP_PLAY : 0) | (parts & STRIP_TIME ? TPP_TIME : 0) |
-			(parts & STRIP_NAV ? TPP_NAV : 0), &s);
+			(parts & STRIP_NAV ? TPP_NAV : 0) | (parts & STRIP_VOL ? TPP_VOL : 0), &s);
 	tp_end();
 	vs_clip(vdi_h, 0, pxy);
 	draw_forget();			/* (the VDI's attributes as transport.c left them) */
@@ -117,6 +123,8 @@ static void area(int parts, GRECT *a)
 		tp_area(-TPP_TIME, a);
 	else if (parts == STRIP_NAV)
 		tp_area(-TPP_NAV, a);
+	else if (parts == STRIP_VOL)
+		tp_area(-TPP_VOL, a);
 	else
 		*a = all;
 }
@@ -196,7 +204,33 @@ void strip_click(short x, short y)
 				player_seek((unsigned long)tp_pos_at(x) * (player_len_ms() / 100) / 10);
 		}
 		break;
-	default:			/* (Previous and Next: no list yet; the volume: 0.3) */
+	case TP_VOL:
+		/* the volume where it is let go, heard as it moves (as EPlay's) */
+		if (vs_machine() && prefs_sound()) {
+			short b = 1, k;
+			int last = -1;
+			while (b & 1) {
+				int v = tp_vol_at(x, SND_VOL_MAX);
+				if (v != last) {
+					last = v;
+					prefs_set_volume(v);
+					vs_volume(v);
+					strip_update(STRIP_VOL);
+					{
+						char l[40];
+						snprintf(l, sizeof(l), "EVIDEO volume %d\n", v);
+						nf_debug(l);	/* (the rigs') */
+					}
+				}
+				graf_mkstate(&x, &y, &b, &k);
+				if (b & 1) {
+					player_step();
+					evnt_timer_(20);
+				}
+			}
+		}
+		break;
+	default:			/* (Previous and Next: no list yet) */
 		break;
 	}
 }

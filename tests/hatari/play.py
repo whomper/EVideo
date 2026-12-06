@@ -183,11 +183,38 @@ try:
         time.sleep(3)
         away()
         print(r.shot("perf-small"))
+    sound_here = a.machine.split(":")[0] in ("STE", "TT", "Falcon", "Falcon-4", "FireBee")
+    vols = []
     if a.ui:
         r.key("space")
         check(wait_for("EVIDEO status: Paused", 20), "Space pauses")
         time.sleep(1)
         print(r.shot("paused"))
+        if sound_here:
+            # the strip's volume (common's steps, snd.h): a press held at its middle, the volume there
+            # heard at once, kept in the INF at the end. Pressed while paused: with the network
+            # quiet the rig loses no mouse packet (playing, Hatari lost them under FAKESTNG, and a
+            # packet whose head was lost moved the pointer across the bar)
+            x, y, w, h = [int(v) for v in [l for l in lines() if l.startswith("EVIDEO work")][-1].split()[2:6]]
+            g = dict(l.split("=") for l in r.xdo("getwindowgeometry", "--shell", r.win()).split())
+            nv = count("EVIDEO volume")
+            for k in range(3):      # (again where the press's packet was lost: --perf's note)
+                r.xdo("mousemove", str(int(g["X"]) + x + w - 6 - 7 * 8 + 7 * 4), str(int(g["Y"]) + y + h - 12))
+                time.sleep(0.4)
+                r.xdo("mousedown", "1")
+                time.sleep(0.4)
+                r.xdo("mouseup", "1")
+                time.sleep(1)
+                r.xdo("mousemove_relative", "--", "2", "0")
+                if wait_count("EVIDEO volume", nv, 5):
+                    break
+                print("  the volume pressed again")
+            vols = [int(l.split()[2]) for l in lines() if l.startswith("EVIDEO volume")]
+            check(wait_count("EVIDEO volume", nv, 10) and len(vols) > nv and 6 <= vols[nv] <= 18,
+                  "the strip's volume: a press at its middle (%s)" % (vols[nv:] or "nothing"))
+            time.sleep(1)
+            away()
+            print(r.shot("volume"))
         r.key("space")
         time.sleep(1)
         # the video kept in memory (0.4, decided 6 Dec 2026): 10 s back from 0:05 goes to the start
@@ -307,6 +334,22 @@ try:
         time.sleep(1)
         r.key("Return")
         check(wait_count("EVIDEO file opened", nf, 30), "Open...: the file opened")
+        # a jump in the file, all of it in memory: 10 s on from 0:01 is its last second (7 s of 8),
+        # from the picture kept at 5 s, the frames and the sound between replayed (the end-of-run
+        # check: it plays from its place)
+        # (once the whole file is in memory: it is read at the network's pace, about 100 KB/s here)
+        def played_from(sec):
+            return any(l.startswith("EVIDEO status: Playing: 0:0") and int(l.split("Playing: 0:")[1][:2]) >= sec
+                       for l in lines()[nf_at:])
+        nf_at = len(lines())
+        end = time.time() + 40
+        while not played_from(3) and time.time() < end:
+            time.sleep(0.3)
+        check(played_from(3), "the file playing at 0:03")
+        if played_from(3):
+            nm = count("jump in memory")
+            r.key("Right")
+            check(wait_count("jump in memory", nm, 10), "Right in the file: a jump in memory")
         check(wait_count("EVIDEO ended", ne, a.secs * 6 + 60), "and played to its end, the Gateway stopped")
         if sound:
             check(count("EVIDEO sound from 0.0 s") >= 2, "with its sound")
@@ -319,7 +362,28 @@ try:
         print("  ^Q again")
         r.key("ctrl+q")
         done = wait_for("EVIDEO done", 15)
+    # each jump in memory plays from its place: the next time shown is the place's, not the picture
+    # kept before it (the frames between replayed unseen, the sound's packets among them passed over)
+    ev, bad_jumps, jumps = lines(), [], 0
+    for i, l in enumerate(ev):
+        if "jump in memory to" in l:
+            jumps += 1
+            to = float(l.split("jump in memory to ")[1].split()[0])
+            nxt = [m for m in ev[i + 1:] if m.startswith("EVIDEO status: Playing: ")]
+            if nxt:
+                mm, ss = nxt[0].split("Playing: ")[1].split()[0].split(":")
+                if int(mm) * 60 + int(ss) < int(to) - 1:
+                    bad_jumps.append("%s s shown %s:%s" % (to, mm, ss))
+    if jumps:
+        check(not bad_jumps, "%d jumps in memory, each playing from its place%s" %
+              (jumps, (": " + ", ".join(bad_jumps)) if bad_jumps else ""))
     check(done, "quit")
+    check(any(l.startswith("AERA term") for l in r.console().splitlines()),
+          "the terminate handler ran at the end (common's term.c: nothing left to put away)")
+    if a.ui and sound_here:
+        infs = [n for n in os.listdir(r.hd) if n.lower() == "evideo.inf"]
+        inf = open(os.path.join(r.hd, infs[0]), errors="replace").read() if infs else ""
+        check(("VOLUME=%d" % vols[-1]) in inf if vols else False, "the INF keeps the volume")
     # Write a log is on (LOG=1): evideo.log beside the program, with the run's lines
     logs = [n for n in os.listdir(r.hd) if n.lower() == "evideo.log"]
     text = open(os.path.join(r.hd, logs[0]), errors="replace").read() if logs else ""

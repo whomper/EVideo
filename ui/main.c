@@ -19,6 +19,7 @@
 #include "player.h"
 #include "strip.h"
 #include "crash.h"
+#include "term.h"
 #include "evlog.h"
 #include "prefs.h"
 #include "busy.h"
@@ -499,6 +500,7 @@ int app_main(void)
 	vst_alignment(vdi_h, 0, 5);
 	text_font(vdi_h, 1, cw, ch);
 	crash_install(app_dir(), "EVideo", app_version);
+	term_install();		/* (the sound and its tick put away however EVideo ends: common's term.c) */
 	crash_cleanup = crash_quit;
 	dlg_redraw_hook = redraw_under;
 	wind_get(0, WF_WORKXYWH, &desk_x, &desk_y, &desk_w, &desk_h);

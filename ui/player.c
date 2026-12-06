@@ -195,6 +195,7 @@ void player_init(void)
 	}
 	vc_setup(cache_alloc, big_free);
 	vs_setup();
+	vs_volume(prefs_volume());
 }
 
 void player_exit(void)
@@ -1055,6 +1056,12 @@ static int replay(void)
 		long n = vc_get(play_pos, &b);
 		if (n <= 0 || avs_next(b, (unsigned long)n, (unsigned long)n, &p) != n)
 			return n == 0;	/* (n 0: not come yet; else gone: played from here) */
+		if (p.type != 'V' && p.type != 'E') {
+			play_pos += n;	/* (the sound and the rest between the frames: passed over,
+					   the sound starting at the place itself) */
+			vc_playing(play_pos);
+			continue;
+		}
 		if (p.type != 'V' || be32(p.body) >= seek_to) {
 			seeking = 0;	/* (the frame at the place, or the end: played as they come) */
 			break;

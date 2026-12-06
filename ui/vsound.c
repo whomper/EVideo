@@ -48,6 +48,9 @@ static long rate, bpf, lead;
 static unsigned long from;		/* the video's time at the ring's first frame */
 static long silent0;			/* snd_silent at the DMA's start */
 static int said_busy;
+static int vol = SND_VOL_MAX;
+static long gain = 32768;		/* the samples' share of the volume (Q15) */
+static int form;
 
 void vs_setup(void)
 {
@@ -141,6 +144,7 @@ int vs_open(int kind, long r, unsigned long from_ms)
 		return 0;
 	}
 	said_busy = 0;
+	form = kind;
 	bpf = kind == SND_S16_STEREO ? 4 : kind == SND_S8_STEREO ? 2 : 1;
 	/* two seconds' ring (128 KB at the most: ST RAM), a tenth of a second
 	   the least written ahead before silence */
@@ -157,6 +161,7 @@ int vs_open(int kind, long r, unsigned long from_ms)
 	from = from_ms;
 	playing = 0;
 	on = 1;
+	gain = snd_set_volume(vol);	/* (the sound taken: the hardware's share now) */
 	feed_on(tick, 250);
 	return 1;
 }
@@ -192,6 +197,13 @@ long vs_write(const unsigned char *d, long n)
 		return 0;
 	while (n >= bpf) {
 		long room = snd_room(), k;
+		/* (where the volume goes on the samples, half a second ahead at
+		   most: a new volume heard within it, not after the whole ring) */
+		if (!(snd_dma8 && !snd_dma8_interp)) {
+			long most = rate / 2 - (snd_written() - snd_played());
+			if (room > most)
+				room = most;
+		}
 		unsigned char *p;
 		if (room <= 0)
 			break;
@@ -203,6 +215,7 @@ long vs_write(const unsigned char *d, long n)
 		if (k <= 0)
 			break;
 		memcpy(p, d, (size_t)(k * bpf));
+		snd_scale(p, k * bpf, form, gain);
 		snd_wrote(k);
 		d += k * bpf;
 		n -= k * bpf;
@@ -250,7 +263,17 @@ int vs_resume(void)
 {
 	if (!on || !snd_paused())
 		return 1;
-	return snd_resume();
+	if (!snd_resume())
+		return 0;
+	gain = snd_set_volume(vol);
+	return 1;
+}
+
+void vs_volume(int v)
+{
+	vol = v;
+	if (on && !snd_paused())
+		gain = snd_set_volume(v);	/* (what is in the ring plays at the old gain: two seconds at most) */
 }
 
 void vs_poll(void)
