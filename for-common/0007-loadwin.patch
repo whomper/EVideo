@@ -1,6 +1,6 @@
 diff --git a/common/tests/loadwin/.gitignore b/common/tests/loadwin/.gitignore
 new file mode 100644
-index 00000000..3d433392
+index 0000000..3d43339
 --- /dev/null
 +++ b/common/tests/loadwin/.gitignore
 @@ -0,0 +1,2 @@
@@ -8,7 +8,7 @@ index 00000000..3d433392
 +__pycache__/
 diff --git a/common/tests/loadwin/Makefile b/common/tests/loadwin/Makefile
 new file mode 100644
-index 00000000..2f13867f
+index 0000000..2f13867
 --- /dev/null
 +++ b/common/tests/loadwin/Makefile
 @@ -0,0 +1,59 @@
@@ -73,7 +73,7 @@ index 00000000..2f13867f
 +.PHONY: prg
 diff --git a/common/tests/loadwin/lwtest.c b/common/tests/loadwin/lwtest.c
 new file mode 100644
-index 00000000..7c239ae6
+index 0000000..7c239ae
 --- /dev/null
 +++ b/common/tests/loadwin/lwtest.c
 @@ -0,0 +1,112 @@
@@ -364,7 +364,7 @@ HcmV?d00001
 
 diff --git a/common/tests/loadwin/run.py b/common/tests/loadwin/run.py
 new file mode 100755
-index 00000000..6b8fd938
+index 0000000..6b8fd93
 --- /dev/null
 +++ b/common/tests/loadwin/run.py
 @@ -0,0 +1,61 @@
@@ -431,10 +431,10 @@ index 00000000..6b8fd938
 +sys.exit(1 if failed else 0)
 diff --git a/common/tests/loadwin/stub/tos.h b/common/tests/loadwin/stub/tos.h
 new file mode 100644
-index 00000000..fda13ce6
+index 0000000..0431140
 --- /dev/null
 +++ b/common/tests/loadwin/stub/tos.h
-@@ -0,0 +1,8 @@
+@@ -0,0 +1,9 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later
 + * Copyright (C) 2026 AERA | Erez Yaary */
 +/* the host test's stand-in for tos.h: what loadwin.c calls of it */
@@ -442,10 +442,11 @@ index 00000000..fda13ce6
 +#define STUB_TOS_H
 +unsigned long tos_hz200(void);
 +void nf_debug(const char *s);
++extern long nf_on;
 +#endif
 diff --git a/common/tests/loadwin/stub/ui.h b/common/tests/loadwin/stub/ui.h
 new file mode 100644
-index 00000000..b5e8426e
+index 0000000..b5e8426
 --- /dev/null
 +++ b/common/tests/loadwin/stub/ui.h
 @@ -0,0 +1,13 @@
@@ -464,10 +465,10 @@ index 00000000..b5e8426e
 +#endif
 diff --git a/common/tests/loadwin/test_loadwin.c b/common/tests/loadwin/test_loadwin.c
 new file mode 100644
-index 00000000..5e1c3514
+index 0000000..ca8d72d
 --- /dev/null
 +++ b/common/tests/loadwin/test_loadwin.c
-@@ -0,0 +1,304 @@
+@@ -0,0 +1,381 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later
 + * Copyright (C) 2026 AERA | Erez Yaary */
 +/*
@@ -476,7 +477,9 @@ index 00000000..5e1c3514
 + * what it draws: the layout of EPlay's rows (a Falcon's three, an STE's
 + * two) and of EVideo's four in both views, the meters' colours by zone and
 + * a green meter's, the patterns on a mono screen, the peak held, the bar,
-+ * and nothing drawn again when nothing changed. make test
++ * and nothing drawn again when nothing changed; no more rows than
++ * LW_MAX_ROWS, a second line only on a row that has one, the starting
++ * footer, the rigs' height line, a long figure cut. make test
 + */
 +#include <stdio.h>
 +#include <stdarg.h>
@@ -606,7 +609,11 @@ index 00000000..5e1c3514
 +short wind_find(short x, short y) { (void)x, (void)y; return 3; }
 +short graf_mouse(short m, void *f) { (void)m, (void)f; return 1; }
 +short alert(short def, const char *fmt, ...) { (void)def, (void)fmt; return 1; }
-+void nf_debug(const char *s) { (void)s; }
++long nf_on;
++static char nf_last[96];
++static int n_nf;
++void nf_debug(const char *s) { snprintf(nf_last, sizeof(nf_last), "%s", s); n_nf++; }
++void vqt_attributes(short h, short *at) { (void)h; memset(at, 0, 10 * sizeof(short)); at[7] = 13; }
 +unsigned long tos_hz200(void)
 +{ static unsigned long t; return t += 200; }
 +int press_track(const GRECT *r, short x, short y, void (*idle)(void), void (*msg)(short *m), short *dx, short *dy)
@@ -763,21 +770,92 @@ index 00000000..5e1c3514
 +	lw_close();
 +}
 +
++static const LW_ROW six[] = { { LW_METER, "68030", 0, 0, 0, 0 }, { LW_METER, "Frames", 0, 1, 1, 0 },
++			      { LW_BAR, "Video ready", "Ready", 0, 0, 0 }, { LW_BAR, "Kept", 0, 0, 0, 1 },
++			      { LW_METER, "Fifth", 0, 1, 0, 0 }, { LW_BAR, "Sixth", 0, 0, 0, 0 } };
++
++static void test_edges(void)
++{
++	LW_DEF d;
++	int from;
++	short msg[8];
++	small_on = 0;
++	planes = 4;
++	/* more rows than LW_MAX_ROWS: the first four, nothing past them */
++	d = def_of(six, 6, 13);
++	lw_open(&d);
++	check(win_w == 392 && win_h == 181, "six rows given: the first four laid out (392 x 181)");
++	from = n_fill;
++	lw_meter(4, 50, 0, 0);
++	lw_sub(4, "past the end");
++	lw_bar(5, 1, 2, "x", "x", "2 s");
++	check(n_fill == from, "rows past LW_MAX_ROWS: nothing drawn, nothing written");
++	/* a second line on a row without one: nothing */
++	from = n_fill;
++	lw_sub(0, "not mine");
++	check(n_fill == from, "lw_sub on a row with no second line: nothing drawn");
++	from = n_fill;
++	lw_sub(1, "of 12.5; 0 late");
++	check(n_fill > from, "lw_sub on the frames' row: drawn");
++	from = n_fill;
++	lw_sub(1, "of 12.5; 0 late");
++	check(n_fill == from, "the same second line again: nothing drawn");
++	/* a figure past 11 characters: cut, and the same again not drawn */
++	lw_meter(0, 50, "123456789012345", 0);
++	from = n_fill;
++	lw_meter(0, 50, "123456789012345", 0);
++	check(n_fill == from, "a long figure given again: nothing drawn");
++	lw_close();
++	/* the starting footer, before the first look */
++	d = def_of(evideo, 4, 13);
++	d.foot = "Nothing plays.";
++	lw_open(&d);
++	msg[0] = WM_REDRAW, msg[3] = 3, msg[4] = win.x, msg[5] = win.y, msg[6] = win.w, msg[7] = win.h;
++	lw_message(msg);
++	check(!strcmp(last_text, "Nothing plays."), "the footer before the first look: the one lw_open was given");
++	lw_close();
++}
++
++static int looks;
++static void look(void) { looks++; }
++
++static void test_nf(void)
++{
++	LW_DEF d = def_of(evideo, 4, 13);
++	d.look = look;
++	d.nf = "EVIDEO load";
++	nf_on = 0;
++	lw_open(&d);
++	n_nf = 0;		/* (the open's window line: nf_debug itself does nothing then) */
++	lw_step();
++	check(looks == 1 && n_nf == 0, "without NatFeats: the look, no rig lines");
++	lw_close();
++	nf_on = 1;
++	lw_open(&d);
++	check(!strncmp(nf_last, "EVIDEO load window ", 19), "the open: \"EVIDEO load window ...\"");
++	lw_step();
++	check(!strcmp(nf_last, "EVIDEO load height 13 of 13\n"), "after a look: \"EVIDEO load height 13 of 13\"");
++	lw_close();
++	nf_on = 0;
++}
++
 +int main(void)
 +{
 +	test_layout();
 +	test_meters();
 +	test_mono();
 +	test_small();
++	test_edges();
++	test_nf();
 +	printf("%s: %d of %d checks\n", fails ? "FAILED" : "ok", checks - fails, checks);
 +	return fails ? 1 : 0;
 +}
 diff --git a/common/ui/loadwin.c b/common/ui/loadwin.c
 new file mode 100644
-index 00000000..b6007971
+index 0000000..f55ceb8
 --- /dev/null
 +++ b/common/ui/loadwin.c
-@@ -0,0 +1,810 @@
+@@ -0,0 +1,835 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later
 + * Copyright (C) 2026 AERA | Erez Yaary */
 +/*
@@ -808,6 +886,7 @@ index 00000000..b6007971
 +#define PEAK_S 10		/* seconds the most is held */
 +
 +static const LW_DEF *def;
++static int nrows;		/* def's, no more than LW_MAX_ROWS */
 +static short lw = -1;
 +static GRECT work;
 +static unsigned long next_at;	/* (200 Hz: the next look) */
@@ -836,6 +915,24 @@ index 00000000..b6007971
 +static short mx, lab_w, seg_w, seg_h, foot_y, win_w, win_h, row_y[LW_MAX_ROWS];
 +static short segs, bar_w, tdy;	/* a meter's segments, a bar's width, the text above the meters (small view) */
 +static short lab_x[LW_MAX_ROWS], met_x[LW_MAX_ROWS], fig_x[LW_MAX_ROWS], fig_c[LW_MAX_ROWS];
++
++/* s (0: "") into d of n, cut to fit: 1 when d changed (the look's figures
++   compared first and copied only when they differ: no snprintf each second
++   on an ST) */
++static int put(char *d, size_t n, const char *s)
++{
++	size_t i;
++	if (!s)
++		s = "";
++	for (i = 0; i + 1 < n && s[i] && d[i] == s[i]; i++)
++		;
++	if (i + 1 >= n || d[i] == s[i])
++		return 0;
++	for (; i + 1 < n && s[i]; i++)
++		d[i] = s[i];
++	d[i] = 0;
++	return 1;
++}
 +
 +static int colour(void)
 +{
@@ -1021,10 +1118,11 @@ index 00000000..b6007971
 +		text_at(r.x, r.y, "  -", 3, 3, TX_BOLD);
 +		return;
 +	}
-+	if (m->fig[line][0])
-+		snprintf(b, sizeof(b), "%s", m->fig[line]);
-+	else
-+		snprintf(b, sizeof(b), line ? "%3d%%" : "%3d %%", m->pc);
++	if (m->fig[line][0]) {
++		text_at(r.x, r.y, m->fig[line], (long)strlen(m->fig[line]), fig_c[row], TX_BOLD);
++		return;
++	}
++	snprintf(b, sizeof(b), line ? "%3d%%" : "%3d %%", m->pc);	/* (drawn only when it changed) */
 +	text_at(r.x, r.y, b, (long)strlen(b), fig_c[row], TX_BOLD);
 +}
 +
@@ -1110,7 +1208,7 @@ index 00000000..b6007971
 +{
 +	int row, k;
 +	fill(&work, C_WHITE);
-+	for (row = 0; row < def->nrows; row++) {
++	for (row = 0; row < nrows; row++) {
 +		if (!shown(row))
 +			continue;
 +		label(row);
@@ -1128,7 +1226,7 @@ index 00000000..b6007971
 +	}
 +	if (line)
 +		return;
-+	for (row = 0; row < def->nrows; row++)
++	for (row = 0; row < nrows; row++)
 +		if (def->rows[row].kind == LW_BAR)
 +			scale(row, 0);
 +	line_col((short)(work.x + 1), (short)(work.y + foot_y - 4), (short)(work.x + work.w - 2), (short)(work.y + foot_y - 4),
@@ -1219,13 +1317,12 @@ index 00000000..b6007971
 +{
 +	METER *m;
 +	int lit, pk, i, most = 0, olit, opk, opc, omost, figs;
-+	if (row < 0 || !def || row >= def->nrows)
++	if (row < 0 || !def || row >= nrows)
 +		return;
 +	m = &met[row];
 +	olit = m->lit, opk = m->peak, opc = m->pc, omost = m->most;
-+	figs = strcmp(m->fig[0], figure_text ? figure_text : "") || strcmp(m->fig[1], small_figure ? small_figure : "");
-+	snprintf(m->fig[0], sizeof(m->fig[0]), "%s", figure_text ? figure_text : "");
-+	snprintf(m->fig[1], sizeof(m->fig[1]), "%s", small_figure ? small_figure : "");
++	figs = put(m->fig[0], sizeof(m->fig[0]), figure_text);
++	figs |= put(m->fig[1], sizeof(m->fig[1]), small_figure);
 +	if (pc >= 0) {
 +		m->hist[m->hn++ % PEAK_S] = pc;
 +		for (i = 0; i < PEAK_S && i < m->hn; i++)
@@ -1265,16 +1362,15 @@ index 00000000..b6007971
 +{
 +	BAR *b;
 +	int changed;
-+	if (row < 0 || !def || row >= def->nrows)
++	if (row < 0 || !def || row >= nrows)
 +		return;
 +	b = &bar[row];
-+	changed = value != b->value || max != b->max || strcmp(b->fig[0], figure_text ? figure_text : "") ||
-+		  strcmp(b->fig[1], small_figure ? small_figure : "") || strcmp(b->end, scale_end ? scale_end : "");
++	changed = value != b->value || max != b->max;
++	changed |= put(b->fig[0], sizeof(b->fig[0]), figure_text);
++	changed |= put(b->fig[1], sizeof(b->fig[1]), small_figure);
++	changed |= put(b->end, sizeof(b->end), scale_end);
 +	b->value = value;
 +	b->max = max;
-+	snprintf(b->fig[0], sizeof(b->fig[0]), "%s", figure_text ? figure_text : "");
-+	snprintf(b->fig[1], sizeof(b->fig[1]), "%s", small_figure ? small_figure : "");
-+	snprintf(b->end, sizeof(b->end), "%s", scale_end ? scale_end : "");
 +	if (lw > 0 && shown(row) && changed) {
 +		GRECT a;
 +		a.x = work.x;
@@ -1292,10 +1388,9 @@ index 00000000..b6007971
 +
 +void lw_sub(int row, const char *text)
 +{
-+	if (row < 0 || !def || row >= def->nrows || !strcmp(sub[row], text ? text : ""))
-+		return;
-+	snprintf(sub[row], sizeof(sub[row]), "%s", text ? text : "");
-+	if (lw > 0 && !line) {
++	if (row < 0 || !def || row >= nrows || def->rows[row].kind != LW_METER || !def->rows[row].sub)
++		return;			/* (a row with no second line: nothing to draw) */
++	if (put(sub[row], sizeof(sub[row]), text) && lw > 0 && !line) {
 +		GRECT a;
 +		a.x = work.x;
 +		a.y = meter_y(row);
@@ -1313,10 +1408,7 @@ index 00000000..b6007971
 +
 +void lw_foot(const char *text)
 +{
-+	if (!strcmp(foot, text ? text : ""))
-+		return;
-+	snprintf(foot, sizeof(foot), "%s", text ? text : "");
-+	if (lw > 0 && !line) {
++	if (put(foot, sizeof(foot), text) && lw > 0 && !line) {
 +		GRECT a;
 +		a.x = work.x;
 +		a.y = (short)(work.y + foot_y);
@@ -1356,7 +1448,7 @@ index 00000000..b6007971
 +		tdy = (short)((ch - seg_h) / 2);
 +		bar_w = 40;
 +		x = mx;
-+		for (r = 0; r < def->nrows; r++) {
++		for (r = 0; r < nrows; r++) {
 +			int is_bar = def->rows[r].kind == LW_BAR;
 +			const char *l = label_of(r);
 +			if (def->rows[r].no_small)
@@ -1382,7 +1474,7 @@ index 00000000..b6007971
 +	seg_h = ch >= 14 ? (short)(ch - 2) : 10;
 +	bar_w = (short)(segs * seg_w);
 +	y = (short)(ch / 2 + 4);
-+	for (r = 0; r < def->nrows; r++) {
++	for (r = 0; r < nrows; r++) {
 +		/* a meter (a bar), its scale's ticks and figures under it; a
 +		   meter with a second line two lines of text, the others one */
 +		row_y[r] = y;
@@ -1428,6 +1520,7 @@ index 00000000..b6007971
 +		return 1;
 +	}
 +	def = d;
++	nrows = d->nrows < 0 ? 0 : d->nrows > LW_MAX_ROWS ? LW_MAX_ROWS : d->nrows;
 +	line = def->small_view ? def->small_view() : 0;
 +	layout();
 +	wind_calc(0, LKIND, 0, 0, win_w, win_h, &x, &y, &bw, &bh);
@@ -1460,6 +1553,7 @@ index 00000000..b6007971
 +		sub[r][0] = 0;
 +	}
 +	foot[0] = 0;
++	put(foot, sizeof(foot), def->foot);	/* (until the first look) */
 +	if (def->watch)
 +		def->watch(1);
 +	next_at = 0;
@@ -1476,7 +1570,7 @@ index 00000000..b6007971
 +	int r;
 +	line = l;
 +	layout();
-+	for (r = 0; r < def->nrows; r++)
++	for (r = 0; r < nrows; r++)
 +		meter_segs(&met[r]);
 +	wind_get(lw, WF_CURRXYWH, &x, &y, &w, &h);
 +	wind_calc(0, LKIND, 0, 0, win_w, win_h, &d, &d, &bw, &bh);
@@ -1587,13 +1681,22 @@ index 00000000..b6007971
 +		return;
 +	next_at = now + 200;
 +	def->look();
++	if (def->nf && nf_on) {
++		/* (the rigs (NATFEATS=1 only): the text height the window leaves for the others,
++		   which take it as set; EPlay's 4 Dec 2026) */
++		short at[10];
++		char d[64];
++		vqt_attributes(vdi_h, at);
++		snprintf(d, sizeof(d), "%s height %d of %d\n", def->nf, at[7], ch >= 16 ? 13 : 6);
++		nf_debug(d);
++	}
 +}
 diff --git a/common/ui/loadwin.h b/common/ui/loadwin.h
 new file mode 100644
-index 00000000..4406c7a6
+index 0000000..1001df3
 --- /dev/null
 +++ b/common/ui/loadwin.h
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,96 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later
 + * Copyright (C) 2026 AERA | Erez Yaary */
 +/*
@@ -1644,12 +1747,17 @@ index 00000000..4406c7a6
 +
 +typedef struct {
 +	const LW_ROW *rows;
-+	int nrows;			/* up to LW_MAX_ROWS */
++	int nrows;			/* up to LW_MAX_ROWS (more are left out) */
 +	short lab_cols;			/* the regular view's labels, in columns (EPlay: 23 with the DSP's line, 13 without) */
-+	const char *nf;			/* the rigs' NatFeats lines' start: "EPLAY load" gives "EPLAY load window x y w h full" */
++	const char *nf;			/* the rigs' NatFeats lines' start (0: none): "EPLAY load" gives
++					   "EPLAY load window x y w h full" at the open and a change of view,
++					   "EPLAY load height 13 of 13" after each look */
++	const char *foot;		/* the footer until the first look ("Nothing plays."; 0: none) */
 +	void (*look)(void);		/* once a second while open: lw_meter, lw_bar, lw_sub, lw_foot */
 +	void (*watch)(int on);		/* the window opened (1) or closed (0): the app measures meanwhile (0: none) */
-+	void (*forget)(void);		/* the app's drawing attributes not as it left them (its draw_forget) */
++	void (*forget)(void);		/* the app's drawing attributes not as it left them (its draw_forget):
++					   its own text height's cache too, since the engine sets
++					   the height with vst_height itself */
 +	/* the INF: the place (1 when there is one), whether open, the small view */
 +	int (*place)(short *x, short *y);
 +	void (*set_place)(short x, short y, int open);
@@ -1668,9 +1776,13 @@ index 00000000..4406c7a6
 +int lw_small(void);		/* the small view shown */
 +
 +/* the look's figures, for row: a meter's percent (-1: none, "-"), and its
-+   figure as text (0: "n %" as EPlay's; the small view "n%"); a bar's
++   figure as text (0: "n %" as EPlay's; the small view "n%"); a figure is
++   at most 11 characters (cut there; the regular view shows 7, the small
++   view 4 for a meter and 6 for a bar); a bar's
 +   value of max (value -1: none, "-"), its figure, and its scale's end at
-+   the right ("5 s"; 0: none); a meter's second line; the footer */
++   the right ("5 s"; 0: none); a meter's second line (31 characters; a row
++   without one: nothing); the footer (63). Each is compared with what is
++   drawn, and drawn again only when it changed. */
 +void lw_meter(int row, int pc, const char *figure, const char *small_figure);
 +void lw_bar(int row, long value, long max, const char *figure, const char *small_figure, const char *scale_end);
 +void lw_sub(int row, const char *text);
