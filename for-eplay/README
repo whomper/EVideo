@@ -1,0 +1,16 @@
+EPlay's switch to common's Performance window (for-common/0007-loadwin.patch)
+
+common/ui/loadwin.h takes the name loadwin.h, and EPlay's -Iui comes before
+-Icommon/ui, so EPlay's own window moves to ui/perfwin.c and ui/perfwin.h
+(the same loadw_* calls as before; perfwin.c is EPlay's rows and its real
+figures from play_load on common's engine):
+
+  git rm ui/loadwin.c ui/loadwin.h
+  cp perfwin.c perfwin.h ui/
+  ui/main.c:  #include "loadwin.h"  ->  #include "perfwin.h"
+  Makefile:   OWN: loadwin -> perfwin;  CUI: add loadwin
+
+Tried on EPlay 1.70 with the patch: make with no warnings; its
+tests/hatari/load_test.py passes (Falcon-4 wav and line, STE wav), its
+"EPLAY load window/height" lines from the engine, "cpu" and "scale" from
+perfwin.c's look.
