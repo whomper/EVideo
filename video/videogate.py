@@ -146,6 +146,8 @@ class Config:
     timeout = 30
     verbose = False
     jf_port = 8096
+    playing = {}                    # an Atari's address -> its streams' stop flags (threading.Event)
+    playing_lock = threading.Lock()
 
 
 class CheckedProxy:
@@ -357,9 +359,11 @@ def child_env():
             if k.lower() not in ("no_proxy", "http_proxy", "https_proxy", "all_proxy", "ftp_proxy")}
 
 
-def probe(url, height=0):
+def probe(url, height=0, stop=None):
     """yt-dlp's account of the video, and with height its picture's stream
-    (the smallest at least that high, else the largest): a dict"""
+    (the smallest at least that high, else the largest): a dict. stop: the
+    request's flag, set when the same Atari asks for another (yt-dlp is
+    stopped then)"""
     checked_url(url)
     sel = "bv*[height>=%d][protocol^=http]/bv*[protocol^=http]/b[protocol^=http]/bv*/b" % height if height else "b/bv*"
     args = [Config.ytdlp, "--no-config", "--no-playlist", "--playlist-items", "1", "--no-warnings", "-J",
@@ -368,11 +372,22 @@ def probe(url, height=0):
         args += ["--proxy", Config.proxy.url]
     args += ["--", url]
     try:
-        r = subprocess.run(args, capture_output=True, timeout=Config.timeout * 2, env=child_env())
-    except subprocess.TimeoutExpired:
-        raise Refused(502, "the site took too long")
+        p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=child_env())
     except OSError:
         raise Refused(502, "no yt-dlp on the Gateway")
+    out = []
+    t = threading.Thread(target=lambda: out.extend(p.communicate()), daemon=True)
+    t.start()
+    end = time.time() + Config.timeout * 2
+    while t.is_alive():
+        t.join(0.1)
+        if (stop is not None and stop.is_set()) or time.time() > end:
+            p.kill()
+            t.join()
+            if stop is not None and stop.is_set():
+                raise Refused(409, "another video asked for")
+            raise Refused(502, "the site took too long")
+    r = subprocess.CompletedProcess(args, p.returncode, out[0] if out else b"", out[1] if len(out) > 1 else b"")
     if r.returncode != 0:
         err = r.stderr.decode("utf-8", "replace").strip().splitlines()
         why = err[-1] if err else "yt-dlp failed"
@@ -663,7 +678,18 @@ class Handler(BaseHTTPRequestHandler):
         else:
             url = plain_url(q.get("url", ""))
             host = checked_url(url)
-        if not Config.jobs.acquire(blocking=False):
+        # one video an Atari: its earlier streams stop (a jump, then another at once, would
+        # otherwise hold the Gateway's places with streams nobody reads any more)
+        me = self.client_address[0]
+        stop = threading.Event()
+        with Config.playing_lock:
+            older = Config.playing.get(me, [])
+            for e in older:
+                e.set()
+            Config.playing[me] = older + [stop]
+        if not Config.jobs.acquire(timeout=10 if older else 0.01):
+            with Config.playing_lock:
+                Config.playing[me].remove(stop)
             raise Refused(503, "too many videos at once")
         t0, sent, why, lease = time.time(), [0], "ended", None
         try:
@@ -672,8 +698,8 @@ class Handler(BaseHTTPRequestHandler):
                 lease = Config.proxy.lease(info["_jf"][1])
                 info["url"] = "http://%s/%s/Videos/%s/stream?static=true" % (JF_HOST, lease, info["_jf"][0])
             else:
-                info = probe(url, h)
-            why = self.stream(info, fmt, w, h, fps, at, kbs, par, sent, col, pal, ahead)
+                info = probe(url, h, stop)
+            why = self.stream(info, fmt, w, h, fps, at, kbs, par, sent, col, pal, ahead, stop)
         except Refused:
             raise
         except OSError:
@@ -682,10 +708,16 @@ class Handler(BaseHTTPRequestHandler):
             if lease:
                 Config.proxy.unlease(lease)
             Config.jobs.release()
+            with Config.playing_lock:
+                left = [e for e in Config.playing.get(me, []) if e is not stop]
+                if left:
+                    Config.playing[me] = left
+                else:
+                    Config.playing.pop(me, None)
         aeragate.say("videogate: %s watched a video on %s for %d s, %d KB (%s)" %
                      (self.client_address[0], host, time.time() - t0, sent[0] // 1024, why))
 
-    def stream(self, info, fmt, w, h, fps, at, kbs, par, sent, col="screen", pal=None, ahead=LEAD):
+    def stream(self, info, fmt, w, h, fps, at, kbs, par, sent, col="screen", pal=None, ahead=LEAD, stop=None):
         media = media_of(info)
         if not media:
             aeragate.say("videogate: no stream for that video: " + why_none(info))
@@ -755,6 +787,9 @@ class Handler(BaseHTTPRequestHandler):
         why = "ended"
         try:
             while True:
+                if stop is not None and stop.is_set():
+                    why = "another video asked for"
+                    break
                 fr = read_exactly(dec.stdout, frame)
                 if len(fr) < frame:
                     break
@@ -801,6 +836,8 @@ class Handler(BaseHTTPRequestHandler):
                             else:
                                 thresh -= 4
                             window = window[-1:]
+            if stop is not None and stop.is_set():
+                return "another video asked for, %d frames of %d" % (shown, i)
             dec.wait(timeout=5)
             if not shown:
                 e = err[-1] if err else "nothing came"

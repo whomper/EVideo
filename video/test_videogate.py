@@ -363,12 +363,33 @@ def main():
         pk, _ = packets(b)
         check(s == 200 and pk[-1][0] == "E" and struct.unpack(">H", pk[-1][2][:2])[0] == 1,
               "a stream that doesn't open: E with 1 (%r)" % (pk[-1][2][2:60] if pk else b""))
-        # two at once, a third refused
+        # one Atari, one video: three asked at once from here, each stops the one before (a jump,
+        # then another: the Gateway's places not held by streams nobody reads); the last plays whole
         import concurrent.futures as cf
         with cf.ThreadPoolExecutor(3) as ex:
-            fs = [ex.submit(g.get, "/play?" + q(url=url, fmt="tc16", w=320, h=200, fps=1250)) for _ in range(3)]
-            codes = sorted(f.result()[0] for f in fs)
-        check(codes == [200, 200, 503], "two at once, the third 503: %s" % codes)
+            fs = []
+            for _ in range(3):
+                fs.append(ex.submit(g.get, "/play?" + q(url=url, fmt="tc16", w=320, h=200, fps=1250)))
+                time.sleep(0.3)
+            res = [f.result() for f in fs]
+        last = packets(res[-1][2])[0]
+        check(res[-1][0] == 200 and sum(1 for p in last if p[0] == "V") >= 45 and last[-1][0] == "E",
+              "three from one Atari: the last plays whole (%s)" % [r[0] for r in res])
+        glog = open(os.path.join(work, "gate.log")).read()
+        check(glog.count("another video asked for") >= 2, "and the two before it stopped (the log says so)")
+        # two Ataris playing (not reading: their places held), a third Atari: 503
+        held = []
+        for src in ("127.0.0.2", "127.0.0.3"):
+            sk = socket.socket()
+            sk.bind((src, 0))
+            sk.connect(("127.0.0.1", g.port))
+            sk.sendall(("GET /play?%s HTTP/1.0\r\n\r\n" % q(url=url, fmt="st4", w=320, h=200, fps=1250)).encode())
+            held.append(sk)
+        time.sleep(1.5)
+        s, _, b = g.get("/play?" + q(url=url, fmt="st4", w=160, h=96, fps=1250))
+        check(s == 503 and b"too many videos at once" in b, "two other Ataris playing: a third 503 (%d)" % s)
+        for sk in held:
+            sk.close()
         # an Atari that stops reading for a while (paused, its memory full): the clock waits, no
         # frame is left out for the time it didn't read (a small receive buffer, so the Gateway's
         # sends are held)
