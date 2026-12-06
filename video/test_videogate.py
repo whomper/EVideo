@@ -4,6 +4,8 @@
 """videogate's tests: the service on this computer with real ffmpeg and
 aeravid, a stand-in yt-dlp (a script that answers as yt-dlp -J does) and
 the video on a small web server here; the stream read as EVideo reads it.
+Jellyfin's source against a stand-in Jellyfin on the loopback (the real
+one is the Pi's own, not this test's).
 
     python3 video/test_videogate.py [AERAVID]       (make test builds aeravid)
 
@@ -78,6 +80,69 @@ def serve(folder):
     srv.handle_error = lambda *a: None      # (ffmpeg closes a connection it has seeked away from)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, port
+
+
+JF_USER = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+JF_KEY = "c0ffee00c0ffee00c0ffee00c0ffee00"
+JF_EP = "aa11bb22cc33dd44ee55ff6600778899"       # an episode, stopped at 2 s
+JF_SONG = "1234567890abcdef1234567890abcdef"     # a song: not a video
+
+
+class StandInJellyfin(Quiet):
+    """Jellyfin as videogate meets it: /Users/Me, /Items?Ids=, and
+    /Videos/ID/stream with Range; each answer only with the MediaBrowser
+    header's token. What it was asked is kept, to check no token went in
+    an address"""
+    asked = []
+
+    def jf_token(self):
+        a = self.headers.get("Authorization", "")
+        return a.startswith("MediaBrowser ") and ('Token="%s"' % JF_KEY) in a
+
+    def json(self, v):
+        b = json.dumps(v).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_GET(self):
+        from urllib.parse import urlsplit, parse_qs
+        StandInJellyfin.asked.append(self.path)
+        if not self.jf_token():
+            self.send_error(401)
+            return
+        u = urlsplit(self.path)
+        qs = parse_qs(u.query)
+        if u.path == "/Users/Me":
+            return self.json({"Id": JF_USER, "Name": "atari"})
+        if u.path == "/Items":
+            ids = qs.get("Ids", [""])[0]
+            if qs.get("UserId", [""])[0] != JF_USER:
+                return self.json({"Items": [], "TotalRecordCount": 0})
+            if ids == JF_EP:
+                return self.json({"Items": [{
+                    "Id": JF_EP, "Name": "The Test Card", "Type": "Episode", "MediaType": "Video",
+                    "SeriesName": "Caf\u00e9 Signals", "ParentIndexNumber": 2, "IndexNumber": 5,
+                    "RunTimeTicks": 40000000, "UserData": {"PlaybackPositionTicks": 20000000},
+                    "MediaStreams": [{"Type": "Video", "Width": 480, "Height": 270, "RealFrameRate": 25.0},
+                                     {"Type": "Audio"}]}], "TotalRecordCount": 1})
+            if ids == JF_SONG:
+                return self.json({"Items": [{"Id": JF_SONG, "Name": "A song", "Type": "Audio", "MediaType": "Audio",
+                                             "RunTimeTicks": 1800000000}], "TotalRecordCount": 1})
+            return self.json({"Items": [], "TotalRecordCount": 0})
+        if u.path == "/Videos/%s/stream" % JF_EP and qs.get("static") == ["true"]:
+            self.path = "/clip.mkv"
+            f = self.send_head()
+            if f:
+                try:
+                    shutil.copyfileobj(f, self.wfile)
+                except OSError:
+                    pass
+                f.close()
+            return
+        self.send_error(404)
 
 
 STANDIN = r'''#!/usr/bin/env python3
@@ -359,6 +424,59 @@ def main():
         check(s == 403 and b"home network" in b, "without --allow-local, a home address: 403 (%r)" % b.strip())
     finally:
         g.stop()
+    # Jellyfin on the loopback (no --allow-local: it is the Pi's own, not the home network)
+    jport = free_port()
+    jh = lambda *a, **k: StandInJellyfin(*a, directory=www, **k)  # noqa: E731
+    jsrv = http.server.ThreadingHTTPServer(("127.0.0.1", jport), jh)
+    jsrv.handle_error = lambda *a: None
+    threading.Thread(target=jsrv.serve_forever, daemon=True).start()
+    g = Gate(work, ["--jellyfin-port", str(jport)])
+    try:
+        s, _, b = g.get("/info?" + q(jf=JF_EP, key=JF_KEY))
+        lines = dict(l.split("\t", 1) for l in b.decode("utf-8").splitlines()) if s == 200 else {}
+        check(s == 200 and lines.get("title") == "Café Signals: The Test Card" and lines.get("duration") == "4" and
+              lines.get("width") == "480" and lines.get("series") == "Café Signals" and lines.get("season") == "2" and
+              lines.get("episode") == "5" and lines.get("resume") == "2",
+              "Jellyfin /info: title, length, size, series 2x5, resume at 2 s (%d %s)" % (s, sorted(lines.items())[:3]))
+        guid = "%s-%s-%s-%s-%s" % (JF_EP[:8], JF_EP[8:12], JF_EP[12:16], JF_EP[16:20], JF_EP[20:])
+        s, _, b = g.get("/info?" + q(jf=guid.upper(), key=JF_KEY))
+        check(s == 200, "Jellyfin /info: the id as a GUID with dashes, in capitals (%d)" % s)
+        StandInJellyfin.asked = []
+        s, ct, b = g.get("/play?" + q(jf=JF_EP, key=JF_KEY, fmt="st4", w=320, h=200, fps=1250, at=2))
+        pk, whole = packets(b)
+        vs = [p for p in pk if p[0] == "V"]
+        fmt, w, h, fps, snd, rate, dur, tl = struct.unpack(">HHHHHLLH", pk[0][2][2:22]) if pk else (0,) * 8
+        title = pk[0][2][22:22 + tl].decode("latin-1") if pk else ""
+        check(s == 200 and whole and (w, h, dur) == (320, 180, 2000) and 20 <= len(vs) <= 26 and
+              title == "Café Signals: The Test Card" and pk[-1][0] == "E" and struct.unpack(">H", pk[-1][2][:2])[0] == 0,
+              "Jellyfin /play from the resume (at=2): 320x180, 2000 ms, %d frames, ended, %r" % (len(vs), title))
+        streams = [a for a in StandInJellyfin.asked if a.startswith("/Videos/")]
+        check(streams and all(JF_KEY not in a and "api" not in a.lower() for a in StandInJellyfin.asked),
+              "Jellyfin: the stream fetched (%d requests), the token in the header, never in an address" % len(streams))
+        for bad, want, words in ((dict(jf=JF_EP, key="0" * 32), 403, b"Jellyfin refused the key"),
+                                 (dict(jf="ab" * 16, key=JF_KEY), 404, b"no such video in Jellyfin"),
+                                 (dict(jf=JF_SONG, key=JF_KEY), 415, b"not a video"),
+                                 (dict(jf="../../Users", key=JF_KEY), 400, b"jf: not a Jellyfin item"),
+                                 (dict(jf=JF_EP, key="a b"), 400, b"key: not a Jellyfin key")):
+            s, _, b = g.get("/play?" + q(fmt="st4", w=320, h=200, fps=1250, **bad))
+            check(s == want and words in b, "Jellyfin: %d %s (%d %r)" % (want, words.decode(), s, b.strip()[:50]))
+        # the lease ended with the video: its address through the proxy refused now
+        import videogate as vg
+        px = vg.CheckedProxy(False)
+        sk = socket.create_connection(("127.0.0.1", px.port), 5)
+        sk.sendall(("GET http://jellyfin.invalid/%s/Videos/%s/stream?static=true HTTP/1.0\r\n\r\n" % ("0" * 32, JF_EP)).encode())
+        check(b" 403 " in sk.recv(64), "the proxy: a Jellyfin address without a lease refused (403)")
+        sk.close()
+    finally:
+        g.stop()
+    jsrv.shutdown()
+    jsrv.server_close()
+    g = Gate(work, ["--jellyfin-port", str(jport)])
+    try:
+        s, _, b = g.get("/info?" + q(jf=JF_EP, key=JF_KEY))
+        check(s == 502 and b"Jellyfin isn't answering on the Pi." in b, "Jellyfin not running: 502, said so (%r)" % b.strip())
+    finally:
+        g.stop()
     # only the Atari named by --allow
     g = Gate(work, ["--allow", "192.168.1.77"])
     try:
@@ -369,6 +487,7 @@ def main():
     srv.shutdown()
     log = open(os.path.join(work, "gate.log")).read()
     check("clip.mkv" not in log and "/watch" not in log, "the log names hosts, never a path")
+    check(JF_KEY not in log and JF_EP not in log and "Café" not in log, "the log: no Jellyfin token, item or title")
     shutil.rmtree(work, ignore_errors=True)
     print("videogate: %s" % ("all passed" if not failed else "%d FAILED" % failed))
     sys.exit(1 if failed else 0)

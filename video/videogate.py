@@ -16,7 +16,16 @@ beside this file). The Atari only copies. The protocol is EVideo's
         text/plain, UTF-8, one "key<TAB>value" a line: title, channel,
         duration (s, 0 unknown), width, height, fps, live (0 or 1)
 
+    GET /info?jf=ITEM&key=TOKEN
+        a video in Jellyfin on the Pi (decided 6 Dec 2026, AERA-Atari
+        standards/LIBRARY.md): ITEM its item id (32 hex digits, or the
+        GUID with its dashes), TOKEN the Jellyfin user's token EVideo
+        signed in for (16-128 letters and digits). The same lines, and
+        series, season, episode (0 none) and resume (where the user
+        stopped, s; 0 from the start)
+
     GET /play?url=URL&fmt=F&w=W&h=H&fps=R&snd=none&at=S&kbs=K&par=P
+    GET /play?jf=ITEM&key=TOKEN&fmt=F&...       (the same parameters)
         fmt   mono, st2, st4, f6, f8, tc16, c8: the screen's format
         w, h  the most the picture may take, in the screen's pixels
               (w 16-640, a multiple of 16; h 8-480); the picture keeps
@@ -46,7 +55,9 @@ beside this file). The Atari only copies. The protocol is EVideo's
     Errors before the stream: a status and one line "videogate: why"
     (400 a parameter, 403 not from the home network or an address on
     it, 404 no such page or video, 502 the site or yt-dlp failed, 503
-    too many at once).
+    too many at once). Jellyfin's: 403 "Jellyfin refused the key", 404
+    "no such video in Jellyfin", 415 "not a video" (a song, a folder),
+    502 "Jellyfin isn't answering on the Pi.".
 
 Pacing (DESIGN.md 3.4): the first two seconds as fast as the link takes
 them, then in real time. aeravid codes each frame against what it sent,
@@ -63,6 +74,14 @@ only to the address it checked; ffmpeg reads only http(s) and HLS. The log says 
 watched which host, how long and how much, never the address's path or
 the title. --jobs videos at once (2); ffmpeg and aeravid at a low
 priority, ffmpeg with --memory-mb.
+
+Jellyfin is reached on the Pi's own loopback only (127.0.0.1, port
+--jellyfin-port, 8096): the Atari names the item and gives the token,
+never a host. The token goes from videogate to Jellyfin in the
+MediaBrowser header, never in an address: ffmpeg is given a one-off
+address on videogate's proxy (http://jellyfin.invalid/LEASE/...), which
+puts the header on, and the lease ends with the video. Neither the token
+nor the item is logged.
 
 Standard Python 3 only; yt-dlp, ffmpeg and aeravid (built from
 aeravid.c) beside it.
@@ -82,7 +101,10 @@ import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qsl, urlsplit, urlunsplit
+import secrets
+import urllib.error
+import urllib.request
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 for d in (HERE, os.path.join(HERE, "..", "gateway")):
@@ -100,6 +122,11 @@ LEAD = 2.0                          # seconds sent ahead: the preroll
 LATE = 0.25                         # a frame later than this behind real time is left out
 PAUSE_MAX = 600                     # seconds an Atari may stop reading
 TITLE_MAX = 120
+JF_HOST = "jellyfin.invalid"        # ffmpeg's way to Jellyfin: through the proxy, with a lease
+JF_ID = re.compile(r"[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+JF_KEY = re.compile(r"[0-9A-Za-z]{16,128}")
+JF_TICKS = 10000000                 # Jellyfin's ticks a second
+JF_VIDEO = ("Movie", "Episode", "Video", "MusicVideo", "Trailer")
 
 
 class Config:
@@ -113,6 +140,7 @@ class Config:
     memory = 512 << 20
     timeout = 30
     verbose = False
+    jf_port = 8096
 
 
 class CheckedProxy:
@@ -128,6 +156,7 @@ class CheckedProxy:
 
     def __init__(self, allow_local):
         self.allow_local = allow_local
+        self.leases = {}            # lease -> Jellyfin token, while its video plays
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.sock.bind(("127.0.0.1", 0))
         self.sock.listen(16)
@@ -142,6 +171,15 @@ class CheckedProxy:
             except OSError:
                 return
             threading.Thread(target=self.one, args=(c,), daemon=True).start()
+
+    def lease(self, key):
+        """a one-off name for Jellyfin's token, for ffmpeg's address"""
+        n = secrets.token_hex(16)
+        self.leases[n] = key
+        return n
+
+    def unlease(self, n):
+        self.leases.pop(n, None)
 
     @staticmethod
     def answer(c, status, words):
@@ -183,6 +221,22 @@ class CheckedProxy:
                 path = (u.path or "/") + ("?" + u.query if u.query else "")
             if not host or not port.isdigit() or not 0 < int(port) < 65536:
                 self.answer(c, 400, "Bad Request")
+                return
+            if host == JF_HOST:
+                # Jellyfin on the loopback, for a lease videogate gave: its token in the header
+                lease, _, rest_path = (path or "").lstrip("/").partition("/")
+                key = self.leases.get(lease)
+                if path is None or key is None:
+                    self.answer(c, 403, "Forbidden")
+                    return
+                up = socket.create_connection(("127.0.0.1", Config.jf_port), Config.timeout)
+                keep = [l for l in lines[1:] if l.split(":", 1)[0].strip().lower() not in
+                        ("proxy-connection", "proxy-authorization", "connection", "keep-alive", "host",
+                         "authorization", "x-emby-token", "x-mediabrowser-token")]
+                keep += ["Host: 127.0.0.1:%d" % Config.jf_port, "Authorization: " + jf_auth(key)]
+                up.sendall(("%s /%s %s\r\n" % (method, rest_path, version)).encode("latin-1") +
+                           "".join(l + "\r\n" for l in keep).encode("latin-1") + b"Connection: close\r\n\r\n" + rest)
+                aeragate.relay(c, up, PAUSE_MAX, Config.timeout)
                 return
             try:
                 addrs = aeragate.lookup(host, int(port), self.allow_local)
@@ -330,6 +384,75 @@ def probe(url, height=0):
     return the_video(info)
 
 
+def jf_auth(key):
+    return 'MediaBrowser Client="videogate", Device="AERA Gateway", DeviceId="videogate", Version="%s", Token="%s"' % (
+        VERSION, key)
+
+
+def jf_get(path, key):
+    """Jellyfin's JSON answer for path, on the Pi's loopback (never through a
+    proxy), else Refused"""
+    req = urllib.request.Request("http://127.0.0.1:%d%s" % (Config.jf_port, path),
+                                 headers={"Authorization": jf_auth(key), "Accept": "application/json"})
+    op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with op.open(req, timeout=Config.timeout) as r:
+            data = r.read(4 << 20)
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            raise Refused(403, "Jellyfin refused the key")
+        if e.code == 404:
+            raise Refused(404, "no such video in Jellyfin")
+        raise Refused(502, "Jellyfin answered %d" % e.code)
+    except (urllib.error.URLError, OSError):
+        raise Refused(502, "Jellyfin isn't answering on the Pi.")
+    try:
+        v = json.loads(data)
+    except ValueError:
+        raise Refused(502, "Jellyfin's answer unreadable")
+    if not isinstance(v, dict):
+        raise Refused(502, "Jellyfin's answer unreadable")
+    return v
+
+
+def jf_item(q):
+    """the video ITEM in Jellyfin, as probe gives one from yt-dlp: a dict with
+    title, duration, width, height, fps, and series, season, episode and
+    resume; its stream through the proxy's lease (jf_open)"""
+    item, key = q.get("jf", ""), q.get("key", "")
+    if not JF_ID.fullmatch(item):
+        raise Refused(400, "jf: not a Jellyfin item")
+    if not JF_KEY.fullmatch(key):
+        raise Refused(400, "key: not a Jellyfin key")
+    item = item.replace("-", "").lower()
+    me = jf_get("/Users/Me", key)
+    uid = me.get("Id")
+    if not isinstance(uid, str) or not JF_ID.fullmatch(uid):
+        raise Refused(502, "Jellyfin's answer unreadable")
+    r = jf_get("/Items?" + urlencode({"Ids": item, "UserId": uid.replace("-", ""), "EnableUserData": "true",
+                                      "Fields": "MediaStreams,MediaSources"}), key)
+    items = [i for i in r.get("Items") or [] if isinstance(i, dict)]
+    if not items:
+        raise Refused(404, "no such video in Jellyfin")
+    it = items[0]
+    if it.get("Type") not in JF_VIDEO and it.get("MediaType") != "Video":
+        raise Refused(415, "not a video")
+    streams = it.get("MediaStreams") or []
+    for src in it.get("MediaSources") or []:
+        if isinstance(src, dict) and not streams:
+            streams = src.get("MediaStreams") or []
+    vs = next((s for s in streams if isinstance(s, dict) and s.get("Type") == "Video"), {})
+    ud = it.get("UserData") if isinstance(it.get("UserData"), dict) else {}
+    name, series = str(it.get("Name") or ""), str(it.get("SeriesName") or "")
+    return {"title": "%s: %s" % (series, name) if series and it.get("Type") == "Episode" else name,
+            "channel": series, "duration": num(it.get("RunTimeTicks")) / JF_TICKS,
+            "width": num(vs.get("Width")), "height": num(vs.get("Height")),
+            "fps": num(vs.get("RealFrameRate") or vs.get("AverageFrameRate")), "is_live": False,
+            "series": series, "season": int(num(it.get("ParentIndexNumber"))) if series else 0,
+            "episode": int(num(it.get("IndexNumber"))) if series else 0,
+            "resume": int(num(ud.get("PlaybackPositionTicks")) / JF_TICKS), "_jf": (item, key)}
+
+
 def the_video(info):
     """the video yt-dlp's answer is about: an address it reads as a list (a
     playlist, a channel) gives its first entry (probe asks for one)"""
@@ -459,7 +582,7 @@ class Handler(BaseHTTPRequestHandler):
                     version_of([Config.ytdlp, "--version"], r"(\S+)") or "none")
                 self.reply(200, "", body=body.encode())
             elif u.path == "/info":
-                self.info(q.get("url", ""))
+                self.info(q)
             elif u.path == "/play":
                 self.play(q)
             else:
@@ -467,14 +590,20 @@ class Handler(BaseHTTPRequestHandler):
         except Refused as e:
             self.reply(e.status, e.words)
 
-    def info(self, url):
-        url = plain_url(url)
-        host = checked_url(url)
-        i = probe(url)
+    def info(self, q):
+        if "jf" in q:
+            i, host = jf_item(q), "Jellyfin"
+        else:
+            url = plain_url(q.get("url", ""))
+            host = checked_url(url)
+            i = probe(url)
         lines = [("title", i.get("title") or ""), ("channel", i.get("channel") or i.get("uploader") or ""),
                  ("duration", "%d" % num(i.get("duration"))), ("width", "%d" % num(i.get("width"))),
                  ("height", "%d" % num(i.get("height"))), ("fps", "%g" % num(i.get("fps"))),
                  ("live", "1" if i.get("is_live") else "0")]
+        if "_jf" in i:
+            lines += [("series", i["series"]), ("season", "%d" % i["season"]), ("episode", "%d" % i["episode"]),
+                      ("resume", "%d" % i["resume"])]
         body = "".join("%s\t%s\n" % (k, re.sub(r"[\t\r\n]", " ", str(v))) for k, v in lines)
         self.reply(200, "", "text/plain; charset=utf-8", body.encode("utf-8"))
         aeragate.say("videogate: %s asked about a video on %s" % (self.client_address[0], host))
@@ -522,19 +651,30 @@ class Handler(BaseHTTPRequestHandler):
 
     def play(self, q):
         fmt, w, h, fps, at, kbs, par, col, pal = self.params(q)
-        url = plain_url(q.get("url", ""))
-        host = checked_url(url)
+        jf = "jf" in q
+        if jf:
+            url, host = None, "Jellyfin"
+        else:
+            url = plain_url(q.get("url", ""))
+            host = checked_url(url)
         if not Config.jobs.acquire(blocking=False):
             raise Refused(503, "too many videos at once")
-        t0, sent, why = time.time(), [0], "ended"
+        t0, sent, why, lease = time.time(), [0], "ended", None
         try:
-            info = probe(url, h)
+            if jf:
+                info = jf_item(q)
+                lease = Config.proxy.lease(info["_jf"][1])
+                info["url"] = "http://%s/%s/Videos/%s/stream?static=true" % (JF_HOST, lease, info["_jf"][0])
+            else:
+                info = probe(url, h)
             why = self.stream(info, fmt, w, h, fps, at, kbs, par, sent, col, pal)
         except Refused:
             raise
         except OSError:
             why = "the Atari closed it"
         finally:
+            if lease:
+                Config.proxy.unlease(lease)
             Config.jobs.release()
         aeragate.say("videogate: %s watched a video on %s for %d s, %d KB (%s)" %
                      (self.client_address[0], host, time.time() - t0, sent[0] // 1024, why))
@@ -544,7 +684,8 @@ class Handler(BaseHTTPRequestHandler):
         if not media:
             aeragate.say("videogate: no stream for that video: " + why_none(info))
             raise Refused(502, "no stream for that video")
-        checked_url(media)
+        if "_jf" not in info:
+            checked_url(media)      # (Jellyfin's: the loopback, through the proxy's lease)
         pw, ph = fit(num(info.get("width")), num(info.get("height")), w, h, par)
         live = bool(info.get("is_live"))
         dur = 0 if live else int(max(0, num(info.get("duration")) - at) * 1000)
@@ -696,6 +837,7 @@ def parser():
     p.add_argument("--jobs", type=int, default=2, help="videos at once")
     p.add_argument("--memory-mb", type=int, default=512, help="ffmpeg's memory")
     p.add_argument("--timeout", type=int, default=30, help="seconds a site may take to answer")
+    p.add_argument("--jellyfin-port", type=int, default=8096, help="Jellyfin's port on this computer's loopback")
     p.add_argument("-v", "--verbose", action="store_true")
     return p
 
@@ -711,6 +853,7 @@ def main(argv=None):
     Config.memory = a.memory_mb << 20
     Config.timeout = a.timeout
     Config.verbose = a.verbose
+    Config.jf_port = a.jellyfin_port
     Config.proxy = CheckedProxy(a.allow_local)
     srv = ThreadingHTTPServer((a.bind, a.port), Handler)
     srv.daemon_threads = True

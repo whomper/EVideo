@@ -84,7 +84,18 @@ GET /info?url=URL                  -> text/plain, one "key<TAB>value" a line, UT
                                       title, channel, duration (s), width, height, fps, live (0/1)
 GET /play?url=URL&fmt=F&w=W&h=H&fps=R&snd=S&at=SECONDS&kbs=K&par=P
                                    -> 200, Content-Type: application/x-aera-video, then the stream (3.2)
+GET /info?jf=ITEM&key=TOKEN        -> a video in Jellyfin: the same lines, and series, season, episode
+                                      (0 none), resume (where the user stopped, s)
+GET /play?jf=ITEM&key=TOKEN&fmt=F&...   (the same parameters as an address's)
 ```
+
+Jellyfin (decided 6 Dec 2026, AERA-Atari `standards/LIBRARY.md`): the video is named by its Jellyfin item id
+(32 hex digits, or the GUID with dashes) and the token EVideo signed in for; videogate reaches Jellyfin only
+on the Pi's own loopback (127.0.0.1, `--jellyfin-port`, 8096), so the Atari never names a host for it. The
+token goes in the MediaBrowser header, never in an address: ffmpeg is given a one-off address on videogate's
+proxy, which adds the header, and the lease ends with the video. Jellyfin's own transcoding is not used.
+Its refusals: 403 "Jellyfin refused the key", 404 "no such video in Jellyfin", 415 "not a video", 502
+"Jellyfin isn't answering on the Pi."; the log names neither the token, the item nor its title.
 
 `/play`'s parameters (all checked; out of range is 400 with one line saying why):
 
@@ -334,11 +345,11 @@ the family's Settings dialog, changed; a throwaway copy, never released):
 - **Files and the Library** (decided 6 Dec 2026, in 0.4): File > Save As... writes the video as it came to the
   disk, in EVideo's own form (the stream's packets: the picture, and the sound once there is sound); File >
   Open... opens such a file from a disk and plays it without the Gateway; File > Open URL... is the address
-  (Open address... until 0.3). Open... has the Gateway's Library beside the drives, as EPDF's (common's
-  filepick), showing video files only; a video chosen there is streamed by the Gateway from the Library,
-  whatever its kind and quality, made smaller to fit the machine as an address's video is. The Library's
-  side (videos in it, the video service reading them) goes through the hub with EPDF and EFTP, whose
-  Library it is.
+  (Open address... until 0.3). The library of videos is Jellyfin's (decided 6 Dec 2026, AERA-Atari
+  `standards/LIBRARY.md`, in place of a video kind in EPDF's Library): the family's one library browser,
+  shared with EPlay through `common/` (`medialib.h`, `libjf.c`, `ui/libwin.c`), showing videos; a video
+  chosen there is streamed by videogate from Jellyfin on the Pi (3.1), whatever its kind and quality, made
+  smaller to fit the machine as an address's video is, from where the user stopped.
 
 **For the hub:**
 - **Q1** Done: the sound layer is in `common/` (common 6034355, AERA-Atari 7cb2583), with its matrix test
