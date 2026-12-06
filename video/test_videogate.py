@@ -321,7 +321,7 @@ def main():
                          (dict(url=url, fmt="st4", w=100, h=200, fps=1250), "w not a multiple of 16"),
                          (dict(url=url, fmt="st4", w=320, h=2000, fps=1250), "h too large"),
                          (dict(url=url, fmt="st4", w=320, h=200, fps=50), "fps too low"),
-                         (dict(url=url, fmt="st4", w=320, h=200, fps=1250, snd="s8m"), "sound, not yet"),
+                         (dict(url=url, fmt="st4", w=320, h=200, fps=1250, snd="s8m"), "sound without its rate"),
                          (dict(url="ftp://x/y", fmt="st4", w=320, h=200, fps=1250), "not http"),
                          (dict(url="http://a b/", fmt="st4", w=320, h=200, fps=1250), "a space in the address")):
             s, _, b = g.get("/play?" + q(**bad))
@@ -436,6 +436,78 @@ def main():
         s, _, b = g.get("/version", timeout=10)
         check(s == 200, "one Atari paused (not reading), another served")
         sk.close()
+        # the sound (DESIGN.md 7): as the Atari's DMA plays it, every frame of it from `at`, in time
+        # order with the picture's frames. A clip with a 1 kHz tone in it (as yt-dlp's "b": both in one
+        # stream); the picture and the tone apart (YouTube's way: requested_formats, the picture's and
+        # the sound's); one without sound (silence sent, so the Atari's clock is fed)
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=480x270:rate=25:duration=4",
+                        "-f", "lavfi", "-i", "aevalsrc=0.8*sin(2*PI*1000*t):s=44100:d=4",
+                        "-c:v", "ffv1", "-c:a", "flac", os.path.join(www, "both.mkv")], check=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "aevalsrc=0.8*sin(2*PI*500*t):s=48000:d=4",
+                        "-c:a", "flac", os.path.join(www, "tone.mka")], check=True)
+        both = "http://127.0.0.1:%d/both" % wport
+        apart = "http://127.0.0.1:%d/apart" % wport
+        known[both] = {"title": "both", "duration": 4, "width": 480, "height": 270, "acodec": "flac",
+                       "url": "http://127.0.0.1:%d/both.mkv" % wport}
+        known[apart] = {"title": "apart", "duration": 4, "width": 480, "height": 270, "requested_formats": [
+            {"url": media, "vcodec": "ffv1", "acodec": "none"},
+            {"url": "http://127.0.0.1:%d/tone.mka" % wport, "vcodec": "none", "acodec": "flac"}]}
+        with open(os.path.join(work, "known.json"), "w") as f:
+            json.dump(known, f)
+
+        def sound(addr, snd, **kw):
+            s, _, b = g.get("/play?" + q(url=addr, fmt="st4", w=160, h=96, fps=1250, snd=snd, **kw))
+            pk, whole = packets(b)
+            hd = struct.unpack(">HHHHHHLLH", pk[0][2][:22]) if s == 200 else (0,) * 9
+            aps = [p for p in pk if p[0] == "A"]
+            data = b"".join(p[2][4:] for p in aps)
+            return s, pk, whole, hd, aps, data
+
+        def contiguous(aps, rate, bpf):
+            n, ok = 0, True
+            for p in aps:
+                ok &= struct.unpack(">L", p[2][:4])[0] == n * 1000 // rate and p[4] % 2 == 0
+                n += (p[4] - 4) // bpf
+            return ok
+
+        s, pk, whole, hd, aps, data = sound(both, "s8m@12517")
+        kinds = "".join(p[0] for p in pk)
+        check(s == 200 and whole and hd[5:7] == (1, 12517), "snd=s8m@12517: the head says sound 1 at 12517 Hz (%s)" % (hd[5:7],))
+        check(abs(len(data) - 4 * 12517) <= 12517 // 12 and contiguous(aps, 12517, 1),
+              "every frame of the sound, each packet after the last with no gap (%d of %d)" % (len(data), 4 * 12517))
+        check(kinds.endswith("AE") or kinds.endswith("VE"), "the end after the sound's last (%s)" % kinds[-4:])
+        # in time order with the frames: the sound sent before each frame never more than one
+        # frame past it, and never far behind it (what ffmpeg had made)
+        order, lag, last_a = True, 0, 0
+        for p in pk:
+            if p[0] == "A":
+                last_a = struct.unpack(">L", p[2][:4])[0] + (p[4] - 4) * 1000 // 12517
+            elif p[0] == "V":
+                t = struct.unpack(">L", p[2][:4])[0]
+                order &= last_a <= t + 81
+                lag = max(lag, t - last_a)
+        check(order and lag <= 1000, "in time order with the frames (the sound at most %d ms behind a frame)" % lag)
+        sig = [x - 256 if x > 127 else x for x in data[12517:12517 + 2000]]
+        check(max(sig) > 40 and min(sig) < -40, "the tone in it, signed 8-bit (%d to %d)" % (min(sig), max(sig)))
+        s, pk, whole, hd, aps, data = sound(apart, "s16s@24585")
+        sig = [struct.unpack(">h", data[i:i + 2])[0] for i in range(24585 * 4, 24585 * 4 + 4000, 4)]
+        check(s == 200 and hd[5:7] == (4, 24585) and abs(len(data) - 4 * 24585 * 4) <= 24585 * 4 // 12 and
+              contiguous(aps, 24585, 4) and max(sig) > 5000,
+              "a picture and its sound apart (requested_formats): s16s, the tone from the sound's own stream")
+        s, pk, whole, hd, aps, data = sound(url, "s8s@12517")
+        check(s == 200 and hd[5:7] == (2, 12517) and abs(len(data) - 4 * 12517 * 2) <= 12517 * 2 // 12 and
+              not any(data) and "V" in "".join(p[0] for p in pk),
+              "a video without sound: silence, every frame of it (%d bytes)" % len(data))
+        s, pk, whole, hd, aps, data = sound(both, "u8m@12517")
+        mid = sum(data[12517:25034]) / 12517 if len(data) >= 25034 else 0
+        check(s == 200 and hd[5] == 8 and abs(mid - 128) < 4 and max(data[12517:14517]) > 0xc0 and min(data[12517:14517]) < 0x40,
+              "u8m: unsigned, the tone round 0x80 (its mean %.1f)" % mid)
+        s, pk, whole, hd, aps, data = sound(both, "s8m@12517", at=2)
+        check(s == 200 and abs(len(data) - 2 * 12517) <= 12517 // 12 and struct.unpack(">L", aps[0][2][:4])[0] == 0,
+              "at=2: the sound's last 2 s, its times from 0 (%d bytes)" % len(data))
+        for bad in ("s8m", "s8m@1000", "s8m@99999", "s32@12517", "S8M@12517"):
+            s, _, b = g.get("/play?" + q(url=both, fmt="st4", w=160, h=96, fps=1250, snd=bad))
+            check(s == 400 and b"snd:" in b, "400 for snd=%s" % bad)
     finally:
         g.stop()
     # the proxy yt-dlp and ffmpeg go through: every host checked, a CONNECT's too

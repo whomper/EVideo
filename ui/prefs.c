@@ -21,6 +21,7 @@
 #include "alert.h"
 #include "settings.h"
 #include "prefs.h"
+#include "vsound.h"
 
 #define INF_MAX 8192
 #define PREFS_URL_MAX 400
@@ -34,7 +35,8 @@ static struct {
 	short sysfsel;			/* "Use the system file selector" (guidelines 5.12) */
 	char folder[128];		/* the folder last opened from or saved to */
 	short lx, ly, have_lw, lw_open, lw_line;	/* the Performance window's: LOADWINDOW=x,y,open,one line (EPlay's) */
-} o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0, 0, "", 0, 0, 0, 0, 0 };
+	short sound, quality;		/* Sound: on; its Quality (vsound.h's VQ_*) */
+} o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 1, VQ_8M12 };
 
 static char path[200];
 static char *inf;		/* the file as read: written back with its lines changed */
@@ -94,6 +96,8 @@ void prefs_read(void)
 	o.own = (short)num("OWNCOLOURS", 0, 1, 1);
 	o.log = (short)num("LOG", 0, 1, 0);
 	o.sysfsel = (short)num("SYSFSEL", 0, 1, 0);
+	o.sound = (short)num("SOUND", 0, 1, 1);
+	o.quality = (short)num("QUALITY", 0, VQ_N - 1, VQ_8M12);
 	if (get("FOLDER", v, sizeof(o.folder)))
 		strcpy(o.folder, v);
 	if (get("GATE", v, sizeof(o.gate)))
@@ -145,6 +149,11 @@ static const char *note(const char *key)
 		return "; Use the system file selector: 1 yes, 0 no (the family's file dialog)";
 	if (!strcmp(key, "FOLDER"))
 		return "; The folder a video was last opened from or saved to";
+	if (!strcmp(key, "SOUND"))
+		return "; Sound: 1 on, 0 off";
+	if (!strcmp(key, "QUALITY"))
+		return "; The sound's quality: 0 8-bit mono 12.5 kHz, 1 8-bit mono 25 kHz, 2 8-bit stereo 12.5 kHz,\r\n"
+		       "; 3 8-bit stereo 25 kHz, 4 16-bit stereo 12.5 kHz, 5 16-bit stereo 25 kHz, 6 16-bit stereo 49 kHz";
 	if (!strcmp(key, "LOADWINDOW"))
 		return "; The Performance window's place: x,y, 1 if it was open at the end, 1 if one line";
 	return 0;
@@ -216,6 +225,8 @@ void prefs_flush(void)
 	PUTN("OWNCOLOURS", o.own);
 	PUTN("LOG", o.log);
 	PUTN("SYSFSEL", o.sysfsel);
+	PUTN("SOUND", o.sound);
+	PUTN("QUALITY", o.quality);
 	if (o.folder[0])
 		put(&t, &n, "FOLDER", o.folder);
 	put(&t, &n, "ADDRESS", o.last);
@@ -246,6 +257,8 @@ const char *prefs_gate(void) { return o.gate; }
 const char *prefs_last(void) { return o.last; }
 int prefs_log(void) { return o.log; }
 int prefs_sysfsel(void) { return o.sysfsel; }
+int prefs_sound(void) { return o.sound; }
+int prefs_quality(void) { return o.quality; }
 const char *prefs_folder(void) { return o.folder; }
 
 void prefs_set_folder(const char *dir)
@@ -346,6 +359,32 @@ static void page_picture(SETTINGS *s, short x, short y, void *user)
 	set_tick(s, x, set_y(s, 6), "Use the system file selector", &o.sysfsel);
 }
 
+/* Sound (the mock-up, docs/mockups/settings-sound.png): Sound on, its
+   Quality from what this machine plays (the others greyed); all of it
+   greyed on an Atari with no sound EVideo plays (a plain ST: D7) */
+static const char *q_l[VQ_N];
+
+static void page_sound(SETTINGS *s, short x, short y, void *user)
+{
+	short t, p;
+	int i;
+	(void)y, (void)user;
+	for (i = 0; i < VQ_N; i++)
+		q_l[i] = vs_label(i);
+	o.quality = (short)vs_quality(o.quality);
+	t = set_tick(s, x, set_y(s, 0), "Sound", &o.sound);
+	set_text(s, x, set_y(s, 1), "Quality:");
+	p = set_popup(s, (short)(x + 10), set_y(s, 1), 25, q_l, VQ_N, &o.quality);
+	for (i = 0; i < VQ_N; i++)
+		if (!vs_offered(i))
+			set_popup_enable(s, p, (short)i, 0);
+	if (!vs_machine()) {
+		set_tick_enable(s, t, 0);
+		for (i = 0; i < VQ_N; i++)
+			set_popup_enable(s, p, (short)i, 0);
+	}
+}
+
 static void page_gateway(SETTINGS *s, short x, short y, void *user)
 {
 	short r;
@@ -368,7 +407,7 @@ static int check(SETTINGS *s, void *user)
 	if (!o.port[0] || (p > 0 && p <= 65535))
 		return 1;
 	alert(1, "[1][The port is a number from 1 to 65535.|The Gateway's video service listens|on 8780.][ OK ]");
-	set_show(s, 1);
+	set_show(s, 2);
 	set_focus(s, f_port);
 	return 0;
 }
@@ -385,14 +424,14 @@ static void drawn(OBJECT *tree, short band)
 
 void prefs_dialog(void)
 {
-	static const SET_PAGE pages[] = { { "Picture", page_picture }, { "Gateway", page_gateway } };
+	static const SET_PAGE pages[] = { { "Picture", page_picture }, { "Sound", page_sound }, { "Gateway", page_gateway } };
 	SET_DEF d;
 	char before[sizeof(o)];
 	memcpy(before, &o, sizeof(o));
 	memset(&d, 0, sizeof(d));
 	d.title = "Settings";
 	d.pages = pages;
-	d.npages = 2;
+	d.npages = 3;
 	d.height = 14;
 	d.check = check;
 	settings_drawn = drawn;

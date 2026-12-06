@@ -103,10 +103,12 @@ try:
         as play.py's --perf found)"""
         n = len(lines())
         r.menu(148, 27)
-        if not wait_for("EVIDEO load window", 6, n):
+        for k in range(2):
+            if wait_for("EVIDEO load window", 6, n):
+                break
             print("  View > Performance again")
             r.menu(148, 27)
-            wait_for("EVIDEO load window", 6, n)
+        wait_for("EVIDEO load window", 6, n)
     r.act("View > Performance opened over the playing video", speed.WINDOW, perf_menu, moving=True)
     r.act("Playing, the Performance window open (its turns)", job, lambda: time.sleep(6), moving=True)
     x, y, w, h = [int(v) for v in [l for l in lines() if l.startswith("EVIDEO load window")][-1].split()[3:7]]

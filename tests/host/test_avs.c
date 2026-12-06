@@ -20,6 +20,8 @@ int main(int argc, char **argv)
 	long n, at = 0;
 	AVS_HEAD h;
 	int have_head = 0, frames = 0, ended = 0;
+	long sound = 0;
+	unsigned long sound_ms = 0;
 	if (argc != 3 || !(f = fopen(argv[1], "rb")))
 		return 2;
 	buf = malloc(64L << 20);
@@ -65,6 +67,22 @@ int main(int argc, char **argv)
 			}
 			avs_apply(&p, &h, pic, (long)h.upr * h.gbytes);
 			frames++;
+		} else if (p.type == 'A') {
+			unsigned long ms;
+			const unsigned char *d;
+			long k2;
+			if (avs_sound(&p, &h, &ms, &d, &k2)) {
+				fprintf(stderr, "a sound packet damaged, or sound in a stream without\n");
+				free(buf), free(pic);
+				return 1;
+			}
+			if (ms < sound_ms) {
+				fprintf(stderr, "the sound's time going back\n");
+				free(buf), free(pic);
+				return 1;
+			}
+			sound_ms = ms;
+			sound += k2;
 		} else if (p.type == 'E') {
 			char t[100];
 			int st = avs_end(&p, t, sizeof(t));
@@ -73,7 +91,8 @@ int main(int argc, char **argv)
 		}
 		at += k;
 	}
-	printf("%dx%d format %d, %d frames, \"%s\"\n", h.w, h.h, h.format, frames, h.title);
+	printf("%dx%d format %d, %d frames, sound %d at %lu: %ld bytes, \"%s\"\n", h.w, h.h, h.format, frames, h.sound, h.rate,
+	       sound, h.title);
 	if (pic && (f = fopen(argv[2], "wb"))) {
 		fwrite(pic, (size_t)h.gbytes, (size_t)h.h * h.upr, f);
 		fclose(f);

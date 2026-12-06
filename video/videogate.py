@@ -31,7 +31,10 @@ beside this file). The Atari only copies. The protocol is EVideo's
               (w 16-640, a multiple of 16; h 8-480); the picture keeps
               the video's shape inside it, its width a multiple of 16
         fps   frames a second x 100, 200-2500 (1250: 12.5)
-        snd   none (sound comes with EVideo 0.3)
+        snd   none, or the sound as the Atari's DMA plays it: s8m (signed
+              8-bit mono), s8s (signed 8-bit stereo), s16s (16-bit
+              big-endian stereo) or u8m (unsigned 8-bit mono), with
+              @RATE (Hz, 6000-50066): s8m@12517
         at    where to start, in seconds (0; to the thousandth: 12.345)
         kbs   the most KB a second the Atari wants (8-4000; 0 no limit)
         ahead the seconds sent ahead of the picture's time, after the
@@ -47,13 +50,20 @@ beside this file). The Atari only copies. The protocol is EVideo's
          u8 type, u8 flags, u16 0, u32 length (always even), the body:
            H  u16 version 1, u16 format (1 mono, 2 st2, 4 st4, 6 f6,
               8 f8, 16 tc16, 108 c8), u16 w, u16 h, u16 fps x 100,
-              u16 sound (0), u32 rate (0), u32 duration ms (0 unknown or
+              u16 sound (0 none, 1 s8m, 2 s8s, 4 s16s, 8 u8m), u32 its
+              rate (Hz; 0 none), u32 duration ms (0 unknown or
               live), u16 title's length, the title (Latin-1, ? for what
               it lacks), a 0 to make it even
            W  u16 per mille or 0xFFFF, a short text: working
            P  u16 first pen, u16 count, count x R, G, B
            V  u32 time in ms from `at`, u16 runs, the runs (flag 1: the
               whole picture)
+           A  u32 time in ms from `at`, the sound's frames as asked, an
+              even number of bytes: each one follows the one before it,
+              with no gap, from `at` (silence where the video has none),
+              in time order with the frames (each frame's sound, as far
+              as ffmpeg has made it, before the frame; the Atari reads
+              the sound ahead on its own)
            E  u16 0 ended or 1 failed, a line of text; then it closes
     Errors before the stream: a status and one line "videogate: why"
     (400 a parameter, 403 not from the home network or an address on
@@ -125,6 +135,9 @@ BASE_THRESH = {"mono": 0}           # the rest 8: videnc.py's defaults
 LEAD = 2.0                          # seconds sent ahead: the preroll
 LATE = 0.25                         # a frame later than this behind real time is left out
 HELD = 1.0                          # a send held this long: the Atari stopped reading (the clock waits)
+# snd's forms: the head's number, ffmpeg's format, channels, the bytes a frame, silence's byte
+SOUNDS = {"s8m": (1, "s8", 1, 1, 0), "s8s": (2, "s8", 2, 2, 0), "s16s": (4, "s16be", 2, 4, 0),
+          "u8m": (8, "u8", 1, 1, 0x80)}
 PAUSE_MAX = 600                     # seconds an Atari may stop reading
 TITLE_MAX = 120
 JF_HOST = "jellyfin.invalid"        # ffmpeg's way to Jellyfin: through the proxy, with a lease
@@ -359,13 +372,20 @@ def child_env():
             if k.lower() not in ("no_proxy", "http_proxy", "https_proxy", "all_proxy", "ftp_proxy")}
 
 
-def probe(url, height=0, stop=None):
+def probe(url, height=0, stop=None, sound=False):
     """yt-dlp's account of the video, and with height its picture's stream
-    (the smallest at least that high, else the largest): a dict. stop: the
-    request's flag, set when the same Atari asks for another (yt-dlp is
-    stopped then)"""
+    (the smallest at least that high, else the largest), with sound its
+    sound's too (the smallest: a stream of its own beside the picture's, or
+    one that has both): a dict. stop: the request's flag, set when the same
+    Atari asks for another (yt-dlp is stopped then)"""
     checked_url(url)
-    sel = "bv*[height>=%d][protocol^=http]/bv*[protocol^=http]/b[protocol^=http]/bv*/b" % height if height else "b/bv*"
+    if height and sound:
+        sel = ("bv*[height>=%d][protocol^=http]+ba[protocol^=http]/bv*[protocol^=http]+ba[protocol^=http]/"
+               "b[protocol^=http]/bv*+ba/b/bv*" % height)
+    elif height:
+        sel = "bv*[height>=%d][protocol^=http]/bv*[protocol^=http]/b[protocol^=http]/bv*/b" % height
+    else:
+        sel = "b/bv*"
     args = [Config.ytdlp, "--no-config", "--no-playlist", "--playlist-items", "1", "--no-warnings", "-J",
             "-f", sel, "-S", "+res,+br"]
     if Config.proxy:
@@ -470,7 +490,8 @@ def jf_item(q):
             "fps": num(vs.get("RealFrameRate") or vs.get("AverageFrameRate")), "is_live": False,
             "series": series, "season": int(num(it.get("ParentIndexNumber"))) if series else 0,
             "episode": int(num(it.get("IndexNumber"))) if series else 0,
-            "resume": int(num(ud.get("PlaybackPositionTicks")) / JF_TICKS), "_jf": (item, key)}
+            "resume": int(num(ud.get("PlaybackPositionTicks")) / JF_TICKS), "_jf": (item, key),
+            "_audio": any(isinstance(s, dict) and s.get("Type") == "Audio" for s in streams)}
 
 
 def the_video(info):
@@ -501,6 +522,24 @@ def media_of(info):
               first_url(info.get("requested_formats")), info.get("manifest_url")):
         if isinstance(m, str) and m:
             return m
+    return None
+
+
+def sound_of(info, media):
+    """where the video's sound is: media itself (a stream with both), a
+    stream of its own (yt-dlp's requested_formats: the picture's and the
+    sound's), or None (no sound: silence is sent)"""
+    if "_jf" in info:
+        return media if info.get("_audio") else None
+    rf = [f for f in info.get("requested_formats") or [] if isinstance(f, dict)]
+    if len(rf) >= 2:
+        for f in rf:
+            if f.get("vcodec") == "none" and isinstance(f.get("url"), str) and f["url"]:
+                return f["url"]
+    for f in [info] + rf[:1]:
+        a = f.get("acodec")
+        if isinstance(a, str) and a not in ("", "none"):
+            return media
     return None
 
 
@@ -656,8 +695,13 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(400, "kbs out of 8 to 4000")
         par = number("par", 25, 400, 100) / 100
         ahead = number("ahead", 1, 120, LEAD)
-        if q.get("snd", "none") != "none":
-            raise Refused(400, "snd: none (sound comes later)")
+        snd = None
+        v = q.get("snd", "none")
+        if v != "none":
+            m = re.fullmatch(r"(s8m|s8s|s16s|u8m)@(\d{4,5})", v)
+            if not m or not 6000 <= int(m.group(2)) <= 50066:
+                raise Refused(400, "snd: none, or s8m, s8s, s16s or u8m @ a rate of 6000-50066 Hz")
+            snd = (m.group(1), int(m.group(2)))
         col = q.get("col", "screen")
         if col not in ("screen", "grey", "bw"):
             raise Refused(400, "col: screen, grey or bw")
@@ -668,10 +712,10 @@ class Handler(BaseHTTPRequestHandler):
             if fmt not in ("st2", "st4") or len(v) != n * 6 or not re.fullmatch(r"[0-9a-fA-F]+", v):
                 raise Refused(400, "pal: 4 (st2) or 16 (st4) colours as RRGGBB")
             pal = bytes.fromhex(v)
-        return fmt, w, h, fps, at, kbs, par, col, pal, ahead
+        return fmt, w, h, fps, at, kbs, par, col, pal, ahead, snd
 
     def play(self, q):
-        fmt, w, h, fps, at, kbs, par, col, pal, ahead = self.params(q)
+        fmt, w, h, fps, at, kbs, par, col, pal, ahead, snd = self.params(q)
         jf = "jf" in q
         if jf:
             url, host = None, "Jellyfin"
@@ -698,8 +742,8 @@ class Handler(BaseHTTPRequestHandler):
                 lease = Config.proxy.lease(info["_jf"][1])
                 info["url"] = "http://%s/%s/Videos/%s/stream?static=true" % (JF_HOST, lease, info["_jf"][0])
             else:
-                info = probe(url, h, stop)
-            why = self.stream(info, fmt, w, h, fps, at, kbs, par, sent, col, pal, ahead, stop)
+                info = probe(url, h, stop, snd is not None)
+            why = self.stream(info, fmt, w, h, fps, at, kbs, par, sent, col, pal, ahead, stop, snd)
         except Refused:
             raise
         except OSError:
@@ -717,13 +761,16 @@ class Handler(BaseHTTPRequestHandler):
         aeragate.say("videogate: %s watched a video on %s for %d s, %d KB (%s)" %
                      (self.client_address[0], host, time.time() - t0, sent[0] // 1024, why))
 
-    def stream(self, info, fmt, w, h, fps, at, kbs, par, sent, col="screen", pal=None, ahead=LEAD, stop=None):
+    def stream(self, info, fmt, w, h, fps, at, kbs, par, sent, col="screen", pal=None, ahead=LEAD, stop=None, snd=None):
         media = media_of(info)
         if not media:
             aeragate.say("videogate: no stream for that video: " + why_none(info))
             raise Refused(502, "no stream for that video")
         if "_jf" not in info:
             checked_url(media)      # (Jellyfin's: the loopback, through the proxy's lease)
+        sound = sound_of(info, media) if snd else None
+        if sound and sound != media and "_jf" not in info:
+            checked_url(sound)
         pw, ph = fit(num(info.get("width")), num(info.get("height")), w, h, par)
         live = bool(info.get("is_live"))
         dur = 0 if live else int(max(0, num(info.get("duration")) - at) * 1000)
@@ -735,14 +782,48 @@ class Handler(BaseHTTPRequestHandler):
               "-protocol_whitelist", "http,https,tls,tcp,crypto,hls,httpproxy"]
         if Config.proxy:
             ff += ["-http_proxy", Config.proxy.url]
-        if hdrs:
-            ff += ["-headers", hdrs]
-        if at > 0 and not live:
-            ff += ["-ss", "%.3f" % at]
-        ff += ["-i", media, "-an", "-sn", "-dn", "-threads", "2",
+
+        def source(u):
+            o = ["-headers", hdrs] if hdrs else []
+            if at > 0 and not live:
+                o += ["-ss", "%.3f" % at]
+            return o + ["-i", u]
+        ff += source(media)
+        if sound and sound != media:
+            ff += source(sound)
+        ff += ["-map", "0:v:0", "-sn", "-dn", "-threads", "2",
                "-vf", "%sfps=%g,scale=%d:%d:flags=area,setsar=1" % ("hue=s=0," if col != "screen" else "", fps, pw, ph),
                "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
-        dec = subprocess.Popen(ff, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=child_env())
+        # the sound: a second output, on a pipe of its own, read by a thread of its own (so that
+        # neither output's pipe, full, holds ffmpeg up while the other is read)
+        srd = swr = None
+        if sound:
+            kind, ffmt, ch, bpf, quiet = SOUNDS[snd[0]]
+            srd, swr = os.pipe()
+            ff += ["-map", "1:a:0" if sound != media else "0:a:0", "-vn", "-f", ffmt, "-ac", str(ch),
+                   "-ar", str(snd[1]), "pipe:%d" % swr]
+        try:
+            dec = subprocess.Popen(ff, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=child_env(),
+                                   pass_fds=(swr,) if swr is not None else ())
+        finally:
+            if swr is not None:
+                os.close(swr)
+        aud = bytearray()
+        aud_lock = threading.Lock()
+        aud_end = threading.Event()
+        if srd is not None:
+            def read_sound():
+                with os.fdopen(srd, "rb", buffering=0) as f:
+                    while True:
+                        b = f.read(16384)
+                        if not b:
+                            break
+                        with aud_lock:
+                            aud.extend(b)
+                aud_end.set()
+            threading.Thread(target=read_sound, daemon=True).start()
+        else:
+            aud_end.set()
         low(dec, Config.memory)
         palfile = None
         if col == "bw" and fmt in PAL_SIZE:
@@ -774,8 +855,38 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/x-aera-video")
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
-        send(packet("H", struct.pack(">HHHHHHLLH", 1, FORMATS[fmt], pw, ph, int(round(fps * 100)), 0, 0, dur,
-                                     len(title)) + title))
+        send(packet("H", struct.pack(">HHHHHHLLH", 1, FORMATS[fmt], pw, ph, int(round(fps * 100)),
+                                     SOUNDS[snd[0]][0] if snd else 0, snd[1] if snd else 0, dur, len(title)) + title))
+        snd_frames = [0]                # the sound's frames sent
+
+        def send_sound(upto, wait=False):
+            """the sound's frames up to upto seconds from at: those ffmpeg has made (with wait,
+            all of them, ffmpeg done), silence for a video without sound or past its sound's
+            end; in packets of at most a quarter second, an even number of bytes"""
+            if not snd:
+                return
+            kind, ffmt, ch, bpf, quiet = SOUNDS[snd[0]]
+            rate = snd[1]
+            want = int(upto * rate) - snd_frames[0]
+            step = 2 // bpf if bpf < 2 else 1     # (frames, for an even number of bytes)
+            if wait:
+                aud_end.wait(10)
+            while want >= step:
+                n = min(want, rate // 4)
+                n -= n % step
+                with aud_lock:
+                    have = len(aud) // bpf
+                    if have < n and not aud_end.is_set():
+                        n = have - have % step
+                    if n <= 0:
+                        return
+                    take = min(n, have) * bpf
+                    b = bytes(aud[:take])
+                    del aud[:take]
+                b += bytes([quiet]) * (n * bpf - len(b))
+                send(packet("A", struct.pack(">L", snd_frames[0] * 1000 // rate) + b))
+                snd_frames[0] += n
+                want -= n
         send(packet("W", struct.pack(">H", 0xFFFF) + b"Fetching the video"))
         self.wfile.flush()
         frame = pw * ph * 3
@@ -802,6 +913,7 @@ class Handler(BaseHTTPRequestHandler):
                 if pts - el > ahead:    # ahead: wait for its time
                     time.sleep(pts - el - ahead)
                     el = time.time() - start - held[0]
+                send_sound(pts + 1 / fps)       # (the sound first: never left out, DESIGN.md 3.4)
                 if el - pts > LATE + LEAD and shown:      # behind real time: left out
                     continue
                 if skip_every > 1 and i % skip_every and shown:
@@ -844,6 +956,7 @@ class Handler(BaseHTTPRequestHandler):
                 send(packet("E", struct.pack(">H", 1) + ("The video can't be played: %s" % e[:80]).encode("latin-1", "replace")))
                 why = "failed: " + e[:60]
             else:
+                send_sound(i / fps, wait=True)  # (the sound to the last frame's end)
                 send(packet("E", struct.pack(">H", 0) + b"The end"))
             self.wfile.flush()
         except (OSError, socket.timeout):

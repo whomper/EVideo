@@ -16,6 +16,7 @@ Exit 1 when it didn't play to the end, or a frame was refused.
 import argparse
 import os
 import shutil
+import struct
 import sys
 import time
 
@@ -114,7 +115,12 @@ try:
         print(r.shot("settings-picture"))
         x, y, w, h = [int(v) for v in [l for l in lines() if l.startswith("EVIDEO settings")][-1].split()[2:6]]
         cwp, chp = 8, (16 if r.m.screen not in ("med", "low") else 8)
-        r.click(x + 3 * cwp, y + 4 * chp + chp // 2 + chp // 2)
+        # (the pages' list: Picture, Sound, Gateway, two and a half rows apart)
+        r.click(x + 3 * cwp, y + 5 * chp)
+        time.sleep(2)
+        away()
+        print(r.shot("settings-sound"))
+        r.click(x + 3 * cwp, y + 7 * chp + chp // 2)
         time.sleep(2)
         away()
         print(r.shot("settings-gateway"))
@@ -247,6 +253,13 @@ try:
     print(r.shot("ended"))
     st = [l for l in lines() if l.startswith("EVIDEO status")]
     check(not any("damaged" in l or "doesn't" in l for l in lines()), "no frame refused, no error")
+    # the sound (DESIGN.md 7): on a machine with DMA or XBIOS sound it starts with the first frame and
+    # is the clock; a plain ST asks for none
+    if a.machine.split(":")[0] in ("STE", "TT", "Falcon", "Falcon-4", "FireBee"):
+        check(count("EVIDEO sound from 0.0 s") >= 1, "the sound from the first frame: " +
+              ([l for l in lines() if "sound from" in l] or ["none"])[0])
+    elif a.machine.split(":")[0] in ("ST", "ST-1"):
+        check(count("EVIDEO sound") == 0, "a plain ST: no sound asked for")
     fl = [l for l in lines() if "frames shown" in l]
     print("  " + (fl[-1] if fl else "no frame count"))
     print("  " + " | ".join(st[-4:]))
@@ -280,8 +293,11 @@ try:
         while i + 8 <= len(data):
             kinds += chr(data[i])
             i += 8 + int.from_bytes(data[i + 4:i + 8], "big")
-        check(i == len(data) and kinds[0] == "H" and kinds[-1] == "E" and "K" in kinds and set(kinds) <= set("HPVKE"),
-              "its packets whole: head, %d frames, %d pictures kept, the end" % (kinds.count("V"), kinds.count("K")))
+        sound = struct.unpack(">H", data[18:20])[0] if len(data) > 20 else 0
+        check(i == len(data) and kinds[0] == "H" and kinds[-1] == "E" and "K" in kinds and set(kinds) <= set("HPVKAE") and
+              (("A" in kinds) == (sound != 0)),
+              "its packets whole: head, %d frames, %d pictures kept, %d of sound (%d), the end" %
+              (kinds.count("V"), kinds.count("K"), kinds.count("A"), sound))
         gate.stop()             # (the Gateway gone: the file plays on its own)
         nf, ne = count("EVIDEO file opened"), count("EVIDEO ended")
         menu_key("ctrl+o", "EVIDEO open dialog")
@@ -292,6 +308,8 @@ try:
         r.key("Return")
         check(wait_count("EVIDEO file opened", nf, 30), "Open...: the file opened")
         check(wait_count("EVIDEO ended", ne, a.secs * 6 + 60), "and played to its end, the Gateway stopped")
+        if sound:
+            check(count("EVIDEO sound from 0.0 s") >= 2, "with its sound")
         time.sleep(1)
         print(r.shot("file-ended"))
     r.key("ctrl+q")

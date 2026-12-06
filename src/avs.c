@@ -79,6 +79,11 @@ int avs_head(const AVS_PKT *p, AVS_HEAD *h, const char **why)
 	}
 	if (h->w < 16 || h->w > 640 || (h->w & 15) || h->h < 1 || h->h > 480 || h->fps100 < 100 || h->fps100 > 5000)
 		return -1;
+	/* the sound: none (its rate 0), or a form the DMA plays at a rate it could */
+	if (h->sound ? (avs_sound_bytes(h->sound) == 0 || h->rate < 6000 || h->rate > 50066) : h->rate != 0) {
+		*why = "the Gateway sent a sound EVideo doesn't know";
+		return -1;
+	}
 	if (AVS_HEAD_MIN + tl > p->len)
 		return -1;
 	if (tl > AVS_TITLE_MAX)
@@ -90,6 +95,31 @@ int avs_head(const AVS_PKT *p, AVS_HEAD *h, const char **why)
 	h->title[tl] = 0;
 	h->upr = h->w / 16;
 	*why = "";
+	return 0;
+}
+
+int avs_sound_bytes(int sound)
+{
+	switch (sound) {
+	case AVS_S8M: case AVS_U8M: return 1;
+	case AVS_S8S: return 2;
+	case AVS_S16S: return 4;
+	}
+	return 0;
+}
+
+int avs_sound(const AVS_PKT *p, const AVS_HEAD *h, unsigned long *ms, const unsigned char **d, long *n)
+{
+	unsigned long len;
+	int bpf = avs_sound_bytes(h->sound);
+	if (p->type != 'A' || !bpf || p->len < 4)
+		return -1;
+	len = p->len - 4;
+	if (len % (unsigned long)bpf)
+		return -1;
+	*ms = be32(p->body);
+	*d = p->body + 4;
+	*n = (long)len;
 	return 0;
 }
 

@@ -132,7 +132,7 @@ u32 length    the bytes after this 8-byte header; always even, so every packet s
 | `H` (first, once) | u16 version 1, u16 format (1 mono, 2 st2, 4 st4, 6 f6, 8 f8, 16 tc16, 108 c8), u16 w, u16 h, u16 fps x 100, u16 sound kind, u32 sound rate (Hz), u32 duration (ms, 0 live or unknown), u16 title length, the title in Latin-1 for now (what it lacks becomes `?`; the Atari character set with common's charset tables in 0.2's player), padded to even |
 | `P` | u16 first pen, u16 count, then count x (R, G, B), 8 bits each; applies from the next `V` |
 | `V` | u32 time (ms from `at`), u16 runs, then each run: u16 skip (groups from the last run's end, in row order), u16 count, count x group bytes: exactly vidbench's `.VID` frame, so `vidcopy.S` is the copy |
-| `A` | u32 time (ms), then the samples as the head says, ready for the DMA (7) |
+| `A` | u32 time (ms from `at`), then the samples as the head says, ready for the DMA (7): each packet follows the one before it with no gap, in time order with the frames |
 | `W` | u16 per mille or 0xFFFF, then a short text: the Gateway's Working phase (fetching, converting), before the first `V` |
 | `E` (last) | u16 0 the video ended, 1 an error, then a line of text; the Gateway then closes |
 
@@ -274,6 +274,35 @@ FireBee's, V4SA's) are unmeasured; their rate decides what the Gateway route giv
   ahead of the DMA, the DMA's position as the clock, and give everything back (guidelines 5.13).
 - The plain ST has only the YM: a sample through its volumes costs a large share of an 8 MHz 68000 at 8 kHz.
   Measured before it is offered (D7).
+- **Built (0.4):**
+  - **The Gateway:** `snd=s8m|s8s|s16s|u8m@RATE` (6000-50066 Hz). yt-dlp is asked for the picture
+    and the sound (`bv*+ba`); the sound comes from its own stream (`requested_formats`) or the
+    picture's, and silence is sent where a video has none, so the Atari's clock is always fed.
+    ffmpeg makes it on a second output (a pipe of its own, read by a thread). The `A` packets go in
+    time order with the frames, each frame's sound before it as far as ffmpeg has made it, every
+    frame of the sound from `at` with no gap, never left out.
+  - **The Atari:** ui/vsound.c on common's snd layer (`snd_open_raw`, the ring in the DMA's form,
+    two seconds of it, 128 KB at most). The `A` packets are kept in memory with the frames
+    (vidcache). The sound reads them with a place of its own, ahead of the frames', so the stream
+    needn't carry the sound ahead of the picture.
+  - **The clock:** the DMA's place less the tick's silence (`snd_played - snd_silent`). Where the
+    ring runs short (the network, a menu held), the tick (Timer A, 250 Hz; GEM's turns on the
+    XBIOS's sound alone) plays silence, and the picture waits with the sound. The first frame
+    waits for half a second of the video in memory. Once all the sound is written, the 200 Hz
+    clock takes over to the end, since silence would hold the clock a tenth of a second short.
+  - **Taking the sound:** only while a video plays. It is given back while paused (another
+    program having it at the resume: on without sound, said once). A jump closes the sound, and
+    it starts again at the first frame shown, from the `A` packet that holds its time.
+  - **Settings, Sound:** as the mock-up, the Quality from what the machine plays (8-bit mono and
+    stereo at its nearest to 12.5 and 25 kHz; 16-bit stereo at 12.5, 25 and 49 kHz on a Falcon);
+    INF `SOUND=`, `QUALITY=`.
+  - **Not yet:**
+    - The strip's volume: EPlay's steps and their split between the hardware and the samples are
+      EPlay's own; asked of the hub for common.
+    - The terminate handler that gives the sound and Timer A back after a crash: EPlay's term.c;
+      asked of the hub for common.
+    - The FireBee's XBIOS raw ring takes only 49,170 Hz: 192 KB/s of sound there (noted, not
+      measured).
 
 ## 8. Tests
 

@@ -37,8 +37,8 @@ def pk(t, body, flags=0):
     return struct.pack(">BBHL", ord(t), flags, 0, len(body)) + body
 
 
-def head(fmt, w, h, title=b"Test", version=1):
-    return pk("H", struct.pack(">HHHHHHLLH", version, CODE[fmt], w, h, 1250, 0, 0, 2000, len(title)) + title)
+def head(fmt, w, h, title=b"Test", version=1, sound=0, rate=0):
+    return pk("H", struct.pack(">HHHHHHLLH", version, CODE[fmt], w, h, 1250, sound, rate, 2000, len(title)) + title)
 
 
 def read(data):
@@ -97,6 +97,21 @@ def main():
     bad(head("st4", 160, 96) + pk("V", v), "a frame longer than its runs")
     bad(head("st4", 160, 96) + pk("P", struct.pack(">HH", 250, 16) + bytes(48)), "a palette past pen 255")
     bad(head("st4", 160, 96) + pk("P", struct.pack(">HH", 0, 16) + bytes(10)), "a palette shorter than its count")
+    # the sound (the head's form and rate; 'A' packets of whole frames, their times going on)
+    snd = pk("A", struct.pack(">L", 0) + bytes(1000)) + pk("A", struct.pack(">L", 40) + bytes(1000))
+    rc, out, err, _ = read(head("st4", 160, 96, sound=4, rate=24585) + snd + frames_of("st4", clip[:2]))
+    check(rc == 0 and "sound 4 at 24585: 2000 bytes" in out and "2 frames" in out,
+          "a stream with sound (16-bit stereo, 24585 Hz) read: %s" % out.strip().splitlines()[-1])
+    rc, out, err, _ = read(head("st4", 160, 96, sound=1, rate=12517) + pk("A", struct.pack(">L", 0) + bytes(501)))
+    check(rc == 0 and "sound 1 at 12517: 502 bytes" in out, "8-bit mono: any even count of bytes")
+    bad(head("st4", 160, 96, sound=3, rate=12517), "a sound form it doesn't know")
+    bad(head("st4", 160, 96, sound=1, rate=1000), "a sound rate too low")
+    bad(head("st4", 160, 96, sound=0, rate=12517), "a rate with no sound")
+    bad(head("st4", 160, 96) + snd, "sound in a stream whose head has none")
+    bad(head("st4", 160, 96, sound=4, rate=24585) + pk("A", struct.pack(">L", 0) + bytes(6)), "a sound frame cut (6 bytes of 4-byte frames)")
+    bad(head("st4", 160, 96, sound=4, rate=24585) + pk("A", b"\0\0"), "a sound packet shorter than its time")
+    bad(head("st4", 160, 96, sound=1, rate=12517) + pk("A", struct.pack(">L", 80) + bytes(2)) + pk("A", struct.pack(">L", 40) + bytes(2)),
+        "the sound's time going back")
     # a packet type it doesn't know is skipped
     rc, out, err, _ = read(head("st4", 160, 96) + pk("Z", b"future") + frames_of("st4", clip[:2]))
     check(rc == 0 and "2 frames" in out, "a packet type it doesn't know skipped")

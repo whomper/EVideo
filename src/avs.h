@@ -31,11 +31,21 @@ typedef struct {
 } AVS_HEAD;
 
 typedef struct {
-	int type;			/* 'H', 'P', 'V', 'W', 'E', or another (skipped) */
+	int type;			/* 'H', 'P', 'V', 'A', 'W', 'E', or another (skipped) */
 	int flags;
 	const unsigned char *body;
 	unsigned long len;
 } AVS_PKT;
+
+/* the head's sound: its form as the DMA plays it (snd.h's numbers but u8m) */
+#define AVS_S8M 1
+#define AVS_S8S 2
+#define AVS_S16S 4
+#define AVS_U8M 8
+int avs_sound_bytes(int sound);		/* a sound frame's bytes; 0 for none or one EVideo doesn't know */
+/* an 'A' packet checked against the head (a sound in it, whole frames):
+   its time in *ms, its sound's bytes at *d, *n of them. 0, or -1 */
+int avs_sound(const AVS_PKT *p, const AVS_HEAD *h, unsigned long *ms, const unsigned char **d, long *n);
 
 /* a group's bytes for a format; 0 for one EVideo doesn't know */
 int avs_group_bytes(int format);

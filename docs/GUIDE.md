@@ -37,7 +37,8 @@ an ST. STinG looks at the network card that often, and a video needs every byte 
 - **The picture in the screen's own colours:** in monochrome, black and white dots; in 4 and 16
   colours, the video's own colours while its window is on top (or the screen's, as Settings say);
   in 256 colours the video's 64 colours beside the desktop's own; in true colour, true colour.
-- **Picture only, for now:** the sound comes with EVideo 0.3.
+- **With its sound** on an STE, a TT, a Falcon and a FireBee, as the machine plays it (8-bit mono
+  at 12.5 kHz unless Settings say otherwise). A plain ST plays the picture only.
 - **Pause, and go back or on:** Space pauses and plays on; the Left and Right keys, and the two
   buttons beside Play, go 10 seconds back and on; a click on the position bar goes there.
 - **The picture's size and smoothness:** Settings choose them, or leave them to EVideo ("Auto"):
@@ -54,7 +55,7 @@ opens a second, small one (see [[The Performance window]]).
 - **The strip:** the same controls as EPlay's: Play/Pause in the middle, the 10 s buttons either side of
   it (10 seconds back and on), Previous and Next further out (dim: they wait for a list of videos); under
   them the time played, the position bar (click on it to go there) and the video's length; the volume on
-  the right (with the sound, 0.3).
+  the right (it comes with a later EVideo: until then the sound plays at the machine's own volume).
 - **File:** Open... (^O) a video saved by EVideo; Open URL... (Shift+^O) a video's address; Save as...
   (Shift+^S) the video played, once all of it is in memory (see [[Saving a video]]); Quit (^Q).
 - **View:** Performance, the window of how EVideo keeps up.
@@ -115,7 +116,7 @@ default button.
 
 ## Settings
 
-**Options > Settings...** (^,) has two pages, chosen in the list at its left.
+**Options > Settings...** (^,) has three pages, chosen in the list at its left.
 
 **Picture:**
 
@@ -131,6 +132,18 @@ default button.
   to keep the desktop's colours: the picture is then dotted in them.
 - **Use the system file selector:** File > Open... and Save as... through the system's file selector
   in place of the family's file dialog.
+
+**Sound:**
+
+- **Sound:** the video's sound, on or off. Off, the Gateway sends none, and the network has more
+  room for the picture.
+- **Quality:** the sound as this Atari plays it, from 8-bit mono at 12.5 kHz (12 KB a second of the
+  network) to 16-bit stereo at 49 kHz on a Falcon. What the Atari doesn't play is greyed. More
+  quality takes more of the network: on a slow one, the picture keeps fewer frames.
+
+The sound is the video's clock: when the network falls behind, the sound pauses a moment and the
+picture waits with it. Another program playing sound keeps it: the video then plays without, and
+the info line says so. A plain ST has no sound EVideo plays: the page is greyed there.
 
 **Gateway:**
 

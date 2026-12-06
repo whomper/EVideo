@@ -36,13 +36,22 @@ endif
 LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/atari/link.ld \
            -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments
 
-OWN     := main draw prefs urldlg strip player about evlog vfile perfwin
+OWN     := main draw prefs urldlg strip player about evlog vfile perfwin vsound
 OWNA    := plat_tos
 OWNS    := avs vidcache
 CSRC    := util futil conn charset bidi dirlist
-CATARI  := libc tos gem crash net_tos sting vidcopy_cf bigbuf
+CATARI  := libc tos gem crash net_tos sting vidcopy_cf bigbuf snd feed
 CUI     := mbar alert dialog field clip text settings dlgbuild popup click busy picpens eye av aboutbox aboutline help transport cpucheck filepick fsel loadwin
-OBJS    := $(O)/crt0.o $(O)/nf.o $(O)/crash_s.o $(O)/sting_s.o $(O)/vidcopy_s.o \
+SNDOBJ  := $(O)/feed_s.o $(O)/sndxb.o $(O)/feedxb.o
+# FB=1 (make fb, through mkfirebee): the FireBee's sound, the XBIOS's calls
+# alone (sndfb.c as the whole of it, SND_XB_ONLY) and the tick from GEM's
+# turns (feedfb.c): no Timer A, no feed.S, as EPlay's FireBee edition
+ifneq ($(FB),)
+CATARI  := $(filter-out snd feed,$(CATARI)) sndfb feedfb
+CFLAGS  += -DSND_XB_ONLY
+SNDOBJ  :=
+endif
+OBJS    := $(O)/crt0.o $(O)/nf.o $(O)/crash_s.o $(O)/sting_s.o $(O)/vidcopy_s.o $(SNDOBJ) \
            $(addprefix $(O)/,$(addsuffix .o,$(OWN) $(OWNA) $(OWNS) $(CSRC) $(CATARI) $(CUI))) $(O)/gem_emu.o
 HDRS    := $(wildcard src/*.h ui/*.h atari/*.h common/src/*.h common/atari/*.h common/atari/include/*.h common/ui/*.h)
 
@@ -73,6 +82,13 @@ $(O)/%.o: common/atari/%.c $(HDRS) | $(O)
 	$(CC) $(CFLAGS) -c -o $@ $<
 $(O)/%.o: common/ui/%.c $(HDRS) | $(O)
 	$(CC) $(CFLAGS) -c -o $@ $<
+# the sound through the XBIOS's calls alone (a Milan's, a Vampire's; the
+# FireBee's edition the same): sndfb.c and feedfb.c built again beside
+# snd.c and feed.c, as EPlay builds them
+$(O)/sndxb.o: common/atari/sndfb.c $(HDRS) | $(O)
+	$(CC) $(CFLAGS) -DSND_XB_IN -c -o $@ $<
+$(O)/feedxb.o: common/atari/feedfb.c $(HDRS) | $(O)
+	$(CC) $(CFLAGS) -DFEED_XB_IN -c -o $@ $<
 $(O)/crt0.o: common/atari/crt0.S | $(O)
 	$(CC) -m68000 -c -o $@ $<
 $(O)/nf.o: common/atari/nf.S | $(O)
@@ -99,7 +115,7 @@ binary/evideo.hyp: docs/GUIDE.md common/tools/mkhelp.py VERSION docs/front.json 
 # ColdFire by common's mkfirebee.py (-mcpu=5475; vidcopy_cf.c for the frames)
 fb: binary/evideofb.prg
 binary/evideofb.prg: $(O)/evideo.elf common/tools/mkfirebee.py | binary
-	python3 common/tools/mkfirebee.py --elf $(O)/evideo.elf --outdir $(B)/cf/ $@
+	python3 common/tools/mkfirebee.py --elf $(O)/evideo.elf --make "FB=1" --outdir $(B)/cf/ $@
 
 # what the Releases page has, and nothing else (the guidelines, 7.4: a file
 # that isn't a zip turns off EUpdate's unpacking): evideo-x.y.zip and

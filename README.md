@@ -12,6 +12,8 @@ in C for GEM.
   true colour; one program for all of them.
 - **The screen's own colours:** a picture dithered for the screen it plays on, and only what changed
   sent from one picture to the next.
+- **With its sound** on the STE, TT, Falcon and FireBee, sent ready for the machine's own sound
+  hardware: 8-bit mono at 12.5 kHz up to 16-bit stereo at 49 kHz.
 - **Pause, 10 s back and on, and a position bar** to go anywhere in the video.
 - **Kept in memory as it comes** (TT RAM where there is some): a jump back plays at once; a video come
   whole can be saved to a disk and played again without the Gateway.

@@ -44,6 +44,7 @@
 #include "evlog.h"
 #include "vidcache.h"
 #include "bigbuf.h"
+#include "vsound.h"
 
 #define Logbase() ((unsigned char *)trap14_w(3))
 #define RING_MIN (96L << 10)
@@ -81,6 +82,10 @@ static long n_shown, n_late;		/* (the rigs: frames shown, and shown later than a
    no wait, and the processor would read as always full) */
 static unsigned long c_shown, c_late, c_bytes, c_busy;
 static long ahead_ms = 2000;		/* the video the Gateway sends ahead of its clock (videogate's ahead=) */
+/* the sound's own place in memory, ahead of the frames': the next packet
+   to look at, and the bytes of an 'A' packet already in the ring */
+static long snd_pos, snd_off;
+static int snd_tail;			/* all of the sound written: the 200 Hz clock to the end */
 
 static long play_pos;			/* the next packet to play, in the memory (vidcache) */
 static int fh = -1;			/* a file opened (File > Open...): read as the network would be */
@@ -184,10 +189,12 @@ void player_init(void)
 			budget = 2 * VC_CHUNK;
 	}
 	vc_setup(cache_alloc, big_free);
+	vs_setup();
 }
 
 void player_exit(void)
 {
+	vs_exit();
 	if (pal_held)
 		player_topped(0);
 	vc_free();
@@ -437,6 +444,7 @@ static int start(void)
 		n += snprintf(req + n, sizeof(req) - (size_t)n, "&ahead=10");	/* (memory for it: a reserve) */
 		ahead_ms = 10000;
 	}
+	n += snprintf(req + n, sizeof(req) - (size_t)n, "%s", vs_request());
 	if (prefs_colours() == COL_GREY)
 		n += snprintf(req + n, sizeof(req) - (size_t)n, "&col=grey");
 	else if (prefs_colours() == COL_BW)
@@ -532,6 +540,7 @@ void player_open_dialog(void)
 void player_stop(void)
 {
 	close_sock();
+	vs_close();
 	if (state != PS_IDLE && state != PS_ENDED) {
 		state = PS_IDLE;
 		status("Stopped.");
@@ -545,10 +554,19 @@ void player_pause(void)
 	if (state == PS_PLAYING) {
 		state = PS_PAUSED;
 		paused_at = now;
+		vs_pause();		/* (the sound given back meanwhile) */
 		status("Paused.");
 	} else if (state == PS_PAUSED) {
 		state = PS_PLAYING;
 		base += now - paused_at;
+		if (!vs_resume()) {
+			/* another program took the sound meanwhile: on without it,
+			   the 200 Hz clock from where the sound stood */
+			if (!snd_tail)
+				base = now - vs_ms();
+			vs_close();
+			status("Another program has the sound: the video plays on without it.");
+		}
 	} else if ((state == PS_IDLE || state == PS_ENDED) && (url[0] || file_name[0]))
 		player_seek(state == PS_ENDED ? 0 : player_pos_ms());	/* (from memory where it is there) */
 	else if (state == PS_IDLE && prefs_last()[0])
@@ -581,6 +599,7 @@ static int seek_kept(unsigned long ms)
 		memcpy(off, pic, (size_t)off_need);
 	else
 		blank_off();
+	vs_close();		/* (the sound again from the first frame shown) */
 	play_pos = pos;
 	vc_playing(pos);
 	seek_to = ms;
@@ -794,6 +813,7 @@ static int skipped;		/* the last turn left its read out */
 static void fail(const char *why)
 {
 	close_sock();
+	vs_close();
 	state = PS_IDLE;
 	strip_update(STRIP_ALL);
 	status(why);
@@ -928,6 +948,12 @@ static void second(void)
 	else
 		snprintf(s, sizeof(s), "Playing: %lu:%02lu", t / 60, t % 60);
 	status(s);
+	if (nf_on && vs_on()) {
+		char l[100];
+		snprintf(l, sizeof(l), "EVIDEO sound ahead %ld ms, underruns %ld, clock %lu, last %lu, kept to %lu\n",
+			 vs_ahead_ms(), vs_underruns(), vs_ms(), last_pts, vc_last_ms());
+		nf_debug(l);	/* (the rigs': the sound's lead, as it plays) */
+	}
 	strip_update(STRIP_TIME);
 }
 
@@ -977,6 +1003,20 @@ static void take(void)
 			t[2] = (unsigned char)(ms >> 8), t[3] = (unsigned char)ms;
 			if (vc_put(ring + rd, k, ms))
 				break;		/* (no room yet: the frames played first) */
+		} else if (p.type == 'A') {
+			unsigned long ms;
+			const unsigned char *d;
+			long dn;
+			unsigned char *t = ring + rd + 8;
+			if (avs_sound(&p, &head, &ms, &d, &dn)) {
+				fail("The video's stream is damaged.");
+				return;
+			}
+			ms += at_ms;	/* (the video's own time, as a frame's) */
+			t[0] = (unsigned char)(ms >> 24), t[1] = (unsigned char)(ms >> 16);
+			t[2] = (unsigned char)(ms >> 8), t[3] = (unsigned char)ms;
+			if (vc_put(ring + rd, k, VC_NONE))
+				break;
 		} else if (p.type == 'E') {
 			if (vc_put(ring + rd, k, VC_NONE))
 				break;
@@ -1026,6 +1066,99 @@ static int replay(void)
 	return 0;
 }
 
+/* ---- the sound (vsound.c): read from memory on a place of its own ---- */
+
+/* the ring written from memory, as far as it has room: each 'A' packet's
+   bytes after the sound's place, the other packets passed over */
+static void feed_sound(void)
+{
+	while (vs_on()) {
+		const unsigned char *b, *d;
+		AVS_PKT p;
+		unsigned long ms;
+		long dn, n = vc_get(snd_pos, &b), took;
+		if (n == 0)
+			return;		/* (not come yet: the tick's silence meanwhile) */
+		if (n < 0 || avs_next(b, (unsigned long)n, (unsigned long)n, &p) != n) {
+			vs_close();	/* (gone from memory: on without it) */
+			return;
+		}
+		if (p.type == 'E') {
+			/* all of it written: the tick would play silence and hold the
+			   clock a tenth of a second short of the last frames; the
+			   200 Hz clock from where the sound stands, to the end */
+			if (!snd_tail) {
+				base = tos_ms() - vs_ms();
+				snd_tail = 1;
+			}
+			return;
+		}
+		if (p.type == 'A' && !avs_sound(&p, &head, &ms, &d, &dn) && snd_off < dn) {
+			took = vs_write(d + snd_off, dn - snd_off);
+			snd_off += took;
+			if (snd_off < dn)
+				return;	/* (the ring full) */
+		}
+		snd_pos += n;
+		snd_off = 0;
+	}
+}
+
+/* the sound from ms, the first frame's time after a start or a jump: the
+   ring opened, its place the 'A' packet that holds ms (from the oldest
+   kept: the sound comes a little before its frames), written, started.
+   Without sound (none in the video, Settings, another program's) the 200
+   Hz clock */
+static void sound_start(unsigned long ms)
+{
+	long pos = vc_start(), n;
+	snd_tail = 0;
+	if (!head.sound || !vs_open(head.sound, (long)head.rate, ms))
+		return;
+	snd_pos = -1;
+	for (;;) {
+		const unsigned char *b, *d;
+		AVS_PKT p;
+		unsigned long t;
+		long dn;
+		n = vc_get(pos, &b);
+		if (n <= 0 || avs_next(b, (unsigned long)n, (unsigned long)n, &p) != n)
+			break;
+		if (p.type == 'A' && !avs_sound(&p, &head, &t, &d, &dn)) {
+			long frames = dn / vs_bytes_frame();
+			unsigned long end = t + (unsigned long)(frames * 1000 / vs_rate());
+			if (t <= ms && ms < end) {
+				snd_pos = pos;
+				snd_off = (long)((ms - t) * (unsigned long)vs_rate() / 1000) * vs_bytes_frame();
+				break;
+			}
+			if (t > ms) {
+				snd_pos = pos;	/* (a gap: the sound from the next) */
+				snd_off = 0;
+				break;
+			}
+		}
+		pos += n;
+	}
+	if (snd_pos < 0) {
+		snd_pos = pos;		/* (none come yet: from where memory ends) */
+		snd_off = 0;
+	}
+	feed_sound();
+	vs_play();
+	{
+		char l[80];
+		snprintf(l, sizeof(l), "sound from %lu.%lu s, %d at %lu Hz", ms / 1000, ms % 1000 / 100, head.sound, head.rate);
+		say(l);
+	}
+}
+
+/* the video's clock: the sound's place while it plays, else the 200 Hz one */
+static unsigned long clock_ms(unsigned long now)
+{
+	return vs_playing() && !snd_tail ? vs_ms() : now - base;
+}
+
 /* the frames kept, as far as their time has come */
 static int packets(int did)
 {
@@ -1045,18 +1178,27 @@ static int packets(int did)
 		}
 		if (p.type == 'V') {
 			unsigned long ms = be32(p.body);
+			unsigned long clock;
+			/* (with sound: the first frame when half a second of the video
+			   is here, or all that will come, so that the sound starts
+			   with some written ahead, not a tick's silence at once) */
+			if (!any_frame && head.sound && vs_machine() && prefs_sound() && sock >= 0 &&
+			    (vc_last_ms() == VC_NONE || vc_last_ms() < ms + 500))
+				break;
 			if (!any_frame) {
 				base = now - ms;
 				any_frame = 1;
 				state = PS_PLAYING;
 				strip_update(STRIP_ALL);
 				last_second = 0;
+				sound_start(ms);
 			}
-			if (ms > now - base)
+			clock = clock_ms(now);
+			if (ms > clock)
 				break;		/* (not its time yet) */
 			if ((shown || did) && tos_ms() - turn_t0 + frame_ms >= TURN_MS)
 				break;		/* (the rest the next turn, 10 ms on: the events in between) */
-			if (now - base > ms + 80)
+			if (clock > ms + 80)
 				n_late++, c_late++;
 			{
 				unsigned long t = tos_ms();
@@ -1079,6 +1221,12 @@ static int packets(int did)
 		if (p.type == 'E') {
 			char t[100];
 			int st = avs_end(&p, t, sizeof(t));
+			if (vs_on()) {
+				char l[60];
+				snprintf(l, sizeof(l), "sound underruns %ld", vs_underruns());
+				say(l);
+			}
+			vs_close();
 			ended = 1;
 			state = PS_ENDED;
 			strip_update(STRIP_ALL);
@@ -1226,6 +1374,12 @@ void player_step(void)
 		take();
 		c_busy += tos_ms() - t;
 	}
+	vs_poll();
+	if (vs_on() && state == PS_PLAYING) {
+		unsigned long t = tos_ms();
+		feed_sound();
+		c_busy += tos_ms() - t;
+	}
 	if (state == PS_WAITING || state == PS_PLAYING)
 		busy |= packets(busy);
 	if (net && !owed && (sock >= 0 || fh >= 0) && reading(now, busy))
@@ -1238,9 +1392,10 @@ void player_step(void)
 	if ((state == PS_PLAYING || state == PS_WAITING) && !seeking && play_pos >= vc_end() && rd == wr) {
 		if (sock >= 0 || fh >= 0) {
 			/* nothing more come and the frame's time past: the clock waits for the Gateway */
-			if (state == PS_PLAYING && now - base > last_pts + 500)
-				base = now - last_pts - 500;
+			if (state == PS_PLAYING && (!vs_playing() || snd_tail) && now - base > last_pts + 500)
+				base = now - last_pts - 500;	/* (with sound its silence holds the clock) */
 		} else if (!ended) {
+			vs_close();
 			state = PS_ENDED;
 			status(file_name[0] ? "The file ends before the video does." : "The Gateway closed the connection.");
 			strip_update(STRIP_ALL);
