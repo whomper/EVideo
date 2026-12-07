@@ -43,6 +43,7 @@
 #include "bgwork.h"
 #include "evlog.h"
 #include "vidcache.h"
+#include "autofit.h"
 #include "bigbuf.h"
 #include "vsound.h"
 #include "vlib.h"
@@ -83,6 +84,19 @@ static long n_shown, n_late;		/* (the rigs: frames shown, and shown later than a
    isn't counted: while the stream comes the turns follow each other with
    no wait, and the processor would read as always full) */
 static unsigned long c_shown, c_late, c_bytes, c_busy;
+static unsigned long c_var;		/* of c_busy, the part that grows with the picture: frames, reads, taking */
+/* Auto (auto_decide): its size and rate now (SIZE's and FPS's numbers) and what it measures */
+static int a_size, a_fps;
+#define AUTO_WARM 3
+#define AUTO_SECS 6
+static int a_secs;			/* seconds of this stream played, measuring */
+static int a_done;			/* this video measured and decided */
+static int a_go;			/* the change to make, the next turn */
+static unsigned long a_t, a_busy, a_var, a_bytes, a_shown, a_late, a_vms;
+static long a_under;			/* the sound's underruns at the start */
+static unsigned long a_rt, a_rbytes;	/* the rate's last second */
+static long a_link;			/* the most bytes a second the network brought */
+
 static long ahead_ms = 2000;		/* the video the Gateway sends ahead of its clock (videogate's ahead=) */
 /* the sound's own place in memory, ahead of the frames': the next packet
    to look at, and the bytes of an 'A' packet already in the ring */
@@ -222,6 +236,11 @@ void player_init(void)
 			budget = 2 * VC_CHUNK;
 	}
 	vc_setup(cache_alloc, big_free);
+	prefs_auto(&a_size, &a_fps);
+	if (!a_size) {
+		a_size = fmt == AVS_MONO ? 3 : 1;	/* (nothing measured yet: 320x200 in mono, 160x96 in colour, 12.5) */
+		a_fps = 3;
+	}
 	vs_setup();
 	vs_volume(prefs_volume());
 }
@@ -386,8 +405,10 @@ void player_topped(int on)
 				vs_color(vdi_h, pen_of(i), saved16[i]);
 		pal_held = 0;
 	}
-	if (pal_held != was)
+	if (pal_held != was) {
 		lib_palette();	/* (the library window's pictures to the pens as they are now) */
+		nf_debug(pal_held ? "EVIDEO colours held\n" : "EVIDEO colours given\n");
+	}
 }
 
 static void feed_sound(void);
@@ -438,17 +459,14 @@ static void enc(char *d, size_t n, const char *s)
 	d[k] = 0;
 }
 
-/* the asked size in the screen's pixels: the setting, else 320x200 in
-   mono and 160x96 in colour (the network's planning rate: Auto measures
-   it from 0.4) */
+/* the asked size in the screen's pixels: the setting, else Auto's (auto_decide) */
 static void asked(short *w, short *h)
 {
-	static const short sw[] = { 0, 160, 240, 320, 640 }, sh[] = { 0, 96, 144, 200, 400 };
 	int s = prefs_size();
 	if (s == 0)
-		s = fmt == AVS_MONO ? 3 : 1;
-	*w = sw[s];
-	*h = sh[s];
+		s = a_size;
+	*w = af_w[s];
+	*h = af_h[s];
 	if (pix_w * 2 <= pix_h)		/* (pixels half as wide: twice as many across) */
 		*w = (short)(*w * 2);
 	if (*w > desk_w - 32)
@@ -499,7 +517,7 @@ static int start(void)
 		}
 	}
 	n += snprintf(req + n, sizeof(req) - (size_t)n, "&fmt=%s&w=%d&h=%d&fps=%d&at=%lu.%03lu&par=%d", fmt_name(), w,
-		      h, fps[prefs_fps()], at_ms / 1000, at_ms % 1000, (int)(100L * pix_w / pix_h));
+		      h, fps[prefs_fps() ? prefs_fps() : a_fps], at_ms / 1000, at_ms % 1000, (int)(100L * pix_w / pix_h));
 	ahead_ms = 2000;		/* (videogate's own) */
 	if (budget >= (1L << 20)) {
 		n += snprintf(req + n, sizeof(req) - (size_t)n, "&ahead=10");	/* (memory for it: a reserve) */
@@ -555,6 +573,8 @@ static int start(void)
 	any_frame = ended = seeking = snd_tried = 0;
 	n_shown = n_late = 0;
 	last_pts = at_ms;
+	a_secs = a_go = 0;	/* (Auto measures the new stream afresh) */
+	a_rt = 0;
 	vc_reset(budget, at_ms);	/* (a new stream: what was kept goes) */
 	play_pos = 0;
 	state = PS_WAITING;
@@ -593,8 +613,10 @@ void player_play(const char *u, unsigned long from)
 		alert(1, "[3][EVideo: not enough memory|for the video.][ OK ]");
 		return;
 	}
-	if (strcmp(url, u))
-		total_ms = 0;		/* (another video: its length not known yet) */
+	if (strcmp(url, u)) {
+		total_ms = 0;		/* (another video: its length not known yet; Auto measures it) */
+		a_done = 0;
+	}
 	file_name[0] = 0;
 	snprintf(url, sizeof(url), "%s", u);
 	at_ms = from;
@@ -635,6 +657,7 @@ void player_pause(void)
 	if (state == PS_PLAYING) {
 		state = PS_PAUSED;
 		paused_at = now;
+		a_secs = 0;		/* (Auto's seconds again from the start: a pause isn't the processor's) */
 		vs_pause();		/* (the sound given back meanwhile) */
 		status("Paused.");
 	} else if (state == PS_PAUSED) {
@@ -687,6 +710,7 @@ static int seek_kept(unsigned long ms)
 	seeking = 1;
 	last_pts = ms;
 	any_frame = ended = snd_tried = 0;
+	a_secs = 0;
 	fresh = 1;		/* (the picture whole on the screen with the first frame) */
 	state = PS_PLAYING;
 	strip_update(STRIP_ALL);
@@ -972,12 +996,8 @@ static void got_palette(const AVS_PKT *p)
 	if (pal_held) {
 		player_topped(0);
 	}
-	{
-		short top, d;
-		wind_get(0, WF_TOP, &top, &d, &d, &d);
-		if (top == main_window())
-			player_topped(1);
-	}
+	if (ours_on_top())
+		player_topped(1);	/* (one of EVideo's windows on top: the Performance window too) */
 }
 
 /* a checked frame: into the picture off the screen, and into the screen */
@@ -1018,6 +1038,106 @@ static void show(const AVS_PKT *p)
 			wind_update(END_UPDATE);
 	} else
 		main_redraw(&pic);
+}
+
+/* ---- Auto (decided 7 Dec 2026) ----
+
+   With the size or the rate on Auto, each video is measured: after
+   AUTO_WARM s of playing, AUTO_SECS s of the processor's time (c_busy;
+   of it c_var, what grows with the picture) and of the stream's bytes for
+   each second of video. Each size and rate Settings leaves open is costed
+   by its pixels times its frames: the part that grows scaled to it, the
+   rest as it is (autofit.c). The largest at AF_CPU % or under, with its stream
+   within four fifths of the fastest the network was seen to bring (the
+   Gateway sends its first seconds as fast as the link takes them), is
+   kept in the INF (AUTO=), and the video changes to it once, from where
+   it is: a later video starts there. Too much (a tenth of the frames
+   late, or over 85 %): the largest smaller one that fits. */
+
+static const short fps_x100[5] = { 0, 625, 1000, 1250, 2500 };
+
+static int a_fits(int s)
+{
+	long w = af_w[s];
+	if (pix_w * 2 <= pix_h)
+		w *= 2;
+	return w <= desk_w - 32 && af_h[s] <= desk_h - 80;
+}
+
+static int a_on(void)
+{
+	return (!prefs_size() || !prefs_fps()) && url[0] && fh < 0;
+}
+
+/* the most bytes a second come, once a second while the stream comes */
+static void a_rate(unsigned long now)
+{
+	if (!a_rt || now - a_rt > 3000) {
+		a_rt = now;
+		a_rbytes = c_bytes;
+		return;
+	}
+	if (now - a_rt >= 1000) {
+		long r = (long)((c_bytes - a_rbytes) * 1000UL / (now - a_rt));
+		if (r > a_link)
+			a_link = r;
+		a_rt = now;
+		a_rbytes = c_bytes;
+	}
+}
+
+static void auto_decide(unsigned long now)
+{
+	unsigned long dt = now - a_t, last = vc_last_ms();
+	long vms = last != VC_NONE && a_vms != VC_NONE && last > a_vms ? (long)(last - a_vms) : 0;
+	AF_IN in;
+	int s, bs, bf;
+	in.size = prefs_size() ? prefs_size() : a_size;
+	in.fps = prefs_fps() ? prefs_fps() : a_fps;
+	in.cpu = dt ? (long)((c_busy - a_busy) * 10000UL / dt) : 0;
+	in.var = dt ? (long)((c_var - a_var) * 10000UL / dt) : 0;
+	in.bps = vms ? (long)((c_bytes - a_bytes) * 1000UL / (unsigned long)vms) : 0;
+	in.link = a_link;
+	in.shown = (long)(c_shown - a_shown);
+	in.late = (long)(c_late - a_late);
+	in.due = (long)(dt * (unsigned long)fps_x100[in.fps] / 100000UL);
+	in.underruns = vs_on() ? vs_underruns() - a_under : 0;
+	in.fixed_size = prefs_size();
+	in.fixed_fps = prefs_fps();
+	for (s = 0; s <= 4; s++)
+		in.fits[s] = s && a_fits(s);
+	af_choose(&in, &bs, &bf);
+	evlog("Auto: the processor %ld%% (the picture's %ld%%), the stream %ld KB/s of the %ld KB/s seen, %ld frames "
+	      "shown of %ld due, %ld late, the sound short %ld times, at %d x %d, %s a second: Auto's choice %d x %d, %s a "
+	      "second", in.cpu / 100, in.var / 100, in.bps / 1024, in.link / 1024, in.shown, in.due, in.late, in.underruns,
+	      af_w[in.size], af_h[in.size], af_fps_words[in.fps], af_w[bs], af_h[bs], af_fps_words[bf]);
+	if (!prefs_size())
+		a_size = bs;
+	if (!prefs_fps())
+		a_fps = bf;
+	prefs_set_auto(a_size, a_fps);
+	if (bs != in.size || bf != in.fps)
+		a_go = 1;
+}
+
+/* once a second while it plays */
+static void auto_second(unsigned long now)
+{
+	if (!a_on() || a_done || seeking || !any_frame)
+		return;
+	if (++a_secs == AUTO_WARM) {
+		a_t = now;
+		a_busy = c_busy;
+		a_var = c_var;
+		a_bytes = c_bytes;
+		a_shown = c_shown;
+		a_late = c_late;
+		a_vms = vc_last_ms();
+		a_under = vs_on() ? vs_underruns() : 0;
+	} else if (a_secs == AUTO_WARM + AUTO_SECS) {
+		a_done = 1;
+		auto_decide(now);
+	}
 }
 
 static void second(void)
@@ -1313,6 +1433,7 @@ static int packets(int did)
 				show(&p);
 				frame_ms = tos_ms() - t;	/* (the next frame's time guessed by this one's) */
 				c_busy += frame_ms;
+				c_var += frame_ms;
 			}
 			shown = 1;
 			n_shown++, c_shown++;
@@ -1434,7 +1555,7 @@ static int reading(unsigned long now, int busy)
 		   a while) */
 		read_ms = t > read_ms ? t : read_ms - (read_ms + 7) / 8;
 		if (n > 0)
-			wr += n, c_bytes += (unsigned long)n, c_busy += t;
+			wr += n, c_bytes += (unsigned long)n, c_busy += t, c_var += t;
 		else {
 			if (n < 0) {
 				close_sock();
@@ -1460,9 +1581,19 @@ void player_step(void)
 	last_turn = now;
 	/* the second's time on the info line and the strip: a turn of its own
 	   (55 ms on an 8 MHz ST, the AES drawing the info line) */
+	if (a_go && state == PS_PLAYING) {
+		/* Auto's change: the video again from where it is, at its size and rate */
+		a_go = 0;
+		evlog("Auto: the video again from %lu s", last_pts / 1000);
+		player_play(url, last_pts);
+		return;
+	}
+	if (sock >= 0)
+		a_rate(now);
 	if (state == PS_PLAYING && now - last_second >= 1000) {
 		last_second = now;
 		second();
+		auto_second(now);
 		c_busy += tos_ms() - now;
 		return;
 	}
@@ -1482,6 +1613,7 @@ void player_step(void)
 		unsigned long t = tos_ms();
 		take();
 		c_busy += tos_ms() - t;
+		c_var += tos_ms() - t;
 	}
 	vs_poll();
 	if (vs_on() && state == PS_PLAYING) {

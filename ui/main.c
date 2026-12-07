@@ -368,8 +368,64 @@ static void on_key(const AEVENT *e)
 		player_stop();
 }
 
+/* EVideo's own windows (the main one, the Performance window, the
+   library's): the AES sends a window's messages to its program alone, so
+   each a message comes for is ours. The video's colours stay while one of
+   them is on top, and go back only when another program's comes up (a
+   click on the Performance window gave them back, 7 Dec 2026) */
+#define OURS_MAX 8
+static short ours[OURS_MAX];
+static int n_ours, untop_seen;
+
+static int is_ours(short h)
+{
+	int i;
+	if (h > 0 && h == wh)
+		return 1;
+	for (i = 0; i < n_ours; i++)
+		if (ours[i] == h)
+			return 1;
+	return 0;
+}
+
+static void window_seen(const short *m)
+{
+	int i;
+	if (m[0] < WM_REDRAW || m[0] > 40 || m[3] <= 0)
+		return;
+	for (i = 0; i < n_ours && ours[i] != m[3]; i++)
+		;
+	if (m[0] == WM_CLOSED) {
+		if (i < n_ours)
+			ours[i] = ours[--n_ours];	/* (closed: its handle may be another program's next) */
+	} else if (i == n_ours && n_ours < OURS_MAX)
+		ours[n_ours++] = m[3];
+	if (m[0] == 30)		/* WM_UNTOPPED (AES 4): the top looked at after the turn's messages */
+		untop_seen = 1;
+	else if (m[0] == WM_TOPPED || m[0] == WM_NEWTOP || m[0] == 31)	/* (31: WM_ONTOP) */
+		player_topped(1);
+}
+
+int ours_on_top(void)
+{
+	short t, d;
+	return wind_get(0, WF_TOP, &t, &d, &d, &d) && is_ours(t);
+}
+
+/* after a turn's messages: the video's colours given back where the window
+   on top now isn't one of EVideo's */
+static void top_check(void)
+{
+	if (!untop_seen)
+		return;
+	untop_seen = 0;
+	if (!ours_on_top())
+		player_topped(0);
+}
+
 static void on_message(short *m)
 {
+	window_seen(m);
 	if (perf_message(m) || lib_message(m))
 		return;		/* (the Performance window's own, the library's) */
 	switch (m[0]) {
@@ -386,14 +442,8 @@ static void on_message(short *m)
 		break;
 	case WM_TOPPED:
 	case WM_NEWTOP:
-		if (m[3] == wh) {
-			wind_set(wh, WF_TOP, wh, 0, 0, 0);
-			player_topped(1);
-		}
-		break;
-	case 30:	/* WM_UNTOPPED (AES 4) */
 		if (m[3] == wh)
-			player_topped(0);
+			wind_set(wh, WF_TOP, wh, 0, 0, 0);	/* (the colours: window_seen) */
 		break;
 	case WM_CLOSED:
 		if (m[3] == wh)
@@ -541,6 +591,7 @@ int app_main(void)
 	while (!quit) {
 		menus();
 		/* (the Performance window's look, once a second: a turn of its own) */
+		top_check();
 		if (!turn(player_wait()) && !perf_step()) {
 			lib_step();	/* (the library's rows it waits for, then a picture) */
 			player_step();

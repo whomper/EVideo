@@ -30,6 +30,9 @@ int prefs_sound(void);		/* Settings' Sound: on */
 int prefs_quality(void);	/* its Quality (vsound.h's VQ_*) */
 int prefs_volume(void);		/* the strip's volume, 0 to SND_VOL_MAX (snd.h) */
 void prefs_set_volume(int v);
+/* what Auto measured fits (SIZE's and FPS's numbers, 1 to 4), 0 0 before it has */
+void prefs_auto(int *size, int *fps);
+void prefs_set_auto(int size, int fps);
 /* the library (vlib.c): its platform when signed in (0 none, 1 Jellyfin),
    the account (written back with prefs_lib_saved), the window's place */
 #include "medialib.h"

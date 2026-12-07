@@ -57,6 +57,7 @@ void player_load_watch(int on);
 
 /* main.c */
 short main_window(void);
+int ours_on_top(void);		/* one of EVideo's windows on top (main.c) */
 int main_whole(const GRECT *pic);
 void main_redraw(const GRECT *area);
 void main_resize(void);

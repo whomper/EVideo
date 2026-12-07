@@ -235,7 +235,7 @@ the mock-ups. Proposed:
 
 - **Picture:** Size (a pop-up: Auto, 160x96, 240x144, 320x200, 640x400 where the screen has it); Colours
   (The screen's / Grey / Black and white); Frame rate (Auto, 6.25, 10, 12.5, 25).
-  "Auto" picks the largest size and rate that fit the rate the preroll measured.
+  "Auto" picks the largest size and rate that fit what the video measured as it played (below, Auto).
 - **Sound:** Sound (Off / On); Quality (a pop-up of what the machine plays: 8-bit mono 12.5 kHz up to 16-bit
   stereo 49 kHz).
 - **Gateway:** the route, Through the Gateway / Direct (decoded on this Atari), Direct greyed on a machine
@@ -409,6 +409,14 @@ the family's Settings dialog, changed; a throwaway copy, never released):
 - **The strip's two lines** (decided 7 Dec 2026): the controls stay in two lines (the buttons, then the
   times and the bar), as EPlay's. One line was looked at: the five buttons, the two times and the volume
   need about 326 px before any bar, more than EVideo's usual 320 px window.
+- **Auto** (decided 7 Dec 2026): measured on each video: after 3 s of playing, 6 s of the processor's
+  time (its part that grows with the picture apart), the stream's bytes for each second of video, the
+  frames shown against those due, and the sound's underruns. The largest size and rate with the
+  processor at about 70 % or under, the stream within four fifths of the fastest the network brought,
+  and nothing short (src/autofit.c). The first video starts at 160 x 96, 12.5 (320 x 200 in mono) and
+  changes once, from where it is; the choice is kept in the INF (AUTO=size,fps) for the next video, which
+  starts there and may change once again. Too much (frames late or not shown, the sound short): the
+  largest smaller one.
 - **Too little memory to play** (decided 7 Dec 2026): when not even the first 64 KB of the video can be
   kept (a 1 MB ST with accessories), the alert "There isn't enough memory to play the video."
 

@@ -41,7 +41,8 @@ static struct {
 	short lx, ly, have_lw, lw_open, lw_line;	/* the Performance window's: LOADWINDOW=x,y,open,one line (EPlay's) */
 	short sound, quality;		/* Sound: on; its Quality (vsound.h's VQ_*) */
 	short volume;			/* the strip's volume, 0 to SND_VOL_MAX */
-} o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 1, VQ_8M12, SND_VOL_MAX };
+	short asize, afps;		/* what Auto found fits (AUTO=size,fps): 0 nothing measured yet */
+} o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 1, VQ_8M12, SND_VOL_MAX, 0, 0 };
 
 /* the library (File > Library..., vlib.c): its platform (0 none, 1
    Jellyfin: ml_adapter's number), the account (EPlay's keys: LIBRARY,
@@ -112,6 +113,11 @@ void prefs_read(void)
 	o.sound = (short)num("SOUND", 0, 1, 1);
 	o.quality = (short)num("QUALITY", 0, VQ_N - 1, VQ_8M12);
 	o.volume = (short)num("VOLUME", 0, SND_VOL_MAX, SND_VOL_MAX);
+	if (get("AUTO", v, 16) && strchr(v, ',')) {
+		int a = atoi(v), f = atoi(strchr(v, ',') + 1);
+		if (a >= 1 && a <= 4 && f >= 1 && f <= 4)
+			o.asize = (short)a, o.afps = (short)f;
+	}
 	lib_plat = (short)num("LIBRARY", 0, 1, 0);
 	get("LIBSERVER", lib_acct.server, sizeof(lib_acct.server));
 	get("LIBUSER", lib_acct.user, sizeof(lib_acct.user));
@@ -192,6 +198,8 @@ static const char *note(const char *key)
 		return "; The library (File > Library...): 0 none, 1 Jellyfin; its server, user and key below";
 	if (!strcmp(key, "LIBWINDOW"))
 		return "; The library window's place: x,y,w,h, 1 if it was open at the end";
+	if (!strcmp(key, "AUTO"))
+		return "; What Auto measured fits, as size,fps (the numbers of SIZE and FPS): EVideo writes it";
 	if (!strcmp(key, "VOLUME"))
 		return "; The volume: 0 silent to 24 full";
 	if (!strcmp(key, "LOADWINDOW"))
@@ -268,6 +276,10 @@ void prefs_flush(void)
 	PUTN("SOUND", o.sound);
 	PUTN("QUALITY", o.quality);
 	PUTN("VOLUME", o.volume);
+	if (o.asize) {
+		snprintf(v, sizeof(v), "%d,%d", o.asize, o.afps);
+		put(&t, &n, "AUTO", v);
+	}
 	PUTN("LIBRARY", lib_plat);
 	put(&t, &n, "LIBSERVER", lib_acct.server);
 	put(&t, &n, "LIBUSER", lib_acct.user);
@@ -332,6 +344,20 @@ void prefs_set_libwindow(short x, short y, short w, short h, int open)
 {
 	if (!lw_have || x != lw_x || y != lw_y || w != lw_w || h != lw_h || open != lw_open2) {
 		lw_x = x, lw_y = y, lw_w = w, lw_h = h, lw_open2 = (short)open, lw_have = 1;
+		dirty = 1;
+	}
+}
+
+void prefs_auto(int *size, int *fps)
+{
+	*size = o.asize;
+	*fps = o.afps;
+}
+
+void prefs_set_auto(int size, int fps)
+{
+	if (size != o.asize || fps != o.afps) {
+		o.asize = (short)size, o.afps = (short)fps;
 		dirty = 1;
 	}
 }
@@ -574,7 +600,7 @@ void prefs_dialog(void)
 	d.title = "Settings";
 	d.pages = pages;
 	d.npages = 4;
-	d.height = 14;
+	d.height = 16;		/* (the guidelines' 16 rows: with 14 the Picture page's last tick sat on the buttons' row) */
 	d.check = check;
 	settings_drawn = drawn;
 	if (!settings_dialog(&d)) {

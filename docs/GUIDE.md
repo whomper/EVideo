@@ -41,9 +41,11 @@ an ST. STinG looks at the network card that often, and a video needs every byte 
   at 12.5 kHz unless Settings say otherwise). A plain ST plays the picture only.
 - **Pause, and go back or on:** Space pauses and plays on; the Left and Right keys, and the two
   buttons beside Play, go 10 seconds back and on; a click on the position bar goes there.
-- **The picture's size and smoothness:** Settings choose them, or leave them to EVideo ("Auto"):
-  320 x 200 in monochrome, 160 x 96 in colour, 12.5 frames a second, which a network card such as
-  the NetUSBee carries.
+- **The picture's size and smoothness:** Settings choose them, or leave them to EVideo ("Auto"). Auto
+  measures each video as it plays: after a few seconds it takes the largest size and the most frames
+  a second this Atari plays with the processor at most about 70 % busy, the sound whole and every
+  frame on time, as fast as the network brings them. The first video starts at 160 x 96 (320 x 200 in
+  monochrome) and changes once, from where it is; the next starts where Auto left off.
 
 ## Windows and menus
 
@@ -141,12 +143,14 @@ default button.
 **Picture:**
 
 - **Size:** the picture's size on the screen: Auto, 160 x 96, 240 x 144, 320 x 200, or 640 x 400
-  where the screen has the room. The picture keeps the video's shape inside it. Auto is 320 x 200
-  in monochrome and 160 x 96 in colour. A larger picture needs more of the network: if the video
-  can't keep up, choose a smaller size or fewer frames a second.
+  where the screen has the room. The picture keeps the video's shape inside it. Auto measures and
+  chooses (as above), and changes once in a video when it finds another fits better. A larger picture
+  needs more of the network and of the processor: if a size you choose can't keep up (the sound
+  crackles, or the picture stops and goes), choose a smaller size or fewer frames a second.
 - **Colours:** the screen's colours, grey, or black and white. Grey and black and white need less
   of the network on a screen of 16 or 256 colours.
-- **Frames a second:** Auto (12.5), 6.25, 10, 12.5 or 25.
+- **Frames a second:** Auto, 6.25, 10, 12.5 or 25. With one of the two on Auto and the other chosen,
+  Auto chooses only the one.
 - **The video's own colours:** with 16 or 4 colours, the picture takes the screen's colours while
   its window is on top, and the desktop's come back as soon as another window is on top. Untick it
   to keep the desktop's colours: the picture is then dotted in them.
