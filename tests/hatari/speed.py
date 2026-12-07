@@ -73,11 +73,25 @@ def away():
     r.xdo("mousemove", str(int(g["X"]) + int(g["WIDTH"]) - 3), str(int(g["Y"]) + int(g["HEIGHT"]) - 3))
 
 
+def settings_key():
+    """^, once more when Settings didn't open (a key lost while FAKESTNG works on an 8 MHz ST: its
+    Esc after would stop the video)"""
+    n = len(lines())
+    r.key("ctrl+comma")
+    for k in range(4):
+        if wait_for("EVIDEO settings", 4, n):
+            return
+        print("  Settings again")
+        r.key("ctrl+comma")
+    if not wait_for("EVIDEO settings", 4, n):
+        raise RuntimeError("Settings didn't open")
+
+
 rc = 1
 try:
     r.start("C:\\evideo.prg", ready="EVIDEO ready", boot=300 if a.nvdi else 180)
     away()
-    r.act("Settings opened", speed.DIALOG, lambda: r.key("ctrl+comma"))
+    r.act("Settings opened", speed.DIALOG, settings_key)
     r.act("Settings closed: the window drawn again", speed.WINDOW, undo)
     r.act("Open URL opened", speed.DIALOG, lambda: r.key("ctrl+shift+o"))
     r.act("Open URL closed", speed.WINDOW, undo)
@@ -92,7 +106,7 @@ try:
     job = speed.JOB_000 if r.st else speed.JOB_030
     r.act("Play again (Space), and its turns", job, lambda: r.key("space"), moving=True)
     time.sleep(3)
-    r.act("Settings over the playing video", speed.DIALOG, lambda: r.key("ctrl+comma"), moving=True)
+    r.act("Settings over the playing video", speed.DIALOG, settings_key, moving=True)
     r.act("Settings closed: the picture and the strip drawn again", speed.WINDOW, undo, job=True, moving=True)
     r.act("Playing: the frames and the strip's times (its turns)", job, lambda: time.sleep(6), moving=True)
     # View > Performance over the playing video (decided 6 Dec 2026): opened from the menu (the View
@@ -103,7 +117,7 @@ try:
         as play.py's --perf found)"""
         n = len(lines())
         r.menu(148, 27)
-        for k in range(2):
+        for k in range(6):	# (an 8 MHz ST while it plays: most clicks lost, 7 Dec 2026)
             if wait_for("EVIDEO load window", 6, n):
                 break
             print("  View > Performance again")
