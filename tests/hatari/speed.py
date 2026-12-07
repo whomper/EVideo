@@ -37,7 +37,9 @@ a = ap.parse_args()
 
 work = os.path.abspath(a.work)
 shutil.rmtree(work, ignore_errors=True)
-gate, page, srv = card.gateway(work, 40)
+# (120 s: long enough that the video still plays at the last row; with 40 the card ended before
+# the Performance window's rows, and they timed a still window, 7 Dec 2026)
+gate, page, srv = card.gateway(work, 120)
 
 r = speed.Rig(os.path.join(work, "atari"), a.machine, nvdi=a.nvdi, display=a.display)
 r.extra += r.m.network(a.rate)
@@ -109,25 +111,40 @@ try:
     r.act("Settings over the playing video", speed.DIALOG, settings_key, moving=True)
     r.act("Settings closed: the picture and the strip drawn again", speed.WINDOW, undo, job=True, moving=True)
     r.act("Playing: the frames and the strip's times (its turns)", job, lambda: time.sleep(6), moving=True)
-    # View > Performance over the playing video (decided 6 Dec 2026): opened from the menu (the View
-    # title the third, its one item; the menu bar's rows 16 high on the rig's screens), its look each
-    # second in a turn of its own, a click to its small view
+    # View > Performance (decided 6 Dec 2026): opened from the menu (the View title the third, its
+    # one item; the menu bar's rows 16 high on the rig's screens), its look each second in a turn of
+    # its own while the video plays under it, a click to its small view. The menu and the click while
+    # paused: while it plays FAKESTNG loses most mouse packets, on the ST and on a Falcon alike (with
+    # the 40 s card they came only because the video had ended, 7 Dec 2026)
+    def press_until(key, text, tries=6):
+        """key, again until its status line comes (a key lost while FAKESTNG works)"""
+        n = len(lines())
+        for k in range(tries):
+            r.key(key)
+            if wait_for(text, 4, n):
+                return
+        raise RuntimeError("%s: %r didn't come" % (key, text))
+
     def perf_menu():
-        """View > Performance, once more when no window came (a mouse packet lost while FAKESTNG works,
-        as play.py's --perf found)"""
+        """View > Performance, once more when no window came"""
         n = len(lines())
         r.menu(148, 27)
-        for k in range(6):	# (an 8 MHz ST while it plays: most clicks lost, 7 Dec 2026)
+        for k in range(6):
             if wait_for("EVIDEO load window", 6, n):
-                break
+                return
             print("  View > Performance again")
             r.menu(148, 27)
-        wait_for("EVIDEO load window", 6, n)
-    r.act("View > Performance opened over the playing video", speed.WINDOW, perf_menu, moving=True)
+        raise RuntimeError("View > Performance: no window came")
+    press_until("space", "EVIDEO status: Paused.")
+    r.act("View > Performance opened (paused)", speed.WINDOW, perf_menu, moving=True)
+    press_until("space", "EVIDEO status: Playing")
     r.act("Playing, the Performance window open (its turns)", job, lambda: time.sleep(6), moving=True)
+    press_until("space", "EVIDEO status: Paused.")
     x, y, w, h = [int(v) for v in [l for l in lines() if l.startswith("EVIDEO load window")][-1].split()[3:7]]
-    r.act("The Performance window: a click, its small view", speed.WINDOW, lambda: r.click(x + w // 2, y + h * 2 // 3),
-          moving=True)
+    r.act("The Performance window: a click, its small view (paused)", speed.WINDOW,
+          lambda: r.click(x + w // 2, y + h * 2 // 3), moving=True)
+    if any("EVIDEO status: The end." in l for l in lines()):
+        raise RuntimeError("the video ended before the last row: its rows timed a still window")
     rc = r.report()
 finally:
     r.stop()
