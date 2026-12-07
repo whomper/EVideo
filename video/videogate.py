@@ -43,6 +43,8 @@ beside this file). The Atari only copies. The protocol is EVideo's
         par   the screen's pixel, its width over its height x 100 (100;
               ST medium 50)
         col   screen (the default), grey, or bw (black and white)
+        tenc  latin1 (the default) or utf8: the title's encoding; utf8 marks
+              the head (its flags' bit 0) and keeps every script (Hebrew)
         pal   st2 and st4 only: the screen's own colours, 4 or 16 x RRGGBB
               in hex, for a picture dithered to them (the Atari keeps its
               palette); without it the Gateway chooses the video's own
@@ -53,7 +55,8 @@ beside this file). The Atari only copies. The protocol is EVideo's
               u16 sound (0 none, 1 s8m, 2 s8s, 4 s16s, 8 u8m), u32 its
               rate (Hz; 0 none), u32 duration ms (0 unknown or
               live), u16 title's length, the title (Latin-1, ? for what
-              it lacks), a 0 to make it even
+              it lacks; with tenc=utf8 UTF-8, the flags' bit 0 set), a 0
+              to make it even
            W  u16 per mille or 0xFFFF, a short text: working
            P  u16 first pen, u16 count, count x R, G, B
            V  u32 time in ms from `at`, u16 runs, the runs (flag 1: the
@@ -581,6 +584,12 @@ def latin1(s):
     return "".join(c if ord(c) < 256 and c.isprintable() else "?" for c in s)[:TITLE_MAX]
 
 
+def utf8(s):
+    """the title in UTF-8, at most TITLE_MAX bytes, cut between characters"""
+    b = "".join(c if c.isprintable() else "?" for c in s).encode("utf-8")[:TITLE_MAX]
+    return b.decode("utf-8", "ignore").encode("utf-8")
+
+
 def packet(t, body, flags=0):
     if len(body) & 1:
         body += b"\0"
@@ -702,6 +711,9 @@ class Handler(BaseHTTPRequestHandler):
             if not m or not 6000 <= int(m.group(2)) <= 50066:
                 raise Refused(400, "snd: none, or s8m, s8s, s16s or u8m @ a rate of 6000-50066 Hz")
             snd = (m.group(1), int(m.group(2)))
+        tenc = q.get("tenc", "latin1")
+        if tenc not in ("latin1", "utf8"):
+            raise Refused(400, "tenc: latin1 or utf8")
         col = q.get("col", "screen")
         if col not in ("screen", "grey", "bw"):
             raise Refused(400, "col: screen, grey or bw")
@@ -712,10 +724,10 @@ class Handler(BaseHTTPRequestHandler):
             if fmt not in ("st2", "st4") or len(v) != n * 6 or not re.fullmatch(r"[0-9a-fA-F]+", v):
                 raise Refused(400, "pal: 4 (st2) or 16 (st4) colours as RRGGBB")
             pal = bytes.fromhex(v)
-        return fmt, w, h, fps, at, kbs, par, col, pal, ahead, snd
+        return fmt, w, h, fps, at, kbs, par, col, pal, ahead, snd, tenc
 
     def play(self, q):
-        fmt, w, h, fps, at, kbs, par, col, pal, ahead, snd = self.params(q)
+        fmt, w, h, fps, at, kbs, par, col, pal, ahead, snd, tenc = self.params(q)
         jf = "jf" in q
         if jf:
             url, host = None, "Jellyfin"
@@ -743,7 +755,7 @@ class Handler(BaseHTTPRequestHandler):
                 info["url"] = "http://%s/%s/Videos/%s/stream?static=true" % (JF_HOST, lease, info["_jf"][0])
             else:
                 info = probe(url, h, stop, snd is not None)
-            why = self.stream(info, fmt, w, h, fps, at, kbs, par, sent, col, pal, ahead, stop, snd)
+            why = self.stream(info, fmt, w, h, fps, at, kbs, par, sent, col, pal, ahead, stop, snd, tenc)
         except Refused:
             raise
         except OSError:
@@ -761,7 +773,8 @@ class Handler(BaseHTTPRequestHandler):
         aeragate.say("videogate: %s watched a video on %s for %d s, %d KB (%s)" %
                      (self.client_address[0], host, time.time() - t0, sent[0] // 1024, why))
 
-    def stream(self, info, fmt, w, h, fps, at, kbs, par, sent, col="screen", pal=None, ahead=LEAD, stop=None, snd=None):
+    def stream(self, info, fmt, w, h, fps, at, kbs, par, sent, col="screen", pal=None, ahead=LEAD, stop=None, snd=None,
+               tenc="latin1"):
         media = media_of(info)
         if not media:
             aeragate.say("videogate: no stream for that video: " + why_none(info))
@@ -774,7 +787,7 @@ class Handler(BaseHTTPRequestHandler):
         pw, ph = fit(num(info.get("width")), num(info.get("height")), w, h, par)
         live = bool(info.get("is_live"))
         dur = 0 if live else int(max(0, num(info.get("duration")) - at) * 1000)
-        title = latin1(info.get("title") or "").encode("latin-1")
+        title = utf8(info.get("title") or "") if tenc == "utf8" else latin1(info.get("title") or "").encode("latin-1")
         # ffmpeg: only the web, and nothing it is told by what it reads
         hdrs = "".join("%s: %s\r\n" % (k, v) for k, v in (info.get("http_headers") or {}).items()
                        if isinstance(k, str) and isinstance(v, str) and "\n" not in k + v and "\r" not in k + v)
@@ -783,12 +796,19 @@ class Handler(BaseHTTPRequestHandler):
         if Config.proxy:
             ff += ["-http_proxy", Config.proxy.url]
 
-        def source(u):
+        def source(u, video=False):
             o = ["-headers", hdrs] if hdrs else []
+            if video:
+                # the decoding cheaper, unseen at the Atari's sizes: no deblocking, the decoder's fast
+                # path, and where at most half the frames are kept, the non-reference ones not decoded
+                # (a Jellyfin film is its original file, 1080p: a Pi's processor was the limit, 0.6)
+                o += ["-skip_loop_filter", "all", "-flags2", "+fast"]
+                if fps <= 12.5:
+                    o += ["-skip_frame", "noref"]
             if at > 0 and not live:
                 o += ["-ss", "%.3f" % at]
             return o + ["-i", u]
-        ff += source(media)
+        ff += source(media, True)
         if sound and sound != media:
             ff += source(sound)
         ff += ["-map", "0:v:0", "-sn", "-dn", "-threads", "2",
@@ -856,7 +876,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         send(packet("H", struct.pack(">HHHHHHLLH", 1, FORMATS[fmt], pw, ph, int(round(fps * 100)),
-                                     SOUNDS[snd[0]][0] if snd else 0, snd[1] if snd else 0, dur, len(title)) + title))
+                                     SOUNDS[snd[0]][0] if snd else 0, snd[1] if snd else 0, dur, len(title)) + title,
+                    1 if tenc == "utf8" else 0))
         snd_frames = [0]                # the sound's frames sent
 
         def send_sound(upto, wait=False):

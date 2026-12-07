@@ -274,6 +274,16 @@ def main():
         check((ver, fmt, w, h, fps, snd, rate, dur) == (1, 4, 320, 180, 1250, 0, 0, 4000),
               "the head: %s" % ((ver, fmt, w, h, fps, snd, rate, dur),))
         check(title == "A test card ? café ?", "the title in Latin-1, ? for what it lacks: %r" % title)
+        check(pk[0][1] == 0, "the head's flags 0: the title Latin-1")
+        # tenc=utf8: every script kept (Hebrew, decided 7 Dec 2026), the head marked
+        s2, _, b2 = g.get("/play?" + q(url=url, fmt="st4", w=320, h=200, fps=1250, tenc="utf8"))
+        pk2, _ = packets(b2)
+        tl2 = struct.unpack(">H", pk2[0][2][20:22])[0] if pk2 else 0
+        t2 = pk2[0][2][22:22 + tl2].decode("utf-8", "replace") if pk2 else ""
+        check(s2 == 200 and pk2[0][1] == 1 and t2 == "A test card \u2013 caf\u00e9 \u6f22",
+              "tenc=utf8: the title in UTF-8, the head's flags 1 (%r)" % t2)
+        s3, _, b3 = g.get("/play?" + q(url=url, fmt="st4", w=320, h=200, fps=1250, tenc="koi8"))
+        check(s3 == 400 and b"tenc" in b3, "tenc=koi8: 400")
         vs = [p for p in pk if p[0] == "V"]
         times = [struct.unpack(">L", p[2][:4])[0] for p in vs]
         check(45 <= len(vs) <= 50 and times == sorted(times) and times[0] == 0, "%d frames for 4 s at 12.5, in time order" % len(vs))
