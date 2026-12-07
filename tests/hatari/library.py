@@ -52,6 +52,8 @@ ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDe
 ap.add_argument("work")
 ap.add_argument("machine")
 ap.add_argument("--secs", type=int, default=12)
+ap.add_argument("--signin", action="store_true", help="signed out at the start, the server given bare (127.0.0.1:PORT): "
+                "Settings > Library, the password, Sign in (a 16-pixel system font: Falcon-4:256, ST:mono)")
 ap.add_argument("--rate", type=int, default=120000)
 ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":95"))
 a = ap.parse_args()
@@ -101,9 +103,15 @@ class Jellyfin(tv.Quiet):
         n = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(n).decode(errors="replace")
         Jellyfin.asked.append(("POST", self.path, self.authed(), body))
+        u = urlsplit(self.path)
+        if u.path == "/Users/AuthenticateByName":
+            # the sign-in: its name and password in the body, the key answered
+            v = json.loads(body or "{}")
+            if v.get("Username") == "viewer" and v.get("Pw") == "secret":
+                return self.js({"User": {"Id": UID, "Name": "viewer"}, "AccessToken": KEY})
+            return self.js({}, 401)
         if not self.authed():
             return self.js({}, 401)
-        u = urlsplit(self.path)
         if u.path == "/Sessions/Playing/Stopped":
             try:
                 Jellyfin.place[0] = int(json.loads(body).get("PositionTicks") or 0)
@@ -185,8 +193,13 @@ r.extra += r.m.network(a.rate)
 fifo = os.path.join(work, "cmd.fifo")
 r.extra += ["--cmd-fifo", fifo]
 r.put(os.path.join(ROOT, "binary", "evideo.prg"))
-r.write("evideo.inf", "NATFEATS=1\n\nLOG=1\n\nGATE=127.0.0.1\n\nGATEPORT=%d\n\nLIBRARY=1\n\nLIBSERVER=http://127.0.0.1:%d\n\n"
-        "LIBUSER=viewer\n\nLIBUID=%s\n\nLIBKEY=%s\n\nLIBDEVICE=%s\n" % (gate.port, jport, UID, KEY, DEVICE) +
+if a.signin:
+    # (signed out, the server as a user types it: its address and port, no http://)
+    acct = "LIBSERVER=127.0.0.1:%d\n\nLIBUSER=viewer\n\nLIBDEVICE=%s\n" % (jport, DEVICE)
+else:
+    acct = "LIBSERVER=http://127.0.0.1:%d\n\nLIBUSER=viewer\n\nLIBUID=%s\n\nLIBKEY=%s\n\nLIBDEVICE=%s\n" % (jport, UID, KEY,
+                                                                                               DEVICE)
+r.write("evideo.inf", "NATFEATS=1\n\nLOG=1\n\nGATE=127.0.0.1\n\nGATEPORT=%d\n\nLIBRARY=1\n\n" % gate.port + acct +
         # (Auto's first size and rate held: its change mid-video would fall in the rows' presses)
         "\nSIZE=%d\n\nFPS=3\n" % (3 if r.m.screen == "mono" else 1))
 failed = 0
@@ -243,6 +256,30 @@ try:
     r.start("C:\\evideo.prg", ready="EVIDEO ready", boot=180)
     desc = r.describe()
     away()
+    if a.signin:
+        # Settings > Library: the password typed, Sign in, OK (the places the 16-pixel font's: the
+        # dialog's from its line, the page's rows as Settings puts them)
+        check(key_until("ctrl+comma", "EVIDEO settings", count("EVIDEO settings")), "^,: Settings")
+        sx, sy = [int(v) for v in [l for l in lines() if l.startswith("EVIDEO settings")][-1].split()[2:4]]
+        time.sleep(1)
+        r.click(sx + 45, sy + 120)          # (Library, the list's third)
+        time.sleep(2)
+        print(r.shot("settings-library"))
+        r.click(sx + 250, sy + 129)         # (the Password field)
+        time.sleep(1)
+        r.type("secret")
+        time.sleep(1)
+        r.click(sx + 240, sy + 152)         # (Sign in)
+        check(asked(lambda q: q[0] == "POST" and q[1].startswith("/Users/AuthenticateByName"), 30),
+              "Sign in with the server given bare (127.0.0.1:%d): Jellyfin asked" % jport)
+        time.sleep(3)
+        print(r.shot("signed-in"))
+        r.key("Return")                     # (OK)
+        time.sleep(3)
+        lg = [x for x in os.listdir(r.hd) if x.lower() == "evideo.log"]
+        t = open(os.path.join(r.hd, lg[0]), errors="replace").read() if lg else ""
+        check("signed in to the library as viewer" in t, "signed in (evideo.log: %s)" %
+              ([l for l in t.splitlines() if "library" in l][-1:] or ["nothing"])[0][-80:])
     check(key_until("ctrl+shift+l", "EVIDEO library window", count("EVIDEO library window")),
           "Shift+^L: the library window open")
     check(asked(lambda q: q[1].startswith("/UserItems/Resume") and "MediaTypes=Video" in q[1] and q[2]),
@@ -307,6 +344,10 @@ try:
     check(done, "quit")
     # the key in no address (the Atari's requests and videogate's), and in no log
     check(not any(KEY in q[1] for q in Jellyfin.asked), "the key in no address asked of Jellyfin")
+    if a.signin:
+        inf = open(os.path.join(r.hd, [x for x in os.listdir(r.hd) if x.lower() == "evideo.inf"][0]), errors="replace").read()
+        check("LIBSERVER=http://127.0.0.1:%d\r\n" % jport in inf or "LIBSERVER=http://127.0.0.1:%d\n" % jport in inf,
+              "the INF keeps the server made an address: http://127.0.0.1:%d" % jport)
     logs = [x for x in os.listdir(r.hd) if x.lower() == "evideo.log"]
     text = open(os.path.join(r.hd, logs[0]), errors="replace").read() if logs else ""
     check("jf=%s&key=****" % EPISODE in text and KEY not in text,
