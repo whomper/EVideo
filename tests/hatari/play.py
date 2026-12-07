@@ -35,6 +35,8 @@ ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":95"))
 ap.add_argument("--nvdi", action="store_true", help="NVDI 5 too (the reference configuration on Falcon-4:256)")
 ap.add_argument("--ui", action="store_true", help="also: Settings' pages, Open URL, pause, 10 s on, a dialog over the picture")
 ap.add_argument("--files", action="store_true", help="also: Save as... once it has played whole, then Open... of that file, played")
+ap.add_argument("--auto", action="store_true", help="Size and Frames a second on Auto: measured, and changed once "
+                "(the other runs hold Auto's first size and rate)")
 ap.add_argument("--perf", action="store_true", help="also: the Performance window (open from the INF): its figures while "
                 "it plays, a click to its small view, the INF's LOADWINDOW at the end")
 a = ap.parse_args()
@@ -52,7 +54,10 @@ fifo = os.path.join(work, "cmd.fifo")
 r.extra += ["--cmd-fifo", fifo]
 r.put(os.path.join(ROOT, "binary", "evideo.prg"))
 r.write("evideo.inf", "NATFEATS=1\n\nLOG=1\n\nGATE=127.0.0.1\n\nGATEPORT=%d\n\nADDRESS=%s\n" % (gate.port, page) +
-        ("\nLOADWINDOW=0,0,1,0\n" if a.perf else ""))
+        ("\nLOADWINDOW=0,0,1,0\n" if a.perf else "") +
+        # (the size and rate Auto's first video plays at, held: Auto's change mid-video, in its own run,
+        # --auto, would fall in the rows' presses)
+        ("\nSIZE=%d\n\nFPS=3\n" % (3 if r.m.screen == "mono" else 1) if not getattr(a, "auto", False) else ""))
 failed = 0
 
 
@@ -178,6 +183,8 @@ try:
             time.sleep(1)
             r.xdo("mousemove_relative", "--", "2", "0")
         # (pressed while paused: with the network quiet the rig loses no mouse packet, as the volume's)
+        held = [l for l in lines() if l.startswith("EVIDEO colours")]
+        given = count("EVIDEO colours given")
         np_ = count("status: Paused")
         r.key("space")
         wait_count("status: Paused", np_, 10)
@@ -188,6 +195,10 @@ try:
         check(wait_count("EVIDEO load window", n, 10) and lines() and
               [l for l in lines() if l.startswith("EVIDEO load window")][-1].endswith("line"),
               "a click: the small view")
+        if held and held[-1].endswith("held"):
+            # the Performance window is EVideo's own: on top, the video keeps its colours (a click on it
+            # gave them back, 7 Dec 2026)
+            check(count("EVIDEO colours given") == given, "the video's colours kept with the Performance window on top")
         r.key("space")
         time.sleep(3)
         away()

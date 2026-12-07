@@ -186,7 +186,9 @@ fifo = os.path.join(work, "cmd.fifo")
 r.extra += ["--cmd-fifo", fifo]
 r.put(os.path.join(ROOT, "binary", "evideo.prg"))
 r.write("evideo.inf", "NATFEATS=1\n\nLOG=1\n\nGATE=127.0.0.1\n\nGATEPORT=%d\n\nLIBRARY=1\n\nLIBSERVER=http://127.0.0.1:%d\n\n"
-        "LIBUSER=viewer\n\nLIBUID=%s\n\nLIBKEY=%s\n\nLIBDEVICE=%s\n" % (gate.port, jport, UID, KEY, DEVICE))
+        "LIBUSER=viewer\n\nLIBUID=%s\n\nLIBKEY=%s\n\nLIBDEVICE=%s\n" % (gate.port, jport, UID, KEY, DEVICE) +
+        # (Auto's first size and rate held: its change mid-video would fall in the rows' presses)
+        "\nSIZE=%d\n\nFPS=3\n" % (3 if r.m.screen == "mono" else 1))
 failed = 0
 
 

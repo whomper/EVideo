@@ -47,7 +47,9 @@ fifo = os.path.join(work, "cmd.fifo")
 r.extra += ["--cmd-fifo", fifo]
 shutil.copy(a.prg, os.path.join(work, "evideo.prg"))
 r.put(os.path.join(work, "evideo.prg"))
-r.write("evideo.inf", "NATFEATS=1\n\n" + ("LOG=1\n\n" if a.log else "") + "GATE=127.0.0.1\n\nGATEPORT=%d\n\nADDRESS=%s\n" % (gate.port, page))
+# (Auto's first size and rate held: its change mid-video would fall in the rows)
+r.write("evideo.inf", "NATFEATS=1\n\n" + ("LOG=1\n\n" if a.log else "") + "GATE=127.0.0.1\n\nGATEPORT=%d\n\nADDRESS=%s\n" % (gate.port, page) +
+        "\nSIZE=%d\n\nFPS=3\n" % (3 if r.m.screen == "mono" else 1))
 
 
 def lines():
