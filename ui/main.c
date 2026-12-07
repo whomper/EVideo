@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "ui.h"
+#include "bidi.h"
 #include "click.h"
 #include "text.h"
 #include "mbar.h"
@@ -22,6 +23,8 @@
 #include "term.h"
 #include "evlog.h"
 #include "prefs.h"
+#include "vsound.h"
+#include "snd.h"
 #include "busy.h"
 #include "help.h"
 #include "aboutbox.h"
@@ -107,12 +110,22 @@ void status(const char *s)
 /* the window's title: " EVideo " or " EVideo - TITLE " (WINDOWS.md) */
 void main_title(const char *t)
 {
+	static char vis[sizeof(title)];	/* (the AES keeps the pointer: static) */
+	short n;
 	if (t && *t)
 		snprintf(title, sizeof(title), " EVideo - %.100s ", t);
 	else
 		strcpy(title, " EVideo ");
+	/* a Hebrew title in the order it is read, right to left (decided 7 Dec
+	   2026): the line laid out by common's bidi, "EVideo -" first */
+	n = (short)strlen(title);
+	if (n < BIDI_MAX && bidi_has_rtl(title, n)) {
+		bidi_visual(title, n, 0, vis);
+		vis[n] = 0;
+	} else
+		strcpy(vis, title);
 	if (wh > 0)
-		wind_set_str(wh, WF_NAME, title);
+		wind_set_str(wh, WF_NAME, vis);
 }
 
 /* the work area's place: x on a multiple of 16 (the groups straight into
@@ -267,6 +280,7 @@ static void keys_box(void)
 	text_box("Keys",
 		 "Space          Play or pause\n"
 		 "Left, Right    10 seconds back, on\n"
+		 "+, -           Volume up, down\n"
 		 "ClrHome        Stop\n"
 		 "Esc, Undo      Stop a video still coming\n"
 		 "\n"
@@ -364,6 +378,17 @@ static void on_key(const AEVENT *e)
 		do_cmd(C_ON);
 	else if (s == 0x62)				/* Help */
 		do_cmd(C_GUIDE);
+	else if ((a == '+' || a == '-') && vs_machine() && prefs_sound()) {
+		/* the volume a step of the strip's (EPlay's + and -, decided 7 Dec 2026) */
+		int v = prefs_volume() + (a == '+' ? 1 : -1);
+		char l[40];
+		v = v < 0 ? 0 : v > SND_VOL_MAX ? SND_VOL_MAX : v;
+		prefs_set_volume(v);
+		vs_volume(v);
+		strip_update(STRIP_VOL);
+		snprintf(l, sizeof(l), "EVIDEO volume %d\n", v);
+		nf_debug(l);	/* (the rigs') */
+	}
 	else if (s == 0x01 || s == 0x61)		/* Esc, Undo: stop a video that is still coming */
 		player_stop();
 }
@@ -592,7 +617,13 @@ int app_main(void)
 		menus();
 		/* (the Performance window's look, once a second: a turn of its own) */
 		top_check();
-		if (!turn(player_wait()) && !perf_step()) {
+		/* (the library window open: its turns every 20 ms, not each
+		   second, and between the Performance window's, which took
+		   every one of a second's: its rows never came, 0.6) */
+		unsigned long w = player_wait();
+		if (lib_is_open() && w > 20)
+			w = 20;
+		if (!turn(w) && !perf_step()) {
 			lib_step();	/* (the library's rows it waits for, then a picture) */
 			player_step();
 		}

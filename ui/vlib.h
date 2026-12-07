@@ -19,6 +19,7 @@ int lib_message(short *msg);		/* 1 when the message was its window's */
 int lib_key(const AEVENT *ev);
 int lib_button(const AEVENT *ev, void (*idle)(void), void (*msg)(short *m));
 void lib_step(void);
+int lib_is_open(void);			/* its window open: it wants turns (its rows, its pictures) */
 void lib_quitting(void);
 void lib_palette(void);			/* the pens changed: the rows' pictures made again */
 /* a line of the library's ("jellyfin:<id>"): its id into id (ML_ID); 0 if it isn't one */

@@ -44,6 +44,7 @@
 #include "evlog.h"
 #include "vidcache.h"
 #include "autofit.h"
+#include "charset.h"
 #include "bigbuf.h"
 #include "vsound.h"
 #include "vlib.h"
@@ -530,7 +531,7 @@ static int start(int join)
 		n += snprintf(req + n, sizeof(req) - (size_t)n, "&ahead=10");	/* (memory for it: a reserve) */
 		ahead_ms = 10000;
 	}
-	n += snprintf(req + n, sizeof(req) - (size_t)n, "%s", vs_request());
+	n += snprintf(req + n, sizeof(req) - (size_t)n, "%s&tenc=utf8", vs_request());	/* (the title: UTF-8, Hebrew kept) */
 	if (prefs_colours() == COL_GREY)
 		n += snprintf(req + n, sizeof(req) - (size_t)n, "&col=grey");
 	else if (prefs_colours() == COL_BW)
@@ -966,6 +967,17 @@ static int got_head(const AVS_PKT *p)
 		fail(file_name[0] ? "This video was saved on a screen of another kind: it plays only on one with as many colours." :
 		     "The Gateway sent another picture format than asked for.");
 		return 0;
+	}
+	/* the title in Atari's own characters: UTF-8 where the head says so
+	   (tenc=utf8: Hebrew and every script), else Latin-1 (an older Gateway,
+	   a file saved by 0.6 or before) */
+	{
+		long on;
+		char *t = cs_to_atari(head.title, (long)strlen(head.title), (p->flags & 1) ? CS_UTF8 : CS_LATIN1, &on);
+		if (t) {
+			snprintf(head.title, sizeof(head.title), "%.*s", (int)on, t);
+			free(t);
+		}
 	}
 	head_len = 8 + (long)p->len;
 	if (head_len > (long)sizeof(head_pkt))

@@ -40,7 +40,11 @@ an ST. STinG looks at the network card that often, and a video needs every byte 
 - **With its sound** on an STE, a TT, a Falcon and a FireBee, as the machine plays it (8-bit mono
   at 12.5 kHz unless Settings say otherwise). A plain ST plays the picture only.
 - **Pause, and go back or on:** Space pauses and plays on; the Left and Right keys, and the two
-  buttons beside Play, go 10 seconds back and on; a click on the position bar goes there.
+  buttons beside Play, go 10 seconds back and on; a click on the position bar goes there, and the
+  bar held follows the pointer, its time with it, until it is let go (as EPlay's). The + and - keys
+  set the volume a step at a time.
+- **Hebrew:** titles and the library's names in Hebrew read right to left, in the window's title and
+  in the library's rows.
 - **The picture's size and smoothness:** Settings choose them, or leave them to EVideo ("Auto"). Auto
   measures the video as it plays and climbs a step at a time, a larger picture or more frames a second,
   while the processor stays at about 70 % or under, every frame comes on time and the sound stays
@@ -124,6 +128,7 @@ system's one instead.
 |---|---|
 | Space | Play and pause |
 | Left, Right | 10 seconds back and on |
+| +, - | Volume up and down, a step at a time |
 | Clr Home | Stop |
 | Esc, Undo | Stop a video that is still coming |
 | ^O | Open a saved video |

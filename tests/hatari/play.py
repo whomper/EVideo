@@ -14,6 +14,7 @@ MACHINE as machines.py names it (ST:mono, Falcon-4:256, Falcon-4:16, TT:ttmed ..
 Exit 1 when it didn't play to the end, or a frame was refused.
 """
 import argparse
+import json
 import os
 import shutil
 import struct
@@ -37,6 +38,7 @@ ap.add_argument("--ui", action="store_true", help="also: Settings' pages, Open U
 ap.add_argument("--files", action="store_true", help="also: Save as... once it has played whole, then Open... of that file, played")
 ap.add_argument("--auto", action="store_true", help="Size and Frames a second on Auto: measured, and changed once "
                 "(the other runs hold Auto's first size and rate)")
+ap.add_argument("--title", default="", help="the card's title (its window's title shows it)")
 ap.add_argument("--inf", default="", help="more INF lines, as KEY=VALUE;KEY=VALUE (with --auto: AUTO=2,1;FPS=1)")
 ap.add_argument("--perf", action="store_true", help="also: the Performance window (open from the INF): its figures while "
                 "it plays, a click to its small view, the INF's LOADWINDOW at the end")
@@ -47,6 +49,12 @@ if a.secs is None:
 work = os.path.abspath(a.work)
 shutil.rmtree(work, ignore_errors=True)
 gate, page, srv = card.gateway(work, a.secs, 3 if a.ui else 0)
+if a.title:
+    # (another title for the card: Hebrew, right to left in the window's title, decided 7 Dec 2026)
+    kj = os.path.join(work, "gate", "known.json")
+    kn = json.load(open(kj, encoding="utf-8"))
+    kn[page]["title"] = a.title
+    json.dump(kn, open(kj, "w", encoding="utf-8"), ensure_ascii=False)
 gw = os.path.join(work, "gate")
 
 r = speed.Rig(os.path.join(work, "atari"), a.machine, nvdi=a.nvdi, display=a.display)
@@ -296,6 +304,62 @@ try:
         time.sleep(2)
         away()
         print(r.shot("redrawn"))
+        # EPlay's controls (decided 7 Dec 2026): + a step of the volume up; the position bar held and
+        # dragged, its time following the pointer, the video going there where it is let go. Paused
+        # first: with the network quiet the rig loses no mouse packet
+        wait_count("status: Playing: ", count("status: Playing: "), 60)  # (Space does nothing before the first frame)
+        n = count("status: Paused")
+        for k in range(4):
+            r.key("space")
+            if wait_count("status: Paused", n, 5):
+                break
+        # (the rig can lose a key's release while FAKESTNG works, and TOS then repeats the key: Space
+        # on and on, pause and play (ST:med). A key pressed and let go ends TOS's repeat (a modifier
+        # doesn't): Space again; then paused again if it isn't)
+        time.sleep(1.5)
+        n = count("status: Paused")
+        time.sleep(1.5)
+        if count("status: Paused") > n + 1:
+            print("  Space repeating (its release lost by the rig): pressed again to end it")
+            r.key("space")
+            time.sleep(1.5)
+            for k in range(4):
+                if [l for l in lines() if l.startswith("EVIDEO status")][-1].startswith("EVIDEO status: Paused"):
+                    break
+                n = count("status: Paused")
+                r.key("space")
+                wait_count("status: Paused", n, 5)
+        if sound_here:
+            vols = [int(l.split()[2]) for l in lines() if l.startswith("EVIDEO volume")]
+            nv = len(vols)
+            r.key("plus")
+            check(wait_count("EVIDEO volume", nv, 5) and
+                  int([l for l in lines() if l.startswith("EVIDEO volume")][-1].split()[2]) == min(24, vols[-1] + 1),
+                  "+: the volume a step up (%s)" % [l for l in lines() if l.startswith("EVIDEO volume")][-1:])
+            vols = [int(l.split()[2]) for l in lines() if l.startswith("EVIDEO volume")]   # (the INF's, at the end)
+        x, y, w, h = [int(v) for v in [l for l in lines() if l.startswith("EVIDEO work")][-1].split()[2:6]]
+        g = dict(l.split("=") for l in r.xdo("getwindowgeometry", "--shell", r.win()).split())
+        side = 6 + 7 * 8 + 8 + 5 * 8 + 4      # (the strip's side, then the time's: transport.c)
+        ys = 2 if a.machine.endswith(":med") else 1     # (ST medium's lines shown twice by Hatari)
+        tx0, tx1, ty = x + side, x + w - side, (y + h - 12) * ys
+        nm, nr = count("jump in memory"), count("request sent")
+        r.xdo("mousemove", str(int(g["X"]) + tx0 + (tx1 - tx0) * 3 // 10), str(int(g["Y"]) + ty))
+        time.sleep(0.4)
+        r.xdo("mousedown", "1")
+        for k in range(1, 9):
+            r.xdo("mousemove", str(int(g["X"]) + tx0 + (tx1 - tx0) * (30 + 5 * k) // 100), str(int(g["Y"]) + ty))
+            time.sleep(0.3)
+        held = r.shot("position-held")
+        print(held)
+        check(count("jump in memory") == nm and count("request sent") == nr, "the bar held: no jump until it is let go")
+        r.xdo("mouseup", "1")
+        moved = wait_count("jump in memory", nm, 15) or wait_count("request sent", nr, 15)
+        to = [float(l.split("jump in memory to ")[1].split()[0]) for l in lines() if "jump in memory to" in l][nm:]
+        check(moved and (not to or abs(to[0] - 0.7 * a.secs) <= 3),
+              "let go at 70 %%: the video goes there (%s)" % (to or "a new request"))
+        time.sleep(2)
+        away()
+        print(r.shot("position-let-go"))
     ended = wait_for("EVIDEO ended", a.secs * 6 + 60)
     check(ended, "it played to the end")
     time.sleep(2)

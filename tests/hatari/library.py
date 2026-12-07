@@ -52,11 +52,15 @@ ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDe
 ap.add_argument("work")
 ap.add_argument("machine")
 ap.add_argument("--secs", type=int, default=12)
+ap.add_argument("--hebrew", action="store_true", help="the series and its episode named in Hebrew: drawn right to left")
+ap.add_argument("--perf", action="store_true", help="the Performance window open from the INF as well (it took every "
+                "idle turn, and the library's rows never came: 0.6)")
 ap.add_argument("--signin", action="store_true", help="signed out at the start, the server given bare (127.0.0.1:PORT): "
                 "Settings > Library, the password, Sign in (a 16-pixel system font: Falcon-4:256, ST:mono)")
 ap.add_argument("--rate", type=int, default=120000)
 ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":95"))
 a = ap.parse_args()
+SERIES_NAME, EP_NAME = ("אותות", "כרטיס הבדיקה") if a.hebrew else ("Signals", "The Test Card")
 
 
 def picture():
@@ -88,8 +92,8 @@ class Jellyfin(tv.Quiet):
         self.wfile.write(b)
 
     def episode(self):
-        return {"Id": EPISODE, "Name": "The Test Card", "Type": "Episode", "MediaType": "Video",
-                "SeriesName": "Signals", "SeriesId": SERIES, "SeasonName": "Season 1", "ParentIndexNumber": 1,
+        return {"Id": EPISODE, "Name": EP_NAME, "Type": "Episode", "MediaType": "Video",
+                "SeriesName": SERIES_NAME, "SeriesId": SERIES, "SeasonName": "Season 1", "ParentIndexNumber": 1,
                 "IndexNumber": 1, "RunTimeTicks": Jellyfin.secs * 10000000, "ImageTags": {"Primary": "t1"},
                 "UserData": {"PlaybackPositionTicks": Jellyfin.place[0], "Played": Jellyfin.played[0]},
                 "MediaStreams": [{"Type": "Video", "Width": 640, "Height": 360, "RealFrameRate": 25.0},
@@ -145,11 +149,11 @@ class Jellyfin(tv.Quiet):
         if u.path == "/Items" and q.get("Ids") == EPISODE:
             return self.js(self.items(self.episode()))
         if u.path == "/Items" and types == "Series":
-            return self.js(self.items({"Id": SERIES, "Name": "Signals", "Type": "Series", "ProductionYear": 2026,
+            return self.js(self.items({"Id": SERIES, "Name": SERIES_NAME, "Type": "Series", "ProductionYear": 2026,
                                        "ChildCount": 1, "ImageTags": {"Primary": "t1"}}))
         if u.path == "/Items" and types == "Season" and q.get("ParentId") == SERIES:
             return self.js(self.items({"Id": SEASON, "Name": "Season 1", "Type": "Season", "IndexNumber": 1,
-                                       "SeriesId": SERIES, "SeriesName": "Signals", "ChildCount": 1}))
+                                       "SeriesId": SERIES, "SeriesName": SERIES_NAME, "ChildCount": 1}))
         if u.path == "/Items" and types == "Episode" and q.get("ParentId") == SEASON:
             return self.js(self.items(self.episode()))
         if u.path == "/Items":
@@ -201,7 +205,7 @@ else:
                                                                                                DEVICE)
 r.write("evideo.inf", "NATFEATS=1\n\nLOG=1\n\nGATE=127.0.0.1\n\nGATEPORT=%d\n\nLIBRARY=1\n\n" % gate.port + acct +
         # (Auto's first size and rate held: its change mid-video would fall in the rows' presses)
-        "\nSIZE=%d\n\nFPS=3\n" % (3 if r.m.screen == "mono" else 1))
+        "\nSIZE=%d\n\nFPS=3\n" % (3 if r.m.screen == "mono" else 1) + ("\nLOADWINDOW=0,0,1,0\n" if a.perf else ""))
 failed = 0
 
 
@@ -300,7 +304,8 @@ try:
     print(r.shot("playing"))
     nposts = len([q for q in Jellyfin.asked if q[0] == "POST"])
     # (the video's window on top by itself once the episode was chosen: Clr Home is its)
-    r.key("Home")
+    # (again until it stops: on an 8 MHz ST the rig loses keys while FAKESTNG works)
+    key_until("Home", "EVIDEO status: Stopped", count("EVIDEO status: Stopped"), secs=6, tries=5)
     check(asked(lambda q: q[0] == "POST" and q[1] == "/Sessions/Playing/Stopped" and EPISODE in q[3] and q[2]),
           "Clr Home: where it stopped told to Jellyfin (/Sessions/Playing/Stopped)")
     stopped = [q for q in Jellyfin.asked if q[1] == "/Sessions/Playing/Stopped"]

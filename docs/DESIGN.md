@@ -129,7 +129,7 @@ u32 length    the bytes after this 8-byte header; always even, so every packet s
 
 | Type | Body |
 |---|---|
-| `H` (first, once) | u16 version 1, u16 format (1 mono, 2 st2, 4 st4, 6 f6, 8 f8, 16 tc16, 108 c8), u16 w, u16 h, u16 fps x 100, u16 sound kind, u32 sound rate (Hz), u32 duration (ms, 0 live or unknown), u16 title length, the title in Latin-1 for now (what it lacks becomes `?`; the Atari character set with common's charset tables in 0.2's player), padded to even |
+| `H` (first, once) | u16 version 1, u16 format (1 mono, 2 st2, 4 st4, 6 f6, 8 f8, 16 tc16, 108 c8), u16 w, u16 h, u16 fps x 100, u16 sound kind, u32 sound rate (Hz), u32 duration (ms, 0 live or unknown), u16 title length, the title: Latin-1 (what it lacks becomes `?`), or UTF-8 where the request asked `tenc=utf8` and the packet's flags have bit 0 set (decided 7 Dec 2026: Hebrew); the Atari turns either into its own characters (common's charset.c) and lays right-to-left text out with common's bidi.c; padded to even |
 | `P` | u16 first pen, u16 count, then count x (R, G, B), 8 bits each; applies from the next `V` |
 | `V` | u32 time (ms from `at`), u16 runs, then each run: u16 skip (groups from the last run's end, in row order), u16 count, count x group bytes: exactly vidbench's `.VID` frame, so `vidcopy.S` is the copy |
 | `A` | u32 time (ms from `at`), then the samples as the head says, ready for the DMA (7): each packet follows the one before it with no gap, in time order with the frames |

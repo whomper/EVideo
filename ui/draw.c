@@ -9,6 +9,7 @@
 #include <string.h>
 #include "ui.h"
 #include "text.h"
+#include "bidi.h"
 
 short text_round = 1;
 static short cur_mode = -1, cur_fill = -1, cur_line = -1, cur_tcol = -1, cur_fx = -1, fill_set;
@@ -110,10 +111,19 @@ void frame(GRECT *r, short color)
 
 void text_at(short x, short y, const char *s, long n, short cols, short flags)
 {
+	static char vis[BIDI_MAX];
 	if (n > cols)
 		n = cols;
 	if (n <= 0)
 		return;
+	/* Hebrew (the library's rows, a title): drawn in the order it is read,
+	   right to left (decided 7 Dec 2026; common's bidi) */
+	if (n > BIDI_MAX)
+		n = BIDI_MAX;
+	if (bidi_has_rtl(s, (short)n)) {
+		bidi_visual(s, (short)n, bidi_is_rtl(s, (short)n), vis);
+		s = vis;
+	}
 	if (text_round && !(cw & 7))
 		x = (x + 3) & ~7;
 	if (!(flags & (TX_INVERSE | TX_DIM)) && text_plain_state() >= 0 &&

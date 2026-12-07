@@ -117,6 +117,7 @@ int lib_message(short *msg) { return mlg_message(msg); }
 int lib_key(const AEVENT *ev) { return mlg_key(ev); }
 int lib_button(const AEVENT *ev, void (*idle)(void), void (*msg)(short *m)) { return mlg_button(ev, idle, msg); }
 void lib_step(void) { mlg_step(); }
+int lib_is_open(void) { return mlg_is_open(); }
 void lib_quitting(void) { mlg_quitting(); }
 void lib_palette(void) { mlg_palette_changed(); }
 

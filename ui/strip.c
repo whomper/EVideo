@@ -27,6 +27,7 @@
 
 static GRECT all;
 static int held = TP_NONE;
+static long drag_ms = -1;		/* the position bar held: where it is (EPlay's drag), else -1 */
 static unsigned short pool_fallback[POOL_WORDS];
 
 short strip_height(void)
@@ -81,6 +82,8 @@ static void state(TP_STATE *s)
 	/* (a jump connecting: its position and the length known, not 0:00) */
 	s->len_ms = s->loaded || (ps == PS_CONNECTING && player_len_ms()) ? (long)player_len_ms() : 0;
 	s->at_ms = s->loaded || s->len_ms ? (long)player_pos_ms() : 0;
+	if (drag_ms >= 0)
+		s->at_ms = drag_ms;	/* (held: the bar and the time where the pointer is) */
 	s->live = s->loaded && !s->len_ms;	/* (no length: a stream) */
 	s->can_skip = s->loaded && s->len_ms > 0;
 	s->held = held;
@@ -191,17 +194,31 @@ void strip_click(short x, short y)
 			player_skip(hit == TP_BACK ? -10 : 10);
 		break;
 	case TP_POS:
+		/* held: the bar and the time follow the pointer, the video plays
+		   on meanwhile; let go, it goes there (EPlay's drag, decided 7 Dec
+		   2026) */
 		if (player_len_ms()) {
-			short b = 1, k;
-			while (b & 1) {	/* (where it is let go) */
+			short b = 1, k, lastx = -1;
+			long len = (long)player_len_ms();
+			while (b & 1) {
+				if (x != lastx) {
+					int at = tp_pos_at(x);
+					lastx = x;
+					drag_ms = len / 1000 * at + len % 1000 * at / 1000;
+					strip_update(STRIP_TIME);
+				}
 				graf_mkstate(&x, &y, &b, &k);
 				if (b & 1) {
 					player_step();
 					evnt_timer_(20);
 				}
 			}
-			if (tp_hit(x, y) == TP_POS)
-				player_seek((unsigned long)tp_pos_at(x) * (player_len_ms() / 100) / 10);
+			{
+				long to = drag_ms;
+				drag_ms = -1;
+				player_seek((unsigned long)to);
+				strip_update(STRIP_TIME);
+			}
 		}
 		break;
 	case TP_VOL:
