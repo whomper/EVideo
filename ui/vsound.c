@@ -86,18 +86,29 @@ void vs_setup(void)
 		for (i = 0; i < q; i++)
 			if (q_rate[q] && q_rate[q] == q_rate[i] && qual[q].form == qual[i].form)
 				q_rate[q] = 0;
-	for (q = 0; q < VQ_N; q++) {
-		long r = q_rate[q] ? q_rate[q] : qual[q].nominal, k = (r + 50) / 100;
+	machine = q_rate[VQ_8M12] || q_rate[VQ_8S12] || q_rate[VQ_16S12];
+}
+
+int vs_machine(void) { return machine; }
+
+/* a quality's words with its rate here, made the first time Settings asks
+   (not at the start: their formatting was part of 0.4's start growing by
+   two of the 5 ms steps on a stock Falcon, 7 Dec 2026) */
+const char *vs_label(int q)
+{
+	long r, k;
+	if (q < 0 || q >= VQ_N)
+		return "";
+	if (!q_label[q][0]) {
+		r = q_rate[q] ? q_rate[q] : qual[q].nominal;
+		k = (r + 50) / 100;
 		if (k % 10)
 			snprintf(q_label[q], sizeof(q_label[q]), "%s, %ld.%ld kHz", qual[q].what, k / 10, k % 10);
 		else
 			snprintf(q_label[q], sizeof(q_label[q]), "%s, %ld kHz", qual[q].what, k / 10);
 	}
-	machine = q_rate[VQ_8M12] || q_rate[VQ_8S12] || q_rate[VQ_16S12];
+	return q_label[q];
 }
-
-int vs_machine(void) { return machine; }
-const char *vs_label(int q) { return q >= 0 && q < VQ_N ? q_label[q] : ""; }
 int vs_offered(int q) { return q >= 0 && q < VQ_N && q_rate[q] != 0; }
 
 int vs_quality(int q)
