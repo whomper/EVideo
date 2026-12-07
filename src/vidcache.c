@@ -30,6 +30,7 @@ static SNAP sn[VC_SNAPS];
 static int nsn;
 static long bytes, budget, end_pos, play_pos;
 static unsigned long last_ms = VC_NONE, from;
+static long floor_pos;			/* where a stream starts in memory (0, or a join: vc_floor) */
 static int ended, tt, hint;
 
 void vc_setup(void *(*alloc)(long n), void (*release)(void *p))
@@ -52,7 +53,7 @@ void vc_free(void)
 		drop_snap(nsn - 1);
 	while (nch)
 		v_release(ch[--nch].mem);
-	bytes = end_pos = play_pos = 0;
+	bytes = end_pos = play_pos = floor_pos = 0;
 	last_ms = VC_NONE;
 	ended = hint = 0;
 }
@@ -240,7 +241,7 @@ int vc_find(unsigned long ms, long *pos, unsigned long *at, const unsigned char 
 	if (last_ms == VC_NONE || (ms > last_ms && !ended))
 		return -1;
 	for (i = nsn - 1; i >= 0; i--)
-		if (sn[i].ms <= ms && sn[i].pos >= vc_start())
+		if (sn[i].ms <= ms && sn[i].pos >= vc_start() && sn[i].pos >= floor_pos)
 			break;
 	if (i >= 0) {
 		*pos = sn[i].pos;
@@ -248,8 +249,8 @@ int vc_find(unsigned long ms, long *pos, unsigned long *at, const unsigned char 
 		*pic = sn[i].pic;
 		return 0;
 	}
-	if (vc_start() == 0 && ms >= from) {
-		*pos = 0;
+	if (vc_start() <= floor_pos && ms >= from) {
+		*pos = floor_pos;
 		*at = from;
 		*pic = 0;
 		return 0;
@@ -262,10 +263,10 @@ unsigned long vc_first_ms(void)
 	int i;
 	if (last_ms == VC_NONE)
 		return VC_NONE;
-	if (vc_start() == 0)
+	if (vc_start() <= floor_pos)
 		return from;
 	for (i = 0; i < nsn; i++)
-		if (sn[i].pos >= vc_start())
+		if (sn[i].pos >= vc_start() && sn[i].pos >= floor_pos)
 			return sn[i].ms;
 	return VC_NONE;
 }
@@ -273,6 +274,14 @@ unsigned long vc_first_ms(void)
 unsigned long vc_last_ms(void)
 {
 	return last_ms;
+}
+
+void vc_floor(long pos, unsigned long ms)
+{
+	while (nsn && sn[0].pos < pos)
+		drop_snap(0);
+	floor_pos = pos;
+	from = ms;
 }
 
 void vc_ended(void)

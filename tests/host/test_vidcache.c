@@ -271,6 +271,39 @@ static void test_memory(void)
 	check(live == 0, "vc_free gives all of it back");
 }
 
+/* a join: the stream from a place on another (Auto's change); before it
+   nowhere to jump to, from it a jump to the join itself */
+static void test_floor(void)
+{
+	long pos = 0, n, join;
+	int i;
+	unsigned long at;
+	const unsigned char *pic, *p;
+	unsigned char k[16];
+	vc_reset(8L << 20, 0);
+	for (i = 0; i < 50; i++) {
+		frame(buf, 2000, (unsigned long)i * 80, i);
+		vc_put(buf, 2000, (unsigned long)i * 80);
+		if (i == 20)
+			vc_snap(vc_end(), (unsigned long)i * 80, k, sizeof(k));
+	}
+	join = vc_end();
+	for (i = 50; i < 80; i++) {
+		frame(buf, 2000, (unsigned long)i * 80, i);
+		vc_put(buf, 2000, (unsigned long)i * 80);
+	}
+	check(vc_find(30 * 80, &pos, &at, &pic) == 0 && pic, "before the join: a picture kept, a place to jump to");
+	vc_floor(join, 50 * 80);
+	check(vc_find(30 * 80, &pos, &at, &pic) != 0, "after the join: a place before it is none");
+	check(vc_find(60 * 80, &pos, &at, &pic) == 0 && pos == join && at == 50 * 80 && !pic,
+	      "after the join: a place after it plays from the join itself, its picture blank");
+	check(vc_first_ms() == 50 * 80, "the first place to jump to: the join's");
+	check(!vc_whole(), "a video joined isn't whole");
+	n = vc_get(join, &p);
+	check(n == 2000 && ms_of(p) == 50 * 80, "the join's packet read as it was put");
+	vc_free();
+}
+
 static void test_whole(void)
 {
 	unsigned char e[16] = { 'E', 0, 0, 0, 0, 0, 0, 8, 0, 0, 'T', 'h', 'e', ' ', 'e', 'n' };
@@ -299,6 +332,7 @@ int main(void)
 	test_snaps();
 	test_memory();
 	test_whole();
+	test_floor();
 	vc_free();
 	check(live == 0, "nothing left at the end");
 	printf("vidcache: %s, %d of %d checks\n", fails ? "FAILED" : "all passed", checks - fails, checks);

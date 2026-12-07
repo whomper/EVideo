@@ -72,6 +72,14 @@ static unsigned long total_ms;		/* the video's length, known since its first hea
 
 static AVS_HEAD head;
 static int have_head;
+/* the stream coming in: its head (head's, or a join's new one) and the
+   join: 1 asked (the new stream's head and palette go into memory as
+   markers, played when reached), 2 those markers in memory (join_apply) */
+static AVS_HEAD rx_head;
+static int joining;
+static unsigned long join_at;		/* where the joined stream starts, the video's ms */
+static int play_size, play_fps;		/* the size and rate playing (SIZE's and FPS's numbers; 0 a file) */
+static int rq_size, rq_fps;		/* the last asked for */
 static unsigned char *off;		/* the picture off the screen, the screen's format */
 static long off_stride;
 static unsigned long base, last_pts, paused_at, last_turn, last_second;
@@ -90,12 +98,11 @@ static int a_size, a_fps;
 #define AUTO_WARM 3
 #define AUTO_SECS 6
 static int a_secs;			/* seconds of this stream played, measuring */
-static int a_done;			/* this video measured and decided */
+static int a_settled;			/* this video's best reached: no more steps */
+static long a_ceiling;			/* a step's cost too much in this video (autofit.h) */
 static int a_go;			/* the change to make, the next turn */
-static unsigned long a_t, a_busy, a_var, a_bytes, a_shown, a_late, a_vms;
+static unsigned long a_t, a_busy, a_var, a_shown, a_late;
 static long a_under;			/* the sound's underruns at the start */
-static unsigned long a_rt, a_rbytes;	/* the rate's last second */
-static long a_link;			/* the most bytes a second the network brought */
 
 static long ahead_ms = 2000;		/* the video the Gateway sends ahead of its clock (videogate's ahead=) */
 /* the sound's own place in memory, ahead of the frames': the next packet
@@ -487,7 +494,7 @@ static const char *fmt_name(void)
 	return "";
 }
 
-static int start(void)
+static int start(int join)
 {
 	static char req[1024], e[URL_MAX * 3];
 	char err[100];
@@ -540,13 +547,20 @@ static int start(void)
 		}
 	}
 	n += snprintf(req + n, sizeof(req) - (size_t)n, " HTTP/1.0\r\nHost: %s\r\n\r\n", gate);
-	state = PS_CONNECTING;
-	strip_update(STRIP_ALL);
-	status("Connecting to the Gateway...");
+	if (!join) {
+		state = PS_CONNECTING;
+		strip_update(STRIP_ALL);
+		status("Connecting to the Gateway...");
+	}
 	conn_stop = 0;
 	busy_bee(1);
 	sock = net_open(gate, prefs_port(), err, sizeof(err));
 	busy_bee(0);
+	if (sock < 0 && join) {
+		joining = 0;		/* (no join: what is in memory plays to its end) */
+		evlog("Auto: no join, the Gateway doesn't answer: %s", err);
+		return 0;
+	}
 	if (sock < 0) {
 		state = PS_IDLE;
 		strip_update(STRIP_ALL);
@@ -570,11 +584,18 @@ static int start(void)
 	rd = wr = 0;
 	got_header = 0;
 	have_head = 0;
+	rq_size = prefs_size() ? prefs_size() : a_size;
+	rq_fps = prefs_fps() ? prefs_fps() : a_fps;
+	if (join) {
+		evlog("Auto: asked the Gateway for %d x %d, %s a second, from %lu.%lu s", af_w[rq_size], af_h[rq_size],
+		      af_fps_words[rq_fps], at_ms / 1000, at_ms % 1000 / 100);
+		return 1;	/* (the video plays on from memory meanwhile) */
+	}
+	play_size = rq_size, play_fps = rq_fps;
 	any_frame = ended = seeking = snd_tried = 0;
 	n_shown = n_late = 0;
 	last_pts = at_ms;
-	a_secs = a_go = 0;	/* (Auto measures the new stream afresh) */
-	a_rt = 0;
+	a_secs = a_go = joining = 0;	/* (Auto measures the new stream afresh) */
 	vc_reset(budget, at_ms);	/* (a new stream: what was kept goes) */
 	play_pos = 0;
 	state = PS_WAITING;
@@ -595,6 +616,8 @@ static int start(void)
 }
 
 static void stop_quiet(void);
+static void take(void);
+static void status_playing(void);
 
 void player_play(const char *u, unsigned long from)
 {
@@ -615,13 +638,14 @@ void player_play(const char *u, unsigned long from)
 	}
 	if (strcmp(url, u)) {
 		total_ms = 0;		/* (another video: its length not known yet; Auto measures it) */
-		a_done = 0;
+		a_settled = 0;
+		a_ceiling = 0;
 	}
 	file_name[0] = 0;
 	snprintf(url, sizeof(url), "%s", u);
 	at_ms = from;
 	last_pts = from;	/* (the position shown from the jump's own while it connects) */
-	start();
+	start(0);
 }
 
 void player_open_dialog(void)
@@ -635,6 +659,7 @@ void player_open_dialog(void)
 
 void player_stop(void)
 {
+	prefs_flush();		/* (Auto's step kept now, not only at quit) */
 	if (state != PS_IDLE && state != PS_ENDED)
 		report_place(0);
 	stop_quiet();
@@ -663,6 +688,7 @@ void player_pause(void)
 	} else if (state == PS_PAUSED) {
 		state = PS_PLAYING;
 		base += now - paused_at;
+		status_playing();
 		if (!vs_resume()) {
 			/* another program took the sound meanwhile: on without it,
 			   the 200 Hz clock from where the sound stood */
@@ -729,8 +755,8 @@ void player_seek(unsigned long ms)
 		return;
 	if (total_ms && ms + 1000 > total_ms)
 		ms = total_ms > 1000 ? total_ms - 1000 : 0;
-	if (seek_kept(ms) || !url[0])
-		return;		/* (a file: all of it in memory, or not read that far yet) */
+	if ((!joining && seek_kept(ms)) || !url[0])
+		return;		/* (a join on its way: from the Gateway, at the new step) */		/* (a file: all of it in memory, or not read that far yet) */
 	player_play(url, ms);
 }
 
@@ -773,6 +799,8 @@ int player_open_file(const char *path)
 	url[0] = 0;
 	total_ms = 0;
 	fh = (int)h;
+	play_size = play_fps = 0;	/* (a file: its size as it was saved; no Auto) */
+	joining = 0;
 	at_ms = last_pts = 0;
 	rd = wr = 0;
 	got_header = 1;		/* (no HTTP answer: the packets at once) */
@@ -965,6 +993,7 @@ static int got_head(const AVS_PKT *p)
 	fresh = 1;
 	blank_off();		/* (the picture as the Gateway thinks the Atari has it) */
 	have_head = 1;
+	rx_head = head;
 	if (head.duration_ms)
 		total_ms = at_ms + head.duration_ms;
 	main_title(head.title);
@@ -1069,86 +1098,104 @@ static int a_on(void)
 	return (!prefs_size() || !prefs_fps()) && url[0] && fh < 0;
 }
 
-/* the most bytes a second come, once a second while the stream comes */
-static void a_rate(unsigned long now)
-{
-	if (!a_rt || now - a_rt > 3000) {
-		a_rt = now;
-		a_rbytes = c_bytes;
-		return;
-	}
-	if (now - a_rt >= 1000) {
-		long r = (long)((c_bytes - a_rbytes) * 1000UL / (now - a_rt));
-		if (r > a_link)
-			a_link = r;
-		a_rt = now;
-		a_rbytes = c_bytes;
-	}
-}
-
 static void auto_decide(unsigned long now)
 {
-	unsigned long dt = now - a_t, last = vc_last_ms();
-	long vms = last != VC_NONE && a_vms != VC_NONE && last > a_vms ? (long)(last - a_vms) : 0;
+	unsigned long dt = now - a_t;
 	AF_IN in;
-	int s, bs, bf;
-	in.size = prefs_size() ? prefs_size() : a_size;
-	in.fps = prefs_fps() ? prefs_fps() : a_fps;
+	int s, bs, bf, over;
+	long ceil;
+	in.size = play_size;
+	in.fps = play_fps;
 	in.cpu = dt ? (long)((c_busy - a_busy) * 10000UL / dt) : 0;
 	in.var = dt ? (long)((c_var - a_var) * 10000UL / dt) : 0;
-	in.bps = vms ? (long)((c_bytes - a_bytes) * 1000UL / (unsigned long)vms) : 0;
-	in.link = a_link;
 	in.shown = (long)(c_shown - a_shown);
 	in.late = (long)(c_late - a_late);
 	in.due = (long)(dt * (unsigned long)fps_x100[in.fps] / 100000UL);
 	in.underruns = vs_on() ? vs_underruns() - a_under : 0;
 	in.fixed_size = prefs_size();
 	in.fixed_fps = prefs_fps();
+	in.ceiling = a_ceiling;
 	for (s = 0; s <= 4; s++)
 		in.fits[s] = s && a_fits(s);
-	af_choose(&in, &bs, &bf);
-	evlog("Auto: the processor %ld%% (the picture's %ld%%), the stream %ld KB/s of the %ld KB/s seen, %ld frames "
-	      "shown of %ld due, %ld late, the sound short %ld times, at %d x %d, %s a second: Auto's choice %d x %d, %s a "
-	      "second", in.cpu / 100, in.var / 100, in.bps / 1024, in.link / 1024, in.shown, in.due, in.late, in.underruns,
-	      af_w[in.size], af_h[in.size], af_fps_words[in.fps], af_w[bs], af_h[bs], af_fps_words[bf]);
+	over = af_step(&in, &bs, &bf, &ceil);
+	a_ceiling = ceil;
+	evlog("Auto: the processor %ld%% (the picture's %ld%%), %ld frames shown of %ld due, %ld late, the sound short "
+	      "%ld times, at %d x %d, %s a second: %s %d x %d, %s a second", in.cpu / 100, in.var / 100, in.shown, in.due,
+	      in.late, in.underruns, af_w[in.size], af_h[in.size], af_fps_words[in.fps],
+	      bs == in.size && bf == in.fps ? "stays at" : over ? "down to" : "up to", af_w[bs], af_h[bs], af_fps_words[bf]);
 	if (!prefs_size())
 		a_size = bs;
 	if (!prefs_fps())
 		a_fps = bf;
-	prefs_set_auto(a_size, a_fps);
+	prefs_set_auto(a_size, a_fps);	/* (written with the INF when the video stops or ends) */
 	if (bs != in.size || bf != in.fps)
-		a_go = 1;
+		a_go = 1;	/* (the next turn: the join) */
+	else
+		a_settled = 1;	/* (the best for this video: no more steps) */
 }
 
-/* once a second while it plays */
+/* once a second while it plays: a measure each step, AUTO_SECS after AUTO_WARM */
 static void auto_second(unsigned long now)
 {
-	if (!a_on() || a_done || seeking || !any_frame)
+	if (!a_on() || a_settled || joining || a_go || seeking || !any_frame || !play_size)
 		return;
 	if (++a_secs == AUTO_WARM) {
 		a_t = now;
 		a_busy = c_busy;
 		a_var = c_var;
-		a_bytes = c_bytes;
 		a_shown = c_shown;
 		a_late = c_late;
-		a_vms = vc_last_ms();
 		a_under = vs_on() ? vs_underruns() : 0;
 	} else if (a_secs == AUTO_WARM + AUTO_SECS) {
-		a_done = 1;
+		a_secs = 0;
 		auto_decide(now);
 	}
+}
+
+/* a step taken: the new size and rate asked of the Gateway from the next
+   frame's time on, while what is in memory plays on (no gap where the
+   Gateway answers before it runs out); joined when it is reached */
+static void join(void)
+{
+	unsigned long period = head.fps100 ? 100000UL / head.fps100 : 80, last;
+	take();				/* (what has come, into memory first) */
+	last = vc_last_ms();
+	if (sock < 0 || joining || last == VC_NONE || (total_ms && last + period + 1000 >= total_ms)) {
+		a_settled = 1;		/* (all of it here, or nearly: the next video starts at the step) */
+		return;
+	}
+	close_sock();
+	rd = wr = 0;
+	at_ms = join_at = last + period;
+	joining = 1;
+	start(1);
+}
+
+/* the info line while it plays: the size and rate (decided 7 Dec 2026; the
+   time is the strip's) */
+static void status_playing(void)
+{
+	char t[60];
+	if (!play_size) {
+		status("Playing.");	/* (a file: as it was saved) */
+		return;
+	}
+	snprintf(t, sizeof(t), "%s%d x %d, %s frames a second", prefs_size() && prefs_fps() ? "" : "Auto: ",
+		 af_w[play_size], af_h[play_size], af_fps_words[play_fps]);
+	status(t);
 }
 
 static void second(void)
 {
 	char s[80];
 	unsigned long t = player_pos_ms() / 1000, l = player_len_ms() / 1000;
+	/* (the time is the strip's; the info line has the size and rate:
+	   the rigs' console still has it each second) */
 	if (l)
-		snprintf(s, sizeof(s), "Playing: %lu:%02lu of %lu:%02lu", t / 60, t % 60, l / 60, l % 60);
+		snprintf(s, sizeof(s), "EVIDEO status: Playing: %lu:%02lu of %lu:%02lu\n", t / 60, t % 60, l / 60, l % 60);
 	else
-		snprintf(s, sizeof(s), "Playing: %lu:%02lu", t / 60, t % 60);
-	status(s);
+		snprintf(s, sizeof(s), "EVIDEO status: Playing: %lu:%02lu\n", t / 60, t % 60);
+	nf_debug(s);
 	if (nf_on && vs_on()) {
 		char l[100];
 		snprintf(l, sizeof(l), "EVIDEO sound ahead %ld ms, underruns %ld, clock %lu, last %lu, kept to %lu\n",
@@ -1180,8 +1227,28 @@ static void take(void)
 		if (k == 0)
 			break;
 		if (!have_head) {
-			if (!got_head(&p))
+			if (joining) {
+				/* a join's new head: checked, into memory as its marker */
+				const char *why;
+				if (avs_head(&p, &rx_head, &why) || rx_head.format != fmt) {
+					fail("The Gateway sent another picture format than asked for.");
+					return;
+				}
+				if ((r = vc_put(ring + rd, k, VC_NONE)) != 0) {
+					if (r < -1)
+						fail(NO_MEMORY);
+					break;
+				}
+				joining = 2;
+				have_head = 1;
+			} else if (!got_head(&p))
 				return;
+		} else if (p.type == 'P' && joining) {
+			if ((r = vc_put(ring + rd, k, VC_NONE)) != 0) {	/* (its palette: a marker too) */
+				if (r < -1)
+					fail(NO_MEMORY);
+				break;
+			}
 		} else if (p.type == 'P')
 			got_palette(&p);
 		else if (p.type == 'W') {
@@ -1196,7 +1263,7 @@ static void take(void)
 		} else if (p.type == 'V') {
 			unsigned long ms;
 			unsigned char *t = ring + rd + 8;
-			if (avs_check_frame(&p, &head, &ms)) {
+			if (avs_check_frame(&p, &rx_head, &ms)) {
 				fail("The video's stream is damaged.");
 				return;
 			}
@@ -1213,7 +1280,7 @@ static void take(void)
 			const unsigned char *d;
 			long dn;
 			unsigned char *t = ring + rd + 8;
-			if (avs_sound(&p, &head, &ms, &d, &dn)) {
+			if (avs_sound(&p, &rx_head, &ms, &d, &dn)) {
 				fail("The video's stream is damaged.");
 				return;
 			}
@@ -1415,6 +1482,7 @@ static int packets(int did)
 			if (!any_frame) {
 				any_frame = 1;
 				state = PS_PLAYING;
+				status_playing();
 				strip_update(STRIP_ALL);
 				last_second = 0;
 				if (vs_on() && !vs_playing())
@@ -1445,6 +1513,20 @@ static int packets(int did)
 				vc_snap(play_pos, ms, off, off_need);
 			continue;
 		}
+		if (p.type == 'H') {
+			/* a join reached: the new stream's size from here on; no
+			   jump back before it (its pictures another size) */
+			long at = play_pos;
+			got_head(&p);
+			vc_floor(at, join_at);
+			play_size = rq_size, play_fps = rq_fps;
+			joining = 0;
+			a_secs = 0;	/* (Auto measures the new step) */
+			evlog("Auto: joined at %lu.%lu s, %d x %d, %s a second", join_at / 1000, join_at % 1000 / 100,
+			      af_w[play_size], af_h[play_size], af_fps_words[play_fps]);
+			status_playing();
+		} else if (p.type == 'P')
+			got_palette(&p);
 		play_pos += n;
 		vc_playing(play_pos);
 		if (p.type == 'E') {
@@ -1457,6 +1539,7 @@ static int packets(int did)
 			}
 			vs_close();
 			ended = 1;
+			prefs_flush();	/* (Auto's step kept) */
 			report_place(!st);	/* (a library video: watched to its end, or where it failed) */
 			state = PS_ENDED;
 			strip_update(STRIP_ALL);
@@ -1555,7 +1638,7 @@ static int reading(unsigned long now, int busy)
 		   a while) */
 		read_ms = t > read_ms ? t : read_ms - (read_ms + 7) / 8;
 		if (n > 0)
-			wr += n, c_bytes += (unsigned long)n, c_busy += t, c_var += t;
+			wr += n, c_bytes += (unsigned long)n, c_busy += t;	/* (a call's cost: not the picture's) */
 		else {
 			if (n < 0) {
 				close_sock();
@@ -1582,14 +1665,10 @@ void player_step(void)
 	/* the second's time on the info line and the strip: a turn of its own
 	   (55 ms on an 8 MHz ST, the AES drawing the info line) */
 	if (a_go && state == PS_PLAYING) {
-		/* Auto's change: the video again from where it is, at its size and rate */
 		a_go = 0;
-		evlog("Auto: the video again from %lu s", last_pts / 1000);
-		player_play(url, last_pts);
+		join();		/* (Auto's step: the new stream joined without a gap) */
 		return;
 	}
-	if (sock >= 0)
-		a_rate(now);
 	if (state == PS_PLAYING && now - last_second >= 1000) {
 		last_second = now;
 		second();

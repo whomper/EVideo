@@ -409,15 +409,24 @@ the family's Settings dialog, changed; a throwaway copy, never released):
 - **The strip's two lines** (decided 7 Dec 2026): the controls stay in two lines (the buttons, then the
   times and the bar), as EPlay's. One line was looked at: the five buttons, the two times and the volume
   need about 326 px before any bar, more than EVideo's usual 320 px window.
-- **Auto** (decided 7 Dec 2026): measured on each video: after 3 s of playing, 6 s of the processor's
-  time (its part that grows with the picture apart), the stream's bytes for each second of video, the
-  frames shown against those due, and the sound's underruns. The largest size and rate with the
-  processor at about 70 % or under, the stream within four fifths of the fastest the network brought,
-  and nothing short (src/autofit.c). The first video starts at 160 x 96, 12.5 (320 x 200 in mono) and
-  changes once, from where it is; the choice is kept in the INF (AUTO=size,fps) for the next video, which
-  starts there and may change once again. Too much (frames late or not shown, the sound short): the
-  largest smaller one. Its measuring is a few counters added to each turn and one decision after 9 s:
-  nothing the speed rig sees (two pairs against 0.4 on ST:mono, one on Falcon-4:16).
+- **Auto** (decided 7 Dec 2026): it climbs step by step, each change joined without a gap.
+  - **Measured** each step: after 3 s of playing, 6 s of the processor's time (its part that grows with
+    the picture apart: the frames drawn and the stream taken into memory; the network's calls are a
+    call's cost, not the picture's), the frames shown against those due, those late, and the sound's
+    underruns.
+  - **A step** (src/autofit.c): up one size or one rate, the cheaper of the two that keeps the processor
+    at 70 % or under; down at once, the smaller cut, when it is too much (a tenth of the frames late or
+    not shown, the sound short even once, or over 85 %); never back up to a step that was too much in
+    this video. With neither up nor down, it stays: the best for this video.
+  - **The join:** the new size and rate are asked of the Gateway from the next frame's time on, while
+    what is in memory plays on; the new stream's head and palette wait in memory and take over where
+    playing reaches them (vidcache's vc_floor: nothing before a join is a place to jump to, its pictures
+    another size). A gap only where the Gateway takes longer than what is in memory.
+  - **Kept:** the step in the INF (AUTO=size,fps), written when the video stops or ends and at quit; the
+    next video starts there.
+  - The info line shows the size and rate playing ("Auto: 320 x 200, 25 frames a second"; decided 7 Dec
+    2026), not the time, which is the strip's.
+  - Its measuring is a few counters added to each turn and a decision every 9 s.
 - **Too little memory to play** (decided 7 Dec 2026): when not even the first 64 KB of the video can be
   kept (a 1 MB ST with accessories), the alert "There isn't enough memory to play the video."
 

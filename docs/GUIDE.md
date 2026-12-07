@@ -42,10 +42,11 @@ an ST. STinG looks at the network card that often, and a video needs every byte 
 - **Pause, and go back or on:** Space pauses and plays on; the Left and Right keys, and the two
   buttons beside Play, go 10 seconds back and on; a click on the position bar goes there.
 - **The picture's size and smoothness:** Settings choose them, or leave them to EVideo ("Auto"). Auto
-  measures each video as it plays: after a few seconds it takes the largest size and the most frames
-  a second this Atari plays with the processor at most about 70 % busy, the sound whole and every
-  frame on time, as fast as the network brings them. The first video starts at 160 x 96 (320 x 200 in
-  monochrome) and changes once, from where it is; the next starts where Auto left off.
+  measures the video as it plays and climbs a step at a time, a larger picture or more frames a second,
+  while the processor stays at about 70 % or under, every frame comes on time and the sound stays
+  whole; it steps back at once when it is too much. Each step joins without a pause: the video plays on
+  from what has come while the next comes. The window's info line shows the size and rate playing.
+  The next video starts at the step Auto reached.
 
 ## Windows and menus
 
@@ -144,7 +145,7 @@ default button.
 
 - **Size:** the picture's size on the screen: Auto, 160 x 96, 240 x 144, 320 x 200, or 640 x 400
   where the screen has the room. The picture keeps the video's shape inside it. Auto measures and
-  chooses (as above), and changes once in a video when it finds another fits better. A larger picture
+  climbs (as above). A larger picture
   needs more of the network and of the processor: if a size you choose can't keep up (the sound
   crackles, or the picture stops and goes), choose a smaller size or fewer frames a second.
 - **Colours:** the screen's colours, grey, or black and white. Grey and black and white need less

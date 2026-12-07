@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 AERA | Erez Yaary */
 /*
- * test_autofit.c - Auto's choice (src/autofit.c) on the host: a stock
- * Falcon on 256 colours where 320x200 at 25 a second takes about 60 % of
- * the processor (measured at 160x96, 12.5), a link too slow for it,
- * a machine already over, Settings holding one of the two, a screen too
- * small, and nothing that fits.
+ * test_autofit.c - Auto's steps (src/autofit.c) on the host: up one size
+ * or one rate, the cheaper that fits; down at once when too much, the
+ * smaller cut; never back up to a step that was too much; Settings holding
+ * one of the two; the screen's room; the climb of a fast Falcon from
+ * 160x96 at 12.5 to 320x200 at 25.
  */
 #include <stdio.h>
 #include <string.h>
@@ -22,86 +22,76 @@ static void check(int ok, const char *what)
 	}
 }
 
-static AF_IN base(void)
+static AF_IN base(int s, int f, long cpu, long var)
 {
 	AF_IN in;
-	int s;
+	int i;
 	memset(&in, 0, sizeof(in));
-	in.size = 1;			/* 160x96 */
-	in.fps = 3;			/* 12.5 */
-	in.cpu = 900;			/* 9 %: 1.8 the sound and the strip, 7.2 what grows */
-	in.var = 720;
-	in.bps = 12000;			/* a second of video's bytes at 160x96, 12.5 */
-	in.link = 400000;
-	in.shown = 75;
-	in.due = 75;
-	in.late = 0;
-	for (s = 1; s <= 4; s++)
-		in.fits[s] = s < 4;	/* (640x400 not on a 640x480 desk with its window's borders) */
+	in.size = s;
+	in.fps = f;
+	in.cpu = cpu;
+	in.var = var;
+	in.shown = in.due = 75;
+	for (i = 1; i <= 4; i++)
+		in.fits[i] = i < 4;	/* (640x400 not on a 640x480 desk with the window's borders) */
 	return in;
 }
 
 static int is(const AF_IN *in, int s, int f)
 {
 	int gs, gf;
-	af_choose(in, &gs, &gf);
+	long c;
+	af_step(in, &gs, &gf, &c);
 	if (gs != s || gf != f)
-		printf("  chose %dx%d at %s, not %dx%d at %s\n", af_w[gs], af_h[gs], af_fps_words[gf], af_w[s], af_h[s],
+		printf("  stepped to %dx%d at %s, not %dx%d at %s\n", af_w[gs], af_h[gs], af_fps_words[gf], af_w[s], af_h[s],
 		       af_fps_words[f]);
 	return gs == s && gf == f;
 }
 
 int main(void)
 {
-	AF_IN in = base();
-	check(af_cost(3, 4) == af_cost(1, 3) * 1000 / 120 || af_cost(3, 4) > af_cost(1, 3) * 8,
-	      "costs: 320x200 at 25 a second over eight times 160x96 at 12.5");
-	check(is(&in, 3, 4), "the stock Falcon measured at 160x96, 12.5: 320x200 at 25 (about 62 %)");
-	in.link = 60000;		/* (about 59 KB/s: a slow NetUSBee) */
-	check(is(&in, 3, 2), "a link of 59 KB/s: 320x200 at 10 (its stream 39 KB/s, within four fifths of it; at 12.5 it is 49)");
-	in = base();
-	in.link = 0;
-	check(is(&in, 3, 4), "no link measured yet: the processor alone decides");
-	in = base();
-	in.cpu = 1500, in.var = 1300;	/* (a slower machine: 15 %) */
-	check(is(&in, 2, 4), "15 % at 160x96, 12.5: 240x144 at 25 (about 61 %; 320x200 at 25 would be 110 %)");
-	in = base();
-	in.size = 3, in.fps = 4, in.cpu = 9500, in.var = 9000, in.bps = 100000;
-	check(is(&in, 2, 4), "over at 320x200, 25 (95 %): the largest smaller one, 240x144 at 25");
-	in = base();
-	in.size = 3, in.fps = 4, in.cpu = 6000, in.var = 5000, in.late = 20, in.bps = 100000;
-	{
-		int s, f;
-		af_choose(&in, &s, &f);
-		check(af_cost(s, f) < af_cost(3, 4), "a tenth of the frames late at 60 %: something smaller");
+	AF_IN in;
+	int s, f, k, over;
+	long c;
+	in = base(1, 3, 900, 500);
+	check(is(&in, 1, 4), "160x96 at 12.5, 9 %: up to the cheaper step, 25 a second");
+	in = base(2, 3, 4500, 2000);
+	check(is(&in, 3, 3), "240x144 at 12.5, 45 % (20 the picture's): up to 320x200 at 12.5 (62 %)");
+	in = base(3, 3, 6000, 3000);
+	check(is(&in, 3, 3), "320x200 at 12.5, 60 % (30 the picture's): 25 would be 90 %, 640x400 not on the screen: stays");
+	in = base(2, 4, 5000, 2000);
+	in.underruns = 2;
+	over = af_step(&in, &s, &f, &c);
+	check(over && s == 2 && f == 3 && c == af_cost(2, 4), "the sound short at 240x144, 25: down to 12.5, 25 the ceiling");
+	in = base(2, 3, 3000, 1000);
+	in.ceiling = af_cost(2, 4);
+	check(is(&in, 3, 3), "under the ceiling of 240x144 at 25: up by size, not back to 25");
+	in = base(3, 3, 5000, 2000);
+	in.shown = 50;		/* (the stream slower than it plays) */
+	check(is(&in, 3, 2), "two thirds of the frames shown at 320x200, 12.5: down to 10, the smaller cut");
+	in = base(1, 3, 900, 500);
+	in.fixed_fps = 3;
+	check(is(&in, 2, 3), "the rate held at 12.5 by Settings: up by size alone");
+	in = base(2, 3, 900, 500);
+	in.fixed_size = 2;
+	check(is(&in, 2, 4), "the size held at 240x144 by Settings: up by rate alone");
+	in = base(1, 1, 9900, 9000);
+	check(is(&in, 1, 1), "too much at the least: stays at the least");
+	in = base(3, 4, 3000, 1000);
+	check(is(&in, 3, 4), "320x200 at 25, room left but nothing above it on this screen: stays");
+	/* the owner's Falcon with its DFB1X: 320x200 at 25 played at 60 % (7 Dec 2026); a climb from
+	   160x96 at 12.5, its processor as measured scaled, ends there in four steps or fewer */
+	s = 1, f = 3;
+	for (k = 0; k < 6; k++) {
+		long cost = af_cost(s, f), var = 4400L * cost / af_cost(3, 4);	/* (the picture's 44 % at the top) */
+		int ns, nf;
+		in = base(s, f, 1600 + var, var);
+		af_step(&in, &ns, &nf, &c);
+		if (ns == s && nf == f)
+			break;
+		s = ns, f = nf;
 	}
-	in = base();
-	in.fixed_fps = 3, in.fps = 3;
-	check(is(&in, 3, 3), "the rate held at 12.5 by Settings: the size alone Auto's, 320x200");
-	in = base();
-	in.fixed_size = 2, in.size = 2, in.cpu = 900, in.var = 720 * 2;	/* (240x144 measured) */
-	in.var = 1600, in.cpu = 1800;
-	check(is(&in, 2, 4), "the size held at 240x144 by Settings: its rate Auto's, 25");
-	in = base();
-	in.fits[3] = 0;
-	check(is(&in, 2, 4), "320x200 not on the screen: 240x144 at 25");
-	in = base();
-	in.cpu = 9900, in.var = 9800;
-	check(is(&in, 1, 1), "nothing fits: the least, 160x96 at 6.25");
-	in = base();
-	in.size = 3, in.fps = 4, in.cpu = 6200, in.var = 5900, in.bps = 100000;
-	check(is(&in, 3, 4), "measured at 320x200, 25 at 62 %: stays there");
-	in = base();
-	in.size = 2, in.fps = 4, in.cpu = 7200, in.var = 6800, in.bps = 50000, in.shown = 150, in.due = 150;
-	in.underruns = 3;		/* (a stock Falcon at 240x144, 25: 72 %, the sound crackling) */
-	{
-		int s, f;
-		af_choose(&in, &s, &f);
-		check(af_cost(s, f) < af_cost(2, 4), "the sound short at 72 %: something smaller");
-	}
-	in = base();
-	in.shown = 36, in.due = 75;	/* (the stream slower than it plays: the clock waited) */
-	check(is(&in, 1, 2), "36 frames of 75 due at 160x96, 12.5: smaller, 160x96 at 10");
+	check(s == 3 && f == 4 && k <= 4, "the fast Falcon climbs to 320x200 at 25");
 	printf("autofit: %s, %d of %d checks\n", fails ? "FAILED" : "all passed", checks - fails, checks);
 	return fails ? 1 : 0;
 }

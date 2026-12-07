@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 AERA | Erez Yaary */
 /*
- * autofit.c - Auto's choice of the picture's size and rate (autofit.h).
+ * autofit.c - Auto's next step in the picture's size and rate (autofit.h).
  */
 #include "autofit.h"
 
@@ -14,39 +14,57 @@ long af_cost(int s, int f)
 	return (long)af_w[s] * af_h[s] / 64 * f100[f] / 625;
 }
 
-void af_choose(const AF_IN *in, int *size, int *fps)
+/* s and f a step Auto may take: open in Settings, on the screen, under the ceiling */
+static int open_(const AF_IN *in, int s, int f)
 {
-	long c0 = af_cost(in->size, in->fps), bc = 0, fix = in->cpu - in->var;
-	int s, f, bs = 0, bf = 0;
-	/* too much: frames late, or not shown as the stream came slower than
-	   it plays (the clock waits for it), the sound short, the processor full */
+	if (s < 1 || s > 4 || f < 1 || f > 4 || !in->fits[s])
+		return 0;
+	if ((in->fixed_size && s != in->fixed_size) || (in->fixed_fps && f != in->fixed_fps))
+		return 0;
+	return !in->ceiling || af_cost(s, f) < in->ceiling;
+}
+
+int af_step(const AF_IN *in, int *size, int *fps, long *ceiling)
+{
+	long c0 = af_cost(in->size, in->fps), fix = in->cpu - in->var;
 	int over = in->late * 10 > in->shown || (in->due && in->shown * 10 < in->due * 9) || in->underruns > 0 ||
 		   in->cpu > 8500;
+	int i, bs = in->size, bf = in->fps;
+	long bc = 0;
 	if (fix < 0)
 		fix = 0;
-	for (s = 1; s <= 4; s++) {
-		if ((in->fixed_size && s != in->fixed_size) || !in->fits[s])
-			continue;
-		for (f = 1; f <= 4; f++) {
-			long c = af_cost(s, f);
-			if ((in->fixed_fps && f != in->fixed_fps) || (over && c >= c0))
+	*ceiling = in->ceiling;
+	if (over) {
+		/* down: the smaller cut of one size or one rate */
+		static const int ds[2] = { 0, -1 }, df[2] = { -1, 0 };
+		*ceiling = c0;
+		for (i = 0; i < 2; i++) {
+			int s = in->size + ds[i], f = in->fps + df[i];
+			long c;
+			if (!open_(in, s, f))
 				continue;
+			c = af_cost(s, f);
+			if (c > bc) {
+				bs = s, bf = f, bc = c;
+			}
+		}
+	} else {
+		/* up: the cheaper of one size or one rate that fits */
+		static const int us[2] = { 0, 1 }, uf[2] = { 1, 0 };
+		for (i = 0; i < 2; i++) {
+			int s = in->size + us[i], f = in->fps + uf[i];
+			long c;
+			if (!open_(in, s, f))
+				continue;
+			c = af_cost(s, f);
 			if (fix + in->var * c / c0 > AF_CPU * 100L)
 				continue;
-			if (in->link && in->bps && in->bps / 16 * c / c0 > in->link / 16 * 4 / 5)
-				continue;
-			if (c > bc || (c == bc && s > bs)) {
-				bs = s;
-				bf = f;
-				bc = c;
+			if (!bc || c < bc) {
+				bs = s, bf = f, bc = c;
 			}
 		}
 	}
-	if (!bs) {
-		/* nothing fits: the least Settings leaves open */
-		bs = in->fixed_size ? in->fixed_size : 1;
-		bf = in->fixed_fps ? in->fixed_fps : 1;
-	}
 	*size = bs;
 	*fps = bf;
+	return over;
 }

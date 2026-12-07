@@ -78,4 +78,10 @@ long vc_budget(void);
 int vc_tt(void);		/* 1 when a chunk is in TT RAM (the Atari's: bigbuf says) */
 void vc_set_tt(int tt);
 
+/* a join (Auto's change of size or rate, decided 7 Dec 2026): the stream
+   from pos on is another, from ms on; nothing before it is a place to
+   jump to (its pictures are another size), and the pictures kept before
+   it go */
+void vc_floor(long pos, unsigned long ms);
+
 #endif
