@@ -391,8 +391,8 @@ the family's Settings dialog, changed; a throwaway copy, never released):
   AERA-Atari f015b37f, e9861d2c), linked into evideo.prg (no overlay); ui/vlib.c its host. File >
   Library... (Shift+^L, EPlay's); Settings' Library page as EPlay's without its MP3 rate; the INF's
   LIBRARY, LIBSERVER, LIBUSER, LIBUID, LIBKEY, LIBDEVICE, LIBVIEW and LIBWINDOW (EPlay's keys).
-  - **The tabs** are a table in vlib.c (proposed: Continue watching, Movies, Shows; the owner's to
-    decide, with the rows' words "played" and "part played", through the hub).
+  - **The tabs** are a table in vlib.c: Continue watching, Movies, Shows (decided 7 Dec 2026), and the
+    rows' words "played" and "part played", as EPlay's (decided 7 Dec 2026).
   - **One video at a time** (libwin's list 0): no Add, a season only opens, one episode handed over.
   - **Played** by its line ("jellyfin:<id>") from its resume_ms (from the start once watched): the
     Gateway asked jf=ID&key=KEY, the key masked in evideo.log and in no address to Jellyfin.
@@ -406,8 +406,11 @@ the family's Settings dialog, changed; a throwaway copy, never released):
   - The rig: tests/hatari/library.py, with a stand-in Jellyfin answering both the Atari's browsing and
     videogate's jf=.
 
-- **Open point: the strip's two lines** (6 Dec 2026): the controls in two lines (the buttons, then the
-  times and the bar) are kept as they are for now and watched; a change is the owner's decision.
+- **The strip's two lines** (decided 7 Dec 2026): the controls stay in two lines (the buttons, then the
+  times and the bar), as EPlay's. One line was looked at: the five buttons, the two times and the volume
+  need about 326 px before any bar, more than EVideo's usual 320 px window.
+- **Too little memory to play** (decided 7 Dec 2026): when not even the first 64 KB of the video can be
+  kept (a 1 MB ST with accessories), the alert "There isn't enough memory to play the video."
 
 **For the hub:**
 - **Q1** Done: the sound layer is in `common/` (common 6034355, AERA-Atari 7cb2583), with its matrix test

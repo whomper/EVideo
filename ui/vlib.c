@@ -2,8 +2,8 @@
  * Copyright (C) 2026 AERA | Erez Yaary */
 /*
  * vlib.c - File > Library... (vlib.h): libgem's host for EVideo. The
- * tabs are a table here, their names the owner's to choose (proposed:
- * Continue watching, Movies, Shows); EVideo plays one video at a time, so
+ * tabs are a table here: Continue watching, Movies, Shows (decided 7 Dec
+ * 2026); EVideo plays one video at a time, so
  * the window has no Add and a season only opens (libwin.h's list 0). A
  * video handed over is played by its line ("jellyfin:<id>") from where it
  * was stopped; player.c asks the Gateway for it with jf= and the key (in
@@ -27,7 +27,7 @@
 
 extern const char app_version[];
 
-/* the tabs (the owner's words: a row each, decided by the hub's question) */
+/* the tabs (decided 7 Dec 2026) */
 static const ML_TAB tabs[] = {
 	{ "Continue watching", MQ_RESUME, MM_VIDEO, 0 },
 	{ "Movies", MQ_MOVIES, 0, 0 },
