@@ -141,6 +141,46 @@ static void test_budget(void)
 	check(vc_get(pos, &p) == 3000 && ms_of(p) == 30 * 80, "the place played still there");
 }
 
+/* a 1 MB ST: two chunks' budget and no memory for a third; the stream
+   goes through, each chunk played made the next in its memory */
+static void test_reuse(void)
+{
+	long pos = 0, n;
+	int i, put = 0, got = 0, bad = 0;
+	const unsigned char *p;
+	vc_reset(2 * VC_CHUNK, 0);
+	fail_after = 2;
+	for (i = 0; i < 300; i++) {
+		frame(buf, 3000, (unsigned long)i * 80, i);
+		while (vc_put(buf, 3000, (unsigned long)i * 80)) {
+			/* (no room: play what is here, as the player does) */
+			n = vc_get(pos, &p);
+			if (n <= 0) {
+				bad = 1;
+				break;
+			}
+			if (ms_of(p) != (unsigned long)got * 80)
+				bad = 1;
+			pos += n;
+			got++;
+			vc_playing(pos);
+		}
+		if (bad)
+			break;
+		put++;
+	}
+	while ((n = vc_get(pos, &p)) > 0) {
+		if (ms_of(p) != (unsigned long)got * 80)
+			bad = 1;
+		pos += n;
+		got++;
+	}
+	check(!bad && put == 300 && got == 300, "two chunks and no more memory: all 300 frames put and played in order");
+	check(live <= 2 * (VC_CHUNK + (long)sizeof(long)), "never more than the two chunks taken");
+	fail_after = -1;
+	vc_free();
+}
+
 static void test_snaps(void)
 {
 	long pos = 0, at_pos;
@@ -211,16 +251,21 @@ static void test_snaps(void)
 
 static void test_memory(void)
 {
-	int i, put = 0;
+	int i, put = 0, r = 0;
 	vc_reset(8L << 20, 0);
 	fail_after = 3;		/* three chunks, then no memory */
 	for (i = 0; i < 200; i++) {
 		frame(buf, 3000, (unsigned long)i * 80, i);
-		if (vc_put(buf, 3000, (unsigned long)i * 80))
+		if ((r = vc_put(buf, 3000, (unsigned long)i * 80)) != 0)
 			break;
 		put++;
 	}
-	check(put == 63, "the memory runs out after three chunks: 63 frames, then no room");
+	check(put == 63 && r == -1, "the memory runs out after three chunks: 63 frames, then no room yet (-1)");
+	/* no memory for even the first chunk (a 1 MB ST): -2, not a wait for ever */
+	vc_reset(8L << 20, 0);
+	fail_after = 0;
+	frame(buf, 3000, 0, 0);
+	check(vc_put(buf, 3000, 0) == -2, "nothing kept and no memory: -2 (never room)");
 	fail_after = -1;
 	vc_free();
 	check(live == 0, "vc_free gives all of it back");
@@ -250,6 +295,7 @@ int main(void)
 	test_order();
 	test_big();
 	test_budget();
+	test_reuse();
 	test_snaps();
 	test_memory();
 	test_whole();

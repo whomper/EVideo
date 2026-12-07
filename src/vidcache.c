@@ -75,15 +75,22 @@ long vc_end(void)
 }
 
 /* the oldest chunk, when it is wholly before the place played: gone, and
-   the pictures in it. 1 when one went */
-static int drop_oldest(void)
+   the pictures in it. 1 when one went. With keep, a chunk of sz bytes
+   gives its memory to *keep (once) instead of back to the system: the
+   next chunk in it, with no Malloc that a 1 MB ST may not answer (and
+   then the last chunk may go too, all of it played) */
+static int drop_oldest(long sz, unsigned char **keep)
 {
 	long upto;
-	if (nch < 2 || ch[0].pos + ch[0].used > play_pos)
+	int reuse = keep && !*keep && ch[0].size == sz;
+	if (nch < (reuse ? 1 : 2) || ch[0].pos + ch[0].used > play_pos)
 		return 0;
-	upto = ch[1].pos;
+	upto = nch > 1 ? ch[1].pos : end_pos;
 	bytes -= ch[0].size;
-	v_release(ch[0].mem);
+	if (reuse)
+		*keep = ch[0].mem;
+	else
+		v_release(ch[0].mem);
 	memmove(&ch[0], &ch[1], (size_t)(nch - 1) * sizeof(CHUNK));
 	nch--;
 	hint = 0;
@@ -99,13 +106,15 @@ int vc_put(const unsigned char *pkt, long n, unsigned long ms)
 		return -1;
 	if (!c || c->size - c->used < n) {
 		long sz = n > VC_CHUNK ? n : VC_CHUNK;
-		unsigned char *m;
+		unsigned char *m = 0;
 		while (bytes + sz > budget || nch >= VC_CHUNKS)
-			if (!drop_oldest())
-				return -1;
-		while (!(m = v_alloc(sz)))
-			if (!drop_oldest())
-				return -1;
+			if (!drop_oldest(sz, &m))
+				break;
+		if (!m && (bytes + sz > budget || nch >= VC_CHUNKS))
+			return -1;
+		while (!m && !(m = v_alloc(sz)))
+			if (!drop_oldest(sz, &m))
+				return nch ? -1 : -2;	/* (-2: none at all, nothing to wait for) */
 		c = &ch[nch++];
 		c->mem = m;
 		c->size = sz;
@@ -184,7 +193,7 @@ int vc_snap(long pos, unsigned long ms, const unsigned char *pic, long n)
 	if (nsn >= VC_SNAPS)
 		drop_snap(0);
 	while (bytes + n > budget)
-		if (!drop_oldest()) {
+		if (!drop_oldest(0, 0)) {
 			if (nsn > 1 && sn[0].ms < ms)
 				drop_snap(0);	/* (the oldest picture rather than none) */
 			else

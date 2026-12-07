@@ -62,6 +62,7 @@ static short pix_w = 1, pix_h = 1;	/* the screen's pixel, its width over its hei
 static GRECT area, pic;			/* the picture's area in the window, the picture in it */
 
 static unsigned char *ring;
+static int ring_big;			/* the ring from GEMDOS (big_alloc), not the heap */
 static long cap, rd, wr;
 static int sock = -1, got_header;
 static char url[URL_MAX];
@@ -108,6 +109,7 @@ static unsigned char head_pkt[8 + AVS_HEAD_MIN + AVS_TITLE_MAX + 2], pal_pkt[8 +
 static long head_len, pal_len;		/* the stream's head and palette as they came: a file saved starts with them */
 static int seeking;			/* a jump in memory: frames applied unseen up to seek_to */
 static unsigned long seek_to;
+#define NO_MEMORY "There isn't enough memory to play the video."
 static long budget;			/* the memory's share for the video kept (vidcache) */
 
 static short pal_n, pal_first, pal_rgb[256][3];	/* the stream's palette (VDI's 0-1000) */
@@ -190,7 +192,20 @@ void player_init(void)
 		cap = RING_MAX;
 	if (cap < RING_MIN)
 		cap = RING_MIN;
-	ring = malloc((size_t)cap);
+	/* (straight from GEMDOS: through malloc, a 1 MB ST's heap took a block
+	   of 256 KB for it, and the video kept had none left) */
+	{
+		long got;
+		int tt;
+		ring = big_alloc(cap, &got, &tt);
+		if (ring && got < cap) {
+			big_free(ring);
+			ring = 0;
+		}
+		ring_big = ring != 0;
+		if (!ring)
+			ring = malloc((size_t)cap);
+	}
 	if (!ring)
 		cap = 0;
 	/* the video kept: half the TT RAM where there is a megabyte of it,
@@ -217,7 +232,10 @@ void player_exit(void)
 	if (pal_held)
 		player_topped(0);
 	vc_free();
-	free(ring);
+	if (ring_big)
+		big_free(ring);
+	else
+		free(ring);
 	ring = 0;
 }
 
@@ -549,6 +567,8 @@ static int start(void)
 			for (k += 5; *k && *k != '&'; k++)
 				*k = '*';
 		evlog("to the Gateway %s port %d: %s", gate, (int)prefs_port(), req);
+		evlog("memory: %ld KB free, the stream's %ld KB, the video kept in up to %ld KB", (long)Malloc(-1L) / 1024,
+		      cap / 1024, budget / 1024);
 	}
 	say("request sent");
 	return 1;
@@ -1029,6 +1049,7 @@ static unsigned long be32(const unsigned char *b)
    Stops where memory has no room yet: the ring fills, and the reads wait */
 static void take(void)
 {
+	int r;
 	while (rd < wr) {
 		AVS_PKT p;
 		long k = avs_next(ring + rd, (unsigned long)(wr - rd), (unsigned long)cap - 16, &p);
@@ -1062,8 +1083,11 @@ static void take(void)
 			ms += at_ms;
 			t[0] = (unsigned char)(ms >> 24), t[1] = (unsigned char)(ms >> 16);
 			t[2] = (unsigned char)(ms >> 8), t[3] = (unsigned char)ms;
-			if (vc_put(ring + rd, k, ms))
+			if ((r = vc_put(ring + rd, k, ms)) != 0) {
+				if (r < -1)
+					fail(NO_MEMORY);
 				break;		/* (no room yet: the frames played first) */
+			}
 		} else if (p.type == 'A') {
 			unsigned long ms;
 			const unsigned char *d;
@@ -1076,11 +1100,17 @@ static void take(void)
 			ms += at_ms;	/* (the video's own time, as a frame's) */
 			t[0] = (unsigned char)(ms >> 24), t[1] = (unsigned char)(ms >> 16);
 			t[2] = (unsigned char)(ms >> 8), t[3] = (unsigned char)ms;
-			if (vc_put(ring + rd, k, VC_NONE))
+			if ((r = vc_put(ring + rd, k, VC_NONE)) != 0) {
+				if (r < -1)
+					fail(NO_MEMORY);
 				break;
+			}
 		} else if (p.type == 'E') {
-			if (vc_put(ring + rd, k, VC_NONE))
+			if ((r = vc_put(ring + rd, k, VC_NONE)) != 0) {
+				if (r < -1)
+					fail(NO_MEMORY);
 				break;
+			}
 			vc_ended();
 		} else if (p.type == 'K' && (long)p.len == 4 + off_need) {
 			/* a file's picture kept (Save as... wrote the ones in memory):

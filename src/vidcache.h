@@ -40,7 +40,8 @@ void vc_free(void);		/* empty, and all of it given back */
 
 /* a whole packet (its 8-byte header and body, n bytes) at the end; ms
    the frame's time (VC_NONE for a packet that isn't a frame). 0, or -1
-   when there is no room yet (the place played keeps what is after it) */
+   when there is no room yet (the place played keeps what is after it),
+   or -2 when nothing is kept and no memory comes for it (never room) */
 int vc_put(const unsigned char *pkt, long n, unsigned long ms);
 
 /* the packet at pos: its bytes in *p, contiguous, and its size; 0 when
