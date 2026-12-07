@@ -57,6 +57,10 @@ void vs_setup(void)
 	const char *why;
 	const long *rates;
 	int n, q, i, forms;
+	/* (a video's sound at the Falcon's own rates alone: no external clock
+	   used, and none measured at the start, 220 ms of it; common's
+	   snd_take with snd_ext_use 0, 7 Dec 2026) */
+	snd_ext_use = 0;
 	machine = snd_init(&why);
 	forms = machine ? snd_formats() : 0;	/* (none: the labels alone, greyed in Settings) */
 	n = machine ? snd_rate_list(&rates) : 0;
