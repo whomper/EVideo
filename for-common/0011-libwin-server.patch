@@ -1,0 +1,136 @@
+diff -ruN a/common/tests/libwin/test_libwin.c b/common/tests/libwin/test_libwin.c
+--- a/common/tests/libwin/test_libwin.c	2026-12-07 09:58:58.199001617 +0000
++++ b/common/tests/libwin/test_libwin.c	2026-12-07 09:59:23.367261854 +0000
+@@ -119,14 +119,17 @@
+ static ML_ACCOUNT *h_account(void) { return &acct; }
+ static int saved_;
+ static void h_saved(void) { saved_++; }
++static char last_server[160];
++static int signing;
+ static int h_http(const char *server, const ML_REQ *r, long max, char **data, long *len, int *status, char *why,
+ 		  int wn)
+ {
+-	(void)server, (void)max;
++	(void)max;
+ 	requests++;
++	snprintf(last_server, sizeof(last_server), "%s", server);
+ 	snprintf(last_path, sizeof(last_path), "%s", r->path);
+ 	snprintf(last_body, sizeof(last_body), "%s", r->body);
+-	if (!strstr(r->auth, "Token=\"f00dfeed"))
++	if (!signing && !strstr(r->auth, "Token=\"f00dfeed"))
+ 		check("every request carries the key", 0);
+ 	if (fail_now) {
+ 		snprintf(why, (size_t)wn, "no route to the server");
+@@ -980,6 +983,41 @@
+ 	ok("an app that plays one item: no Add, Play only on what has media, one item handed over");
+ }
+ 
++/* the server as typed in Settings, made an address before the sign-in
++   asks it (a bare "192.168.1.x" was "not an address EPlay can fetch",
++   7 Dec 2026), and kept so */
++static void t_server(void)
++{
++	static const char *const c[][2] = {
++		{ "192.168.1.5", "http://192.168.1.5:8096" },
++		{ "192.168.1.5:8096", "http://192.168.1.5:8096" },
++		{ " 192.168.1.5:8920/ ", "http://192.168.1.5:8920" },
++		{ "jellyfin.local", "http://jellyfin.local:8096" },
++		{ "http://192.168.1.5", "http://192.168.1.5" },
++		{ "http://192.168.1.5:8096/", "http://192.168.1.5:8096" },
++		{ "https://jf.example/", "https://jf.example" },
++	};
++	ML_ACCOUNT a;
++	char why[100], what[200];
++	unsigned i;
++	for (i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
++		a = acct;
++		snprintf(a.server, sizeof(a.server), "%s", c[i][0]);
++		last_server[0] = 0;
++		signing = 1;
++		L->signin(1, &a, "secret", why, (int)sizeof(why));
++		signing = 0;
++		snprintf(what, sizeof(what), "the server %s asked as %s and kept so", c[i][0], c[i][1]);
++		check(what, !strcmp(last_server, c[i][1]) && !strcmp(a.server, c[i][1]));
++	}
++	a = acct;
++	memset(a.server, 'x', sizeof(a.server) - 1);
++	a.server[sizeof(a.server) - 1] = 0;
++	requests = 0;
++	check("a server too long for http:// before it: refused, nothing asked",
++	      !L->signin(1, &a, "secret", why, (int)sizeof(why)) && !requests && strstr(why, "too long"));
++}
++
+ int main(void)
+ {
+ 	ml_register(&ml_jellyfin);
+@@ -997,5 +1035,6 @@
+ 	t_one_item();
+ 	t_stand_in();
+ 	t_rough();
++	t_server();
+ 	return bad;
+ }
+diff -ruN a/common/ui/libwin.c b/common/ui/libwin.c
+--- a/common/ui/libwin.c	2026-12-07 09:58:58.190249741 +0000
++++ b/common/ui/libwin.c	2026-12-07 09:59:10.839283649 +0000
+@@ -1355,6 +1355,49 @@
+ 	return 0;
+ }
+ 
++/* the server as Settings took it, made an address: spaces either side
++   and a / at the end gone; with no scheme, http:// before it and, where
++   no port is given either, Jellyfin's own 8096 (a bare "192.168.1.x"
++   was "not an address EPlay can fetch", 7 Dec 2026). With a scheme it is
++   as typed: a server behind a proxy on 80 or 443 is meant so. 0 when the
++   address won't fit */
++static int server_fix(ML_ACCOUNT *a, const ML_ADAPTER *p)
++{
++	char t[sizeof(a->server)];
++	const char *s = a->server, *g = p->tag;
++	int n = 0, b = 0, i, k = 0, scheme = 0, port = 0;
++	while (s[b] == ' ')
++		b++;
++	while (s[b + n])
++		n++;
++	while (n && (s[b + n - 1] == ' ' || s[b + n - 1] == '/'))
++		n--;
++	if (!n)
++		return 1;
++	for (i = 0; i + 2 < n; i++)
++		if (s[b + i] == ':' && s[b + i + 1] == '/' && s[b + i + 2] == '/')
++			scheme = 1;
++	if (!scheme) {
++		for (i = 0; i < n && s[b + i] != '/'; i++)
++			if (s[b + i] == ':')
++				port = 1;
++		k = ml_s(t, 0, (int)sizeof(t), "http://");
++	}
++	if (k < 0 || k + n >= (int)sizeof(t))
++		return 0;
++	for (i = 0; i < n; i++)
++		t[k++] = s[b + i];
++	t[k] = 0;
++	if (!scheme && !port && g[0] == 'j' && g[1] == 'e' && g[2] == 'l' && g[3] == 'l' && g[4] == 'y' &&
++	    g[5] == 'f' && g[6] == 'i' && g[7] == 'n' && !g[8])
++		k = ml_s(t, k, (int)sizeof(t), ":8096");
++	if (k < 0)
++		return 0;
++	for (i = 0; i <= k; i++)
++		a->server[i] = t[i];
++	return 1;
++}
++
+ static int lw_signin(int pn, ML_ACCOUNT *a, const char *password, char *why, int wn)
+ {
+ 	const ML_ADAPTER *p = pn > 0 ? ml_adapter(pn - 1) : 0;
+@@ -1366,6 +1409,10 @@
+ 		ml_s(why, 0, wn, "no platform chosen");
+ 		return 0;
+ 	}
++	if (!server_fix(a, p)) {
++		ml_s(why, 0, wn, "the server's address is too long");
++		return 0;
++	}
+ 	if (!a->server[0] || !a->user[0]) {
+ 		ml_s(why, 0, wn, "give the server and the user");
+ 		return 0;
