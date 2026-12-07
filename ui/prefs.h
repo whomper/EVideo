@@ -29,7 +29,16 @@ int prefs_sysfsel(void);
 int prefs_sound(void);		/* Settings' Sound: on */
 int prefs_quality(void);	/* its Quality (vsound.h's VQ_*) */
 int prefs_volume(void);		/* the strip's volume, 0 to SND_VOL_MAX (snd.h) */
-void prefs_set_volume(int v);	/* "Use the system file selector" (guidelines 5.12) */
+void prefs_set_volume(int v);
+/* the library (vlib.c): its platform when signed in (0 none, 1 Jellyfin),
+   the account (written back with prefs_lib_saved), the window's place */
+#include "medialib.h"
+int prefs_lib_platform(void);
+ML_ACCOUNT *prefs_lib_account(void);
+void prefs_lib_saved(void);
+int prefs_libwindow(short *x, short *y, short *w, short *h);
+int prefs_libwindow_open(void);
+void prefs_set_libwindow(short x, short y, short w, short h, int open);	/* "Use the system file selector" (guidelines 5.12) */
 const char *prefs_folder(void);	/* the folder last opened from or saved to ("" none) */
 void prefs_set_folder(const char *dir);
 void prefs_set_log(int on);

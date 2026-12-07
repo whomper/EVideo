@@ -57,12 +57,30 @@ opens a second, small one (see [[The Performance window]]).
   them the time played, the position bar (click on it to go there) and the video's length; the volume on
   the right: press on it, or drag along it, for the sound's volume (from silent to full; EVideo keeps it
   for the next time).
-- **File:** Open... (^O) a video saved by EVideo; Open URL... (Shift+^O) a video's address; Save as...
+- **File:** Open... (^O) a video saved by EVideo; Open URL... (Shift+^O) a video's address; Library...
+  (Shift+^L) your Jellyfin's videos (see [[The library]]); Save as...
   (Shift+^S) the video played, once all of it is in memory (see [[Saving a video]]); Quit (^Q).
 - **View:** Performance, the window of how EVideo keeps up.
 - **Play:** Play/Pause (Space), Stop (Clr Home), 10 s back (Left), 10 s on (Right).
 - **Options:** Settings... (^,); Write a log.
 - **Help:** EVideo help (Help), this guide; Keys...
+
+## The library
+
+**File > Library...** (Shift+^L) shows the videos of your **Jellyfin** server: **Continue watching**
+(what you stopped part way, the latest first), **Movies** and **Shows** (a series, its seasons, their
+episodes). Down and Up pick a row, Return or a double click opens a series or a season and plays a film
+or an episode; Find narrows the rows to the names with what you type.
+
+A video plays through the Gateway from where you stopped it, in your Atari's own form, whatever its kind
+and quality on the server. When you stop it, play another or quit, EVideo tells Jellyfin where you
+stopped; one watched to its end is marked watched there. Your phone or television then goes on from the
+same place, and so does EVideo from theirs.
+
+The library needs Jellyfin on the Gateway's own Raspberry Pi (the Gateway reaches it there), and your
+account in **Options > Settings..., Library**: the platform (Jellyfin), the server's address as your
+Atari reaches it (http://192.168.1.x:8096), your user name and password, then **Sign in**. The password
+is used for that once and kept nowhere; EVideo keeps the key Jellyfin gives.
 
 ## The Performance window
 
@@ -107,6 +125,7 @@ system's one instead.
 | Esc, Undo | Stop a video that is still coming |
 | ^O | Open a saved video |
 | Shift+^O | Open URL |
+| Shift+^L | Library |
 | Shift+^S | Save as |
 | ^, | Settings |
 | ^Q, ^U | Quit |
@@ -117,7 +136,7 @@ default button.
 
 ## Settings
 
-**Options > Settings...** (^,) has three pages, chosen in the list at its left.
+**Options > Settings...** (^,) has four pages, chosen in the list at its left.
 
 **Picture:**
 
@@ -145,6 +164,9 @@ default button.
 The sound is the video's clock: when the network falls behind, the sound pauses a moment and the
 picture waits with it. Another program playing sound keeps it: the video then plays without, and
 the info line says so. A plain ST has no sound EVideo plays: the page is greyed there.
+
+**Library:** the platform (None or Jellyfin), the server, your user name and password, and **Sign in**
+(see [[The library]]); "Signed in" beside it once Jellyfin has taken them.
 
 **Gateway:**
 

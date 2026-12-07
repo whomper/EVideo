@@ -21,7 +21,8 @@ GCCINC  := $(shell $(CC) -print-file-name=include 2>/dev/null)
 B       := build
 H       := $(B)/host
 O       := $(B)/atari
-INC     := -Isrc -Iui -Iatari -Icommon/src -Icommon/atari -Icommon/ui
+INC     := -Isrc -Iui -Iatari -Icommon/src -Icommon/atari -Icommon/ui -Icommon/third_party/tjpgd \
+           -Icommon/third_party/nsgif/include -DPIC_NO_GIF
 CFLAGS  := -m68000 -O2 -fomit-frame-pointer -ffreestanding -fno-builtin -fno-pic -fno-pie \
            -fno-tree-loop-distribute-patterns -fno-store-merging -fdisable-tree-bswap \
            -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -Wall -Wno-pointer-sign \
@@ -36,12 +37,12 @@ endif
 LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/atari/link.ld \
            -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments
 
-OWN     := main draw prefs urldlg strip player about evlog vfile perfwin vsound
+OWN     := main draw prefs urldlg strip player about evlog vfile perfwin vsound vlib
 OWNA    := plat_tos
 OWNS    := avs vidcache
-CSRC    := util futil conn charset bidi dirlist
+CSRC    := util futil conn charset bidi dirlist medialib libjf json http scrfmt tls_none inflate pic png jpegdc
 CATARI  := libc tos gem crash net_tos sting vidcopy_cf bigbuf snd feed term sndvol
-CUI     := mbar alert dialog field clip text settings dlgbuild popup click busy picpens eye av aboutbox aboutline help transport cpucheck filepick fsel loadwin
+CUI     := mbar alert dialog field clip text settings dlgbuild popup click busy picpens eye av aboutbox aboutline help transport cpucheck filepick fsel loadwin libwin libgem
 SNDOBJ  := $(O)/feed_s.o $(O)/sndxb.o $(O)/feedxb.o
 # FB=1 (make fb, through mkfirebee): the FireBee's sound, the XBIOS's calls
 # alone (sndfb.c as the whole of it, SND_XB_ONLY) and the tick from GEM's
@@ -52,7 +53,7 @@ CFLAGS  += -DSND_XB_ONLY
 SNDOBJ  :=
 endif
 OBJS    := $(O)/crt0.o $(O)/nf.o $(O)/crash_s.o $(O)/sting_s.o $(O)/vidcopy_s.o $(SNDOBJ) \
-           $(addprefix $(O)/,$(addsuffix .o,$(OWN) $(OWNA) $(OWNS) $(CSRC) $(CATARI) $(CUI))) $(O)/gem_emu.o
+           $(addprefix $(O)/,$(addsuffix .o,$(OWN) $(OWNA) $(OWNS) $(CSRC) $(CATARI) $(CUI))) $(O)/gem_emu.o $(O)/tjpgd.o
 HDRS    := $(wildcard src/*.h ui/*.h atari/*.h common/src/*.h common/atari/*.h common/atari/include/*.h common/ui/*.h)
 
 all: binary/evideo.prg
@@ -89,6 +90,8 @@ $(O)/sndxb.o: common/atari/sndfb.c $(HDRS) | $(O)
 	$(CC) $(CFLAGS) -DSND_XB_IN -c -o $@ $<
 $(O)/feedxb.o: common/atari/feedfb.c $(HDRS) | $(O)
 	$(CC) $(CFLAGS) -DFEED_XB_IN -c -o $@ $<
+$(O)/tjpgd.o: common/third_party/tjpgd/tjpgd.c | $(O)
+	$(CC) $(CFLAGS) -c -o $@ $<
 $(O)/crt0.o: common/atari/crt0.S | $(O)
 	$(CC) -m68000 -c -o $@ $<
 $(O)/nf.o: common/atari/nf.S | $(O)

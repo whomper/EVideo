@@ -22,6 +22,9 @@
 #include "settings.h"
 #include "prefs.h"
 #include "vsound.h"
+#include "evlog.h"
+#include "vlib.h"
+#include "medialib.h"
 #include "snd.h"
 
 #define INF_MAX 8192
@@ -39,6 +42,14 @@ static struct {
 	short sound, quality;		/* Sound: on; its Quality (vsound.h's VQ_*) */
 	short volume;			/* the strip's volume, 0 to SND_VOL_MAX */
 } o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 1, VQ_8M12, SND_VOL_MAX };
+
+/* the library (File > Library..., vlib.c): its platform (0 none, 1
+   Jellyfin: ml_adapter's number), the account (EPlay's keys: LIBRARY,
+   LIBSERVER, LIBUSER, LIBUID, LIBKEY, LIBDEVICE, LIBVIEW; the password
+   nowhere), the window's place (LIBWINDOW=x,y,w,h,open) */
+static short lib_plat;
+static ML_ACCOUNT lib_acct;
+static short lw_x, lw_y, lw_w, lw_h, lw_have, lw_open2;
 
 static char path[200];
 static char *inf;		/* the file as read: written back with its lines changed */
@@ -101,6 +112,26 @@ void prefs_read(void)
 	o.sound = (short)num("SOUND", 0, 1, 1);
 	o.quality = (short)num("QUALITY", 0, VQ_N - 1, VQ_8M12);
 	o.volume = (short)num("VOLUME", 0, SND_VOL_MAX, SND_VOL_MAX);
+	lib_plat = (short)num("LIBRARY", 0, 1, 0);
+	get("LIBSERVER", lib_acct.server, sizeof(lib_acct.server));
+	get("LIBUSER", lib_acct.user, sizeof(lib_acct.user));
+	get("LIBUID", lib_acct.uid, sizeof(lib_acct.uid));
+	get("LIBKEY", lib_acct.token, sizeof(lib_acct.token));
+	get("LIBDEVICE", lib_acct.device, sizeof(lib_acct.device));
+	lib_acct.views = num("LIBVIEW", 0, 255, 0);
+	lib_acct.kbps = 192;
+	if (get("LIBWINDOW", v, 48) && strchr(v, ',')) {
+		short f[5] = { 0, 0, 0, 0, 0 };
+		const char *c = v;
+		int i;
+		for (i = 0; i < 5 && c; i++) {
+			f[i] = (short)atoi(c);
+			c = strchr(c, ',');
+			if (c)
+				c++;
+		}
+		lw_x = f[0], lw_y = f[1], lw_w = f[2], lw_h = f[3], lw_open2 = (short)(f[4] == 1), lw_have = 1;
+	}
 	if (get("FOLDER", v, sizeof(o.folder)))
 		strcpy(o.folder, v);
 	if (get("GATE", v, sizeof(o.gate)))
@@ -157,6 +188,10 @@ static const char *note(const char *key)
 	if (!strcmp(key, "QUALITY"))
 		return "; The sound's quality: 0 8-bit mono 12.5 kHz, 1 8-bit mono 25 kHz, 2 8-bit stereo 12.5 kHz,\r\n"
 		       "; 3 8-bit stereo 25 kHz, 4 16-bit stereo 12.5 kHz, 5 16-bit stereo 25 kHz, 6 16-bit stereo 49 kHz";
+	if (!strcmp(key, "LIBRARY"))
+		return "; The library (File > Library...): 0 none, 1 Jellyfin; its server, user and key below";
+	if (!strcmp(key, "LIBWINDOW"))
+		return "; The library window's place: x,y,w,h, 1 if it was open at the end";
 	if (!strcmp(key, "VOLUME"))
 		return "; The volume: 0 silent to 24 full";
 	if (!strcmp(key, "LOADWINDOW"))
@@ -233,6 +268,18 @@ void prefs_flush(void)
 	PUTN("SOUND", o.sound);
 	PUTN("QUALITY", o.quality);
 	PUTN("VOLUME", o.volume);
+	PUTN("LIBRARY", lib_plat);
+	put(&t, &n, "LIBSERVER", lib_acct.server);
+	put(&t, &n, "LIBUSER", lib_acct.user);
+	put(&t, &n, "LIBUID", lib_acct.uid);
+	put(&t, &n, "LIBKEY", lib_acct.token);
+	put(&t, &n, "LIBDEVICE", lib_acct.device);
+	PUTN("LIBVIEW", lib_acct.views);
+	if (lw_have) {
+		char lwv[48];
+		snprintf(lwv, sizeof(lwv), "%d,%d,%d,%d,%d", lw_x, lw_y, lw_w, lw_h, lw_open2);
+		put(&t, &n, "LIBWINDOW", lwv);
+	}
 	if (o.folder[0])
 		put(&t, &n, "FOLDER", o.folder);
 	put(&t, &n, "ADDRESS", o.last);
@@ -266,6 +313,28 @@ int prefs_sysfsel(void) { return o.sysfsel; }
 int prefs_sound(void) { return o.sound; }
 int prefs_quality(void) { return o.quality; }
 int prefs_volume(void) { return o.volume; }
+
+int prefs_lib_platform(void) { return lib_acct.token[0] ? lib_plat : 0; }
+ML_ACCOUNT *prefs_lib_account(void) { return &lib_acct; }
+void prefs_lib_saved(void) { dirty = 1; }
+
+int prefs_libwindow(short *x, short *y, short *w, short *h)
+{
+	if (!lw_have || lw_w < 64 || lw_h < 32)
+		return 0;
+	*x = lw_x, *y = lw_y, *w = lw_w, *h = lw_h;
+	return 1;
+}
+
+int prefs_libwindow_open(void) { return lw_have && lw_open2; }
+
+void prefs_set_libwindow(short x, short y, short w, short h, int open)
+{
+	if (!lw_have || x != lw_x || y != lw_y || w != lw_w || h != lw_h || open != lw_open2) {
+		lw_x = x, lw_y = y, lw_w = w, lw_h = h, lw_open2 = (short)open, lw_have = 1;
+		dirty = 1;
+	}
+}
 
 void prefs_set_volume(int v)
 {
@@ -400,6 +469,59 @@ static void page_sound(SETTINGS *s, short x, short y, void *user)
 	}
 }
 
+/* Library (EPlay's page, decided 28 Nov 2026, without its MP3 rate): the
+   platform, the server, the user, the password (for Sign in only: never
+   kept); Sign in works on a copy, taken on OK. The browser finds the
+   videos on the Gateway's own Pi (videogate reaches Jellyfin there) */
+static short d_lplat;
+static ML_ACCOUNT d_lacct;
+static char d_lpass[64], d_lstate[24];
+static const char *const lplat_lab[] = { "None", "Jellyfin" };
+
+static void lib_state(void)
+{
+	snprintf(d_lstate, sizeof(d_lstate), "%s", d_lacct.token[0] ? "Signed in" : "Not signed in");
+}
+
+static void lib_signin_b(SETTINGS *s, void *user)
+{
+	char why[96];
+	size_t n;
+	(void)s, (void)user;
+	if (!d_lplat) {
+		alert(1, "[1][Choose the library's platform first.][ OK ]");
+		return;
+	}
+	n = strlen(d_lacct.server);
+	while (n && d_lacct.server[n - 1] == '/')
+		d_lacct.server[--n] = 0;	/* (the server as typed, without a / at its end) */
+	if (lib_signin(d_lplat, &d_lacct, d_lpass, why, sizeof(why))) {
+		evlog("Settings: signed in to the library as %s", d_lacct.user);
+		snprintf(d_lstate, sizeof(d_lstate), "Signed in");
+	} else {
+		evlog("Settings: the library's sign-in refused: %s", why);
+		snprintf(d_lstate, sizeof(d_lstate), "Not signed in");
+		alert(1, "[3][Not signed in: %.60s.][ OK ]", why);
+	}
+	memset(d_lpass, 0, sizeof(d_lpass));
+}
+
+static void page_library(SETTINGS *s, short x, short y, void *user)
+{
+	(void)y, (void)user;
+	set_text(s, x, set_y(s, 0), "Platform:");
+	set_popup(s, (short)(x + 10), set_y(s, 0), 12, lplat_lab, 2, &d_lplat);
+	set_text(s, x, set_y(s, 2), "Server:");
+	set_long(s, (short)(x + 10), set_y(s, 2), d_lacct.server, 30, (short)(sizeof(d_lacct.server) - 1), 0);
+	set_text(s, x, set_y(s, 3), "User:");
+	set_long(s, (short)(x + 10), set_y(s, 3), d_lacct.user, 20, (short)(sizeof(d_lacct.user) - 1), 0);
+	set_text(s, x, set_y(s, 4), "Password:");
+	set_long(s, (short)(x + 10), set_y(s, 4), d_lpass, 20, (short)(sizeof(d_lpass) - 1), '*');
+	set_button(s, (short)(x + 10), set_y(s, 5), 10, "Sign in", lib_signin_b, 0);
+	set_text(s, (short)(x + 22), set_y(s, 5), d_lstate);
+	set_text(s, x, set_y(s, 7), "Jellyfin on the Gateway's own Pi.");	/* (the owner's words to come) */
+}
+
 static void page_gateway(SETTINGS *s, short x, short y, void *user)
 {
 	short r;
@@ -422,7 +544,7 @@ static int check(SETTINGS *s, void *user)
 	if (!o.port[0] || (p > 0 && p <= 65535))
 		return 1;
 	alert(1, "[1][The port is a number from 1 to 65535.|The Gateway's video service listens|on 8780.][ OK ]");
-	set_show(s, 2);
+	set_show(s, 3);
 	set_focus(s, f_port);
 	return 0;
 }
@@ -439,19 +561,31 @@ static void drawn(OBJECT *tree, short band)
 
 void prefs_dialog(void)
 {
-	static const SET_PAGE pages[] = { { "Picture", page_picture }, { "Sound", page_sound }, { "Gateway", page_gateway } };
+	static const SET_PAGE pages[] = { { "Picture", page_picture }, { "Sound", page_sound }, { "Library", page_library },
+					  { "Gateway", page_gateway } };
 	SET_DEF d;
 	char before[sizeof(o)];
 	memcpy(before, &o, sizeof(o));
+	d_lplat = lib_plat;
+	d_lacct = lib_acct;
+	d_lpass[0] = 0;
+	lib_state();
 	memset(&d, 0, sizeof(d));
 	d.title = "Settings";
 	d.pages = pages;
-	d.npages = 3;
+	d.npages = 4;
 	d.height = 14;
 	d.check = check;
 	settings_drawn = drawn;
-	if (!settings_dialog(&d))
+	if (!settings_dialog(&d)) {
+		memset(d_lpass, 0, sizeof(d_lpass));
 		return;
+	}
+	if (d_lplat != lib_plat || memcmp(&d_lacct, &lib_acct, sizeof(lib_acct))) {
+		lib_plat = d_lplat;
+		lib_acct = d_lacct;
+		dirty = 1;
+	}
 	if (!o.port[0])
 		strcpy(o.port, "8780");
 	if (memcmp(before, &o, sizeof(o)))

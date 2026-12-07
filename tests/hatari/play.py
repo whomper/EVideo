@@ -115,12 +115,16 @@ try:
         print(r.shot("settings-picture"))
         x, y, w, h = [int(v) for v in [l for l in lines() if l.startswith("EVIDEO settings")][-1].split()[2:6]]
         cwp, chp = 8, (16 if r.m.screen not in ("med", "low") else 8)
-        # (the pages' list: Picture, Sound, Gateway, two and a half rows apart)
+        # (the pages' list: Picture, Sound, Library, Gateway, two and a half rows apart)
         r.click(x + 3 * cwp, y + 5 * chp)
         time.sleep(2)
         away()
         print(r.shot("settings-sound"))
         r.click(x + 3 * cwp, y + 7 * chp + chp // 2)
+        time.sleep(2)
+        away()
+        print(r.shot("settings-library"))
+        r.click(x + 3 * cwp, y + 10 * chp)
         time.sleep(2)
         away()
         print(r.shot("settings-gateway"))
@@ -173,6 +177,10 @@ try:
             r.xdo("mouseup", "1")
             time.sleep(1)
             r.xdo("mousemove_relative", "--", "2", "0")
+        # (pressed while paused: with the network quiet the rig loses no mouse packet, as the volume's)
+        np_ = count("status: Paused")
+        r.key("space")
+        wait_count("status: Paused", np_, 10)
         press()
         if not wait_count("EVIDEO load window", n, 5):
             print("  press again (the first one's packet lost)")
@@ -180,6 +188,7 @@ try:
         check(wait_count("EVIDEO load window", n, 10) and lines() and
               [l for l in lines() if l.startswith("EVIDEO load window")][-1].endswith("line"),
               "a click: the small view")
+        r.key("space")
         time.sleep(3)
         away()
         print(r.shot("perf-small"))

@@ -45,6 +45,7 @@
 #include "vidcache.h"
 #include "bigbuf.h"
 #include "vsound.h"
+#include "vlib.h"
 
 #define Logbase() ((unsigned char *)trap14_w(3))
 #define RING_MIN (96L << 10)
@@ -87,6 +88,18 @@ static long ahead_ms = 2000;		/* the video the Gateway sends ahead of its clock 
 static long snd_pos, snd_off;
 static int snd_tail;			/* all of the sound written: the 200 Hz clock to the end */
 static int snd_tried;			/* the sound's ring opened (or not) for this start or jump */
+static int rep_done;			/* a library video's place told to its server (vlib.c) */
+
+/* a library video ("jellyfin:<id>") left: where it stopped, or that it
+   ended, told to Jellyfin once (a jump in it is no leaving) */
+static void report_place(int to_end)
+{
+	char id[ML_ID];
+	if (rep_done || !have_head || !lib_line(url, id))
+		return;
+	rep_done = 1;
+	lib_report(url, last_pts, to_end);
+}
 
 static long play_pos;			/* the next packet to play, in the memory (vidcache) */
 static int fh = -1;			/* a file opened (File > Open...): read as the network would be */
@@ -336,7 +349,7 @@ void player_draw(const GRECT *clip)
 /* the stream's colours on the screen (the window on top), or the screen's back */
 void player_topped(int on)
 {
-	int i;
+	int i, was = pal_held;
 	if (on && pal_n && !pal_held) {
 		if (fmt == AVS_F6) {
 			pal_held = picpens_take(vdi_h, pal_n, (const short (*)[3])pal_rgb);
@@ -355,6 +368,19 @@ void player_topped(int on)
 				vs_color(vdi_h, pen_of(i), saved16[i]);
 		pal_held = 0;
 	}
+	if (pal_held != was)
+		lib_palette();	/* (the library window's pictures to the pens as they are now) */
+}
+
+static void feed_sound(void);
+
+/* while the library window's requests wait (libgem's feed): the sound fed
+   from memory, nothing else (no network read, no alert, no drawing) */
+void player_feed(void)
+{
+	vs_poll();
+	if (vs_on() && state == PS_PLAYING)
+		feed_sound();
 }
 
 /* ---- the request ---- */
@@ -442,9 +468,20 @@ static int start(void)
 		return 0;
 	}
 	asked(&w, &h);
-	enc(e, sizeof(e), url);
-	n = snprintf(req, sizeof(req), "GET /play?url=%s&fmt=%s&w=%d&h=%d&fps=%d&at=%lu.%03lu&par=%d", e, fmt_name(), w,
-		     h, fps[prefs_fps()], at_ms / 1000, at_ms % 1000, (int)(100L * pix_w / pix_h));
+	{
+		char id[ML_ID];
+		/* a library video by its id and the account's key (videogate's
+		   jf=: the Gateway reaches Jellyfin on its own Pi); else the
+		   address */
+		if (lib_line(url, id))
+			n = snprintf(req, sizeof(req), "GET /play?jf=%s&key=%s", id, lib_key_of());
+		else {
+			enc(e, sizeof(e), url);
+			n = snprintf(req, sizeof(req), "GET /play?url=%s", e);
+		}
+	}
+	n += snprintf(req + n, sizeof(req) - (size_t)n, "&fmt=%s&w=%d&h=%d&fps=%d&at=%lu.%03lu&par=%d", fmt_name(), w,
+		      h, fps[prefs_fps()], at_ms / 1000, at_ms % 1000, (int)(100L * pix_w / pix_h));
 	ahead_ms = 2000;		/* (videogate's own) */
 	if (budget >= (1L << 20)) {
 		n += snprintf(req + n, sizeof(req) - (size_t)n, "&ahead=10");	/* (memory for it: a reserve) */
@@ -505,18 +542,29 @@ static int start(void)
 	state = PS_WAITING;
 	status("The Gateway is fetching the video...");
 	{
-		char *e = strstr(req, " HTTP/1.0");
+		char *e = strstr(req, " HTTP/1.0"), *k = strstr(req, "&key=");
 		if (e)
 			*e = 0;		/* (the request's line alone, for the log) */
+		if (k)		/* (the key in no log) */
+			for (k += 5; *k && *k != '&'; k++)
+				*k = '*';
 		evlog("to the Gateway %s port %d: %s", gate, (int)prefs_port(), req);
 	}
 	say("request sent");
 	return 1;
 }
 
+static void stop_quiet(void);
+
 void player_play(const char *u, unsigned long from)
 {
-	player_stop();
+	if (strcmp(url, u)) {
+		if (state != PS_IDLE && state != PS_ENDED)
+			report_place(0);	/* (another video: where this one stopped) */
+		rep_done = 0;
+	} else if (state == PS_ENDED || state == PS_IDLE)
+		rep_done = 0;		/* (the same again, from a place) */
+	stop_quiet();
 	if (!fmt) {
 		alert(1, "[1][EVideo plays on screens of 2, 4,|16 or 256 colours, true colour|and monochrome.][ OK ]");
 		return;
@@ -544,6 +592,13 @@ void player_open_dialog(void)
 }
 
 void player_stop(void)
+{
+	if (state != PS_IDLE && state != PS_ENDED)
+		report_place(0);
+	stop_quiet();
+}
+
+static void stop_quiet(void)
 {
 	close_sock();
 	vs_close();
@@ -1251,6 +1306,7 @@ static int packets(int did)
 			}
 			vs_close();
 			ended = 1;
+			report_place(!st);	/* (a library video: watched to its end, or where it failed) */
 			state = PS_ENDED;
 			strip_update(STRIP_ALL);
 			status(st ? t : "The end.");

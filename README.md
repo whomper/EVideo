@@ -17,6 +17,9 @@ in C for GEM.
 - **Pause, 10 s back and on, and a position bar** to go anywhere in the video.
 - **Kept in memory as it comes** (TT RAM where there is some): a jump back plays at once; a video come
   whole can be saved to a disk and played again without the Gateway.
+- **Your Jellyfin library:** Continue watching, Movies and Shows, each video played through the Gateway
+  from where you stopped it, and where you stop told back to Jellyfin; the family's library window,
+  shared with EPlay.
 - **A Performance window, as EPlay's:** the processor's share, the frames shown, the video ready and
   the video kept, in a full view or one line.
 - **Modern but Atari:** a GEM window, the family's Settings, help in EHypView or ST-Guide.

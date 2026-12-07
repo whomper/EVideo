@@ -387,6 +387,25 @@ the family's Settings dialog, changed; a throwaway copy, never released):
   chosen there is streamed by videogate from Jellyfin on the Pi (3.1), whatever its kind and quality, made
   smaller to fit the machine as an address's video is, from where the user stopped.
 
+- **The library, built (0.4):** common's medialib, libjf, libwin and libgem (EPlay's, made the family's:
+  AERA-Atari f015b37f, e9861d2c), linked into evideo.prg (no overlay); ui/vlib.c its host. File >
+  Library... (Shift+^L, EPlay's); Settings' Library page as EPlay's without its MP3 rate; the INF's
+  LIBRARY, LIBSERVER, LIBUSER, LIBUID, LIBKEY, LIBDEVICE, LIBVIEW and LIBWINDOW (EPlay's keys).
+  - **The tabs** are a table in vlib.c (proposed: Continue watching, Movies, Shows; the owner's to
+    decide, with the rows' words "played" and "part played", through the hub).
+  - **One video at a time** (libwin's list 0): no Add, a season only opens, one episode handed over.
+  - **Played** by its line ("jellyfin:<id>") from its resume_ms (from the start once watched): the
+    Gateway asked jf=ID&key=KEY, the key masked in evideo.log and in no address to Jellyfin.
+  - **The video's window comes on top** once a video is chosen: the library's window, as large as the
+    desk, would hide it.
+  - **Where it stopped** goes back to Jellyfin (medialib's report) when the video is stopped, another
+    is played, or EVideo quits; watched to its end, it is marked played. A jump in it reports nothing.
+  - While the window's requests wait, only the sound is fed from memory (player_feed): no network read,
+    no alert, no drawing inside them.
+  - evideo.prg grows from 229 KB to 345 KB (the pictures' PNG and JPEG decoders, HTTP, JSON, the window).
+  - The rig: tests/hatari/library.py, with a stand-in Jellyfin answering both the Atari's browsing and
+    videogate's jf=.
+
 - **Open point: the strip's two lines** (6 Dec 2026): the controls in two lines (the buttons, then the
   times and the bar) are kept as they are for now and watched; a change is the owner's decision.
 

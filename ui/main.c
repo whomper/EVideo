@@ -28,13 +28,14 @@
 #include "plat.h"
 #include "vfile.h"
 #include "perfwin.h"
+#include "vlib.h"
 
 short vdi_h, cw, ch, scr_w, scr_h, desk_x, desk_y, desk_w, desk_h, planes;
 short gl_wchar, gl_hchar, ap_id;
 extern const char app_version[];
 void dlg_about(void);
 
-enum { C_ABOUT = 1, C_OPEN, C_OPENFILE, C_SAVE, C_QUIT, C_PLAY, C_STOP, C_BACK, C_ON, C_SETTINGS, C_LOG, C_GUIDE, C_KEYS, C_PERF };
+enum { C_ABOUT = 1, C_OPEN, C_OPENFILE, C_SAVE, C_QUIT, C_PLAY, C_STOP, C_BACK, C_ON, C_SETTINGS, C_LOG, C_GUIDE, C_KEYS, C_PERF, C_LIBRARY };
 
 static const MBAR_ITEM m_desk[] = {
 	{ "About EVideo...", 0, C_ABOUT },
@@ -43,6 +44,7 @@ static const MBAR_ITEM m_desk[] = {
 static const MBAR_ITEM m_file[] = {
 	{ "Open...", "^O", C_OPENFILE },
 	{ "Open URL...", "\x01^O", C_OPEN },
+	{ "Library...", "\x01^L", C_LIBRARY },
 	{ "Save as...", "\x01^S", C_SAVE },	/* (greyed till the whole video is in memory) */
 	{ "-", 0, 0 },
 	{ "Quit", "^Q", C_QUIT },
@@ -270,6 +272,7 @@ static void keys_box(void)
 		 "\n"
 		 "^O             Open...\n"
 		 "Shift+^O       Open URL...\n"
+		 "Shift+^L       Library...\n"
 		 "Shift+^S       Save as...\n"
 		 "^,             Settings...\n"
 		 "Help           EVideo help\n"
@@ -327,6 +330,9 @@ static void do_cmd(int c)
 	case C_PERF:
 		perf_open();
 		break;
+	case C_LIBRARY:
+		lib_open();
+		break;
 	}
 }
 
@@ -334,7 +340,11 @@ static void on_key(const AEVENT *e)
 {
 	short a = KEY_ASCII(e->kreturn), s = KEY_SCAN(e->kreturn);
 	int ctl = (e->kstate & K_CTRL) != 0, sh = (e->kstate & (K_LSHIFT | K_RSHIFT)) != 0;
-	if (ctl && (s == 0x10 || s == 0x16))		/* ^Q, ^U: quit (closing the only window) */
+	if (lib_key(e))
+		return;					/* (typed into the library window: its Find, its rows) */
+	if (ctl && sh && s == 0x26)			/* Shift+^L */
+		do_cmd(C_LIBRARY);
+	else if (ctl && (s == 0x10 || s == 0x16))	/* ^Q, ^U: quit (closing the only window) */
 		do_cmd(C_QUIT);
 	else if (ctl && sh && s == 0x18)		/* Shift+^O */
 		do_cmd(C_OPEN);
@@ -360,8 +370,8 @@ static void on_key(const AEVENT *e)
 
 static void on_message(short *m)
 {
-	if (perf_message(m))
-		return;		/* (the Performance window's own) */
+	if (perf_message(m) || lib_message(m))
+		return;		/* (the Performance window's own, the library's) */
 	switch (m[0]) {
 	case MN_SELECTED:
 		do_cmd(mbar_command(&mb, m[4]));
@@ -425,6 +435,8 @@ static int turn(unsigned long wait)
 		on_key(&e);
 	if ((e.which & MU_BUTTON) && perf_button(&e, player_step, on_message))
 		e.which &= ~MU_BUTTON;	/* (a click in the Performance window: the other view) */
+	if ((e.which & MU_BUTTON) && lib_button(&e, player_step, on_message))
+		e.which &= ~MU_BUTTON;	/* (a click in the library window) */
 	if ((e.which & MU_BUTTON) && wh > 0 && wind_find(e.mx, e.my) == wh)
 		strip_click(e.mx, e.my);
 	return (e.which & (MU_KEYBD | MU_MESAG | MU_BUTTON)) != 0;
@@ -437,7 +449,7 @@ static int turn(unsigned long wait)
 static void redraw_under(const short *m)
 {
 	GRECT a;
-	if (m[0] == WM_REDRAW && perf_message((short *)m))
+	if (m[0] == WM_REDRAW && (perf_message((short *)m) || lib_message((short *)m)))
 		return;
 	if (m[0] != WM_REDRAW || m[3] != wh)
 		return;
@@ -524,14 +536,18 @@ int app_main(void)
 	crash_offer("EVideo", "in EVideo's folder");
 	if (prefs_loadwindow_open())
 		perf_open();	/* (open at the end before: where it was) */
+	lib_init();		/* (its window too, open at the end before) */
 	nf_debug("EVIDEO ready\n");
 	while (!quit) {
 		menus();
 		/* (the Performance window's look, once a second: a turn of its own) */
-		if (!turn(player_wait()) && !perf_step())
+		if (!turn(player_wait()) && !perf_step()) {
+			lib_step();	/* (the library's rows it waits for, then a picture) */
 			player_step();
+		}
 	}
 	perf_quitting();
+	lib_quitting();
 	player_stop();
 	player_exit();
 	evlog("quit");
