@@ -416,7 +416,8 @@ the family's Settings dialog, changed; a throwaway copy, never released):
   and nothing short (src/autofit.c). The first video starts at 160 x 96, 12.5 (320 x 200 in mono) and
   changes once, from where it is; the choice is kept in the INF (AUTO=size,fps) for the next video, which
   starts there and may change once again. Too much (frames late or not shown, the sound short): the
-  largest smaller one.
+  largest smaller one. Its measuring is a few counters added to each turn and one decision after 9 s:
+  nothing the speed rig sees (two pairs against 0.4 on ST:mono, one on Falcon-4:16).
 - **Too little memory to play** (decided 7 Dec 2026): when not even the first 64 KB of the video can be
   kept (a 1 MB ST with accessories), the alert "There isn't enough memory to play the video."
 
