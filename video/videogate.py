@@ -914,15 +914,19 @@ class Handler(BaseHTTPRequestHandler):
         base = BASE_THRESH.get(fmt, 8)
         thresh, skip_every = base, 1
         window = []                     # (time, bytes) of what went out: the rate against kbs
-        i = shown = 0
+        i = shown = late = 0
         start = None
+        waited = [0.0, 0.0]             # seconds waiting on ffmpeg, and on the Atari: which was the limit
         why = "ended"
         try:
             while True:
                 if stop is not None and stop.is_set():
                     why = "another video asked for"
                     break
+                t0 = time.time()
                 fr = read_exactly(dec.stdout, frame)
+                if start is not None:
+                    waited[0] += time.time() - t0
                 if len(fr) < frame:
                     break
                 pts = i / fps
@@ -936,9 +940,11 @@ class Handler(BaseHTTPRequestHandler):
                     el = time.time() - start - held[0]
                 send_sound(pts + 1 / fps)       # (the sound first: never left out, DESIGN.md 3.4)
                 if el - pts > LATE + LEAD and shown:      # behind real time: left out
+                    late += 1
                     continue
                 if skip_every > 1 and i % skip_every and shown:
                     continue
+                t0 = time.time()
                 enc.stdin.write(b"F\0" + struct.pack(">HL", int(thresh * 16), int(pts * 1000)) + fr)
                 enc.stdin.flush()
                 while True:
@@ -949,6 +955,7 @@ class Handler(BaseHTTPRequestHandler):
                     if p[0] == "V":
                         break
                 self.wfile.flush()
+                waited[1] += time.time() - t0
                 shown += 1
                 if kbs:
                     t = time.time()
@@ -1005,6 +1012,15 @@ class Handler(BaseHTTPRequestHandler):
                     os.unlink(palfile)
                 except OSError:
                     pass
+        # frames left out behind real time, and where the time went: a slow Pi (ffmpeg's decoding,
+        # its load) or the Atari's reading (the network and the Atari)
+        if late:
+            try:
+                load = " %.1f" % os.getloadavg()[0]
+            except OSError:
+                load = ""
+            return "%s, %d frames of %d; %d left out late, %d s waiting on ffmpeg (the Pi's load%s), %d s on aeravid " \
+                   "and the Atari" % (why, shown, i, late, waited[0], load, waited[1])
         return "%s, %d frames of %d" % (why, shown, i)
 
 

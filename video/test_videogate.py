@@ -641,6 +641,24 @@ def main():
         check(s == 502 and b"Jellyfin isn't answering on the Pi." in b, "Jellyfin not running: 502, said so (%r)" % b.strip())
     finally:
         g.stop()
+    # a Pi too slow for the video (its ffmpeg giving the frames at half their rate): the frames
+    # left out late, and the log saying the time went on ffmpeg, with the Pi's load
+    slow = os.path.join(work, "slow-ffmpeg")
+    with open(slow, "w") as f:
+        f.write("#!%s\nimport subprocess, sys, time\n"
+                "p = subprocess.Popen(['ffmpeg'] + sys.argv[1:], stdout=subprocess.PIPE, close_fds=False)\n"
+                "while True:\n    b = p.stdout.read(65536)\n    if not b: break\n"
+                "    sys.stdout.buffer.write(b); sys.stdout.buffer.flush(); time.sleep(0.04)\n" % sys.executable)
+    os.chmod(slow, 0o755)
+    g = Gate(work, ["--allow-local", "--ffmpeg", slow])
+    try:
+        s, _, b = g.get("/play?" + q(url=url, fmt="tc16", w=320, h=200, fps=2500))
+        time.sleep(0.5)
+        glog = [l for l in open(os.path.join(work, "gate.log")).read().splitlines() if "watched a video" in l]
+        check(s == 200 and glog and "left out late" in glog[-1] and "waiting on ffmpeg (the Pi's load" in glog[-1],
+              "a slow Pi: the log says frames were left out, waiting on ffmpeg (%s)" % (glog[-1:] or "no line"))
+    finally:
+        g.stop()
     # only the Atari named by --allow
     g = Gate(work, ["--allow", "192.168.1.77"])
     try:
