@@ -8,7 +8,8 @@
 #                   hcp: common/tools/build-hcp.sh DIR)
 #   make dist       dist/evideo-x.y.zip and evideo-x.y-firebee.zip, as on the Releases page
 #                   (each with its vdec.ovl, make ovl, and tls.ovl and cacert.pem
-#                   for Direct's https: the FireBee's its own ColdFire builds)
+#                   for Direct's https, tls060.ovl the 68060's beside them in the
+#                   standard zip: the FireBee's its own ColdFire builds)
 #   make test       the stream's reader (src/avs.c, under ASan, against
 #                   aeravid's streams and damaged ones); the video kept in
 #                   memory (src/vidcache.c, under ASan); the Gateway's
@@ -159,6 +160,7 @@ dist: all fb help ovl
 	cp $(DIST) dist/zip/
 	cp binary/vdec.ovl dist/zip/vdec.ovl
 	cp common/tlsovl/tls.ovl dist/zip/tls.ovl
+	cp common/tlsovl/tls060.ovl dist/zip/tls060.ovl
 	cp common/certs/CACERT.PEM dist/zip/cacert.pem
 	cp $(ICONS) dist/zip/icons/
 	cp binary/evideofb.prg dist/zipfb/evideo.prg

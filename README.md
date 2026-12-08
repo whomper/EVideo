@@ -37,7 +37,7 @@ contains:
 |---|---|
 | `evideo.prg` | the program, for every ST, STE, TT and Falcon |
 | `vdec.ovl` | Direct's decoder (H.264 and AAC), loaded on a CT63, a V4SA or a 68040 only while an MP4 plays |
-| `tls.ovl`, `cacert.pem` | the family's TLS, for Direct's `https://` addresses |
+| `tls.ovl`, `tls060.ovl`, `cacert.pem` | the family's TLS, for Direct's `https://` addresses (`tls060.ovl` a 68060's: the CT63) |
 | `evideo.hyp`, `evideo.ref` | the help, for EHypView or ST-Guide |
 | `icons/` | the desktop icons |
 
