@@ -1,0 +1,663 @@
+From e2f15e1dc56d67752bed072edfc07adcd9ffdac8 Mon Sep 17 00:00:00 2001
+From: AERA | Erez Yaary <yaary@me.com>
+Date: Tue, 8 Dec 2026 07:39:43 +0000
+Subject: [PATCH] ui/tcpix.c: a true-colour screen's pixels, moved from EWeb
+ 1.39 for the family
+
+EWeb's ui/tcpix.c and tcpix.h, and its tests/screen/tctest.c as
+tests/tcpix, moved here so that every program drawing on a card's screen
+(EVideo's Direct first: the CT63's, the FireBee's and the V4SA's chunky
+modes) takes the same reading of vq_scrninfo: its bits taken as sorted,
+15, 16, 24 and 32 bits, EdDI's bit 7 for the bytes the other way round,
+and each row made the screen's form as it is copied.
+
+Its code is EWeb's as it was. EW_ST, EWeb's ST build's switch, still
+leaves out the 8-bit parts; TC_NO_DEEP is the family's name for it, set
+by EW_ST. Built for the 68000 at -O2, with and without EW_ST, its code
+is EWeb's 1.39 byte for byte.
+
+tests/tcpix: make test (ASan and UBSan): 99 checks, 0 failed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SZeNoDgEdiAAvsfsmMXqtX
+---
+ common/tests/tcpix/Makefile     |  14 ++
+ common/tests/tcpix/test_tcpix.c | 249 ++++++++++++++++++++++++++++
+ common/ui/tcpix.c               | 283 ++++++++++++++++++++++++++++++++
+ common/ui/tcpix.h               |  57 +++++++
+ 4 files changed, 603 insertions(+)
+ create mode 100644 common/tests/tcpix/Makefile
+ create mode 100644 common/tests/tcpix/test_tcpix.c
+ create mode 100644 common/ui/tcpix.c
+ create mode 100644 common/ui/tcpix.h
+
+diff --git a/common/tests/tcpix/Makefile b/common/tests/tcpix/Makefile
+new file mode 100644
+index 0000000..37532d6
+--- /dev/null
++++ b/common/tests/tcpix/Makefile
+@@ -0,0 +1,14 @@
++# SPDX-License-Identifier: GPL-2.0-or-later
++# Copyright (C) 2026 AERA | Erez Yaary
++# ui/tcpix.c: a picture's 5-6-5 and 32-bit pixels made each true-colour screen's form, byte by byte: make test
++CFLAGS := -O1 -g -std=gnu99 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=undefined -I../../ui
++B      := build
++
++$(B)/test_tcpix: test_tcpix.c ../../ui/tcpix.c ../../ui/tcpix.h
++	@mkdir -p $(B)
++	cc $(CFLAGS) -o $@ test_tcpix.c ../../ui/tcpix.c
++test: $(B)/test_tcpix
++	./$(B)/test_tcpix
++clean:
++	rm -rf $(B)
++.PHONY: test clean
+diff --git a/common/tests/tcpix/test_tcpix.c b/common/tests/tcpix/test_tcpix.c
+new file mode 100644
+index 0000000..06611b9
+--- /dev/null
++++ b/common/tests/tcpix/test_tcpix.c
+@@ -0,0 +1,249 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * test_tcpix.c - ui/tcpix.c (EWeb's tests/screen/tctest.c, moved with it): the canvas's 5-6-5 pixels made each true-colour
++ * screen's form, from vq_scrninfo's answer as NVDI and fVDI give it (or
++ * none), each checked byte by byte against the form worked out by hand
++ */
++#include <stdio.h>
++#include <string.h>
++
++#include "tcpix.h"
++
++static int fails, checks;
++
++/* a vq_scrninfo answer: planes, each colour's bits from its lowest
++   place (listed lowest first, or highest first where down) */
++static void info_of(short *info, short planes, const short at[4], const short n[4], int down, int intel)
++{
++	static const short base[4] = { 16, 32, 48, 64 };
++	short c, j;
++	memset(info, 0, 272 * sizeof *info);
++	for (j = 16; j < 128; j++)
++		info[j] = -1;
++	info[0] = 2;
++	info[1] = 2;
++	info[2] = planes;
++	info[14] = (short) (intel ? 0x80 : 0x02);
++	for (c = 0; c < 4; c++) {
++		info[8 + c] = n[c];
++		for (j = 0; j < n[c]; j++)
++			info[base[c] + j] = (short) (at[c] + (down ? n[c] - 1 - j : j));
++	}
++}
++
++/* pixel v of the canvas made the form f: bytes want */
++static void check(const char *what, const TC_FORM *f, uint16_t v, const char *want)
++{
++	uint8_t out[8];
++	char got[24];
++	short k;
++	tc_row(f, &v, out, 1);
++	for (k = 0; k < f->bytes; k++)
++		sprintf(got + 2 * k, "%02x", out[k]);
++	checks++;
++	if (strcmp(got, want) != 0) {
++		printf("FAIL %s: 5-6-5 %04x made %s, want %s (%s)\n", what, v, got, want, tc_name(f));
++		fails++;
++	}
++	if (f->deep) {
++		/* at 32 bits: the same colour widened (each part's top bits
++		   again below) made the same pixel */
++		unsigned r5 = v >> 11, g6 = v >> 5 & 63, b5 = v & 31;
++		uint8_t px[4], out32[8];
++		px[0] = 0;
++		px[1] = (uint8_t) (r5 << 3 | r5 >> 2);
++		px[2] = (uint8_t) (g6 << 2 | g6 >> 4);
++		px[3] = (uint8_t) (b5 << 3 | b5 >> 2);
++		tc_row32(f, px, out32, 1);
++		checks++;
++		if (memcmp(out, out32, (size_t) f->bytes) != 0) {
++			printf("FAIL %s: at 32 bits %04x made otherwise (%s)\n", what, v, tc_name(f));
++			fails++;
++		}
++	}
++}
++
++/* the form f seen as the VDI shows it (pure red, green and blue read
++   back), made a form again: each colour the same as f's */
++static void seen_back(const char *what, const TC_FORM *f, short planes)
++{
++	static const uint16_t pure[3] = { 0xf800, 0x07e0, 0x001f }, some[4] = { 0x1234, 0xffff, 0x8410, 0x0000 };
++	uint8_t seen[3][4], a[4], b[4];
++	short info[272], c;
++	TC_FORM g;
++	memset(seen, 0, sizeof seen);
++	for (c = 0; c < 3; c++)
++		tc_row(f, &pure[c], seen[c], 1);
++	checks++;
++	if (!tc_seen(info, planes, (const uint8_t (*)[4]) seen) || !tc_form(&g, planes, info)) {
++		printf("FAIL %s seen: no form made\n", what);
++		fails++;
++		return;
++	}
++	for (c = 0; c < 4; c++) {
++		tc_row(f, &some[c], a, 1);
++		tc_row(&g, &some[c], b, 1);
++		checks++;
++		if (memcmp(a, b, (size_t) f->bytes) != 0) {
++			printf("FAIL %s seen: %04x drawn differently (%s, seen as %s)\n", what, some[c], tc_name(f),
++			       tc_name(&g));
++			fails++;
++			return;
++		}
++	}
++}
++
++int main(void)
++{
++	static const short n888[4] = { 8, 8, 8, 0 }, n8888[4] = { 8, 8, 8, 8 };
++	static const short n565[4] = { 5, 6, 5, 0 }, n555[4] = { 5, 5, 5, 0 };
++	short info[272];
++	TC_FORM f;
++	int down;
++
++	/* the Falcon's own, with no vq_scrninfo (TOS's VDI): as drawn */
++	tc_form(&f, 16, NULL);
++	checks++;
++	if (!f.same || f.intel)
++		printf("FAIL Falcon: not as drawn\n"), fails++;
++	{
++		/* (copied as it is: the canvas's words in this machine's order) */
++		uint16_t row[2] = { 0xf800, 0x1234 }, out[2];
++		tc_row(&f, row, (uint8_t *) out, 2);
++		checks++;
++		if (memcmp(row, out, sizeof row) != 0)
++			printf("FAIL Falcon: not copied as it is\n"), fails++;
++	}
++
++	/* NVDI's on the Falcon: green 5 bits from 6 (bit 5 the overlay's) */
++	{
++		static const short at[4] = { 11, 6, 0, 0 };
++		info_of(info, 16, at, n555, 0, 0);
++		tc_form(&f, 16, info);
++		checks++;
++		if (!f.same)
++			printf("FAIL NVDI Falcon: not as drawn (%s)\n", tc_name(&f)), fails++;
++	}
++	/* NVDI's 5-6-5 on a card the other way round */
++	{
++		static const short at[4] = { 11, 5, 0, 0 };
++		info_of(info, 16, at, n565, 0, 1);
++		tc_form(&f, 16, info);
++		check("5-6-5 Intel", &f, 0xf800, "00f8");
++		check("5-6-5 Intel", &f, 0x1234, "3412");
++		seen_back("5-6-5 Intel", &f, 16);
++	}
++	/* 15 bits, 0RRRRRGG GGGBBBBB: none and a card's 5-5-5 in 16 planes */
++	tc_form(&f, 15, NULL);
++	check("15", &f, 0xffff, "7fff");
++	check("15", &f, 0xf800, "7c00");
++	check("15", &f, 0x07e0, "03e0");
++	check("15", &f, 0x001f, "001f");
++	seen_back("15", &f, 15);
++	{
++		static const short at[4] = { 10, 5, 0, 0 };
++		info_of(info, 16, at, n555, 0, 0);
++		tc_form(&f, 16, info);
++		check("5-5-5 in 16", &f, 0xf800, "7c00");
++		check("5-5-5 in 16", &f, 0x0400, "0200");	/* green's top bit */
++		seen_back("5-5-5 in 16", &f, 16);
++	}
++	/* 5-5-5 the other way round (a card on an Intel bus): green's bits
++	   in both bytes as they lie */
++	{
++		static const short at[4] = { 10, 5, 0, 0 };
++		info_of(info, 16, at, n555, 0, 1);
++		tc_form(&f, 15, info);
++		check("5-5-5 Intel", &f, 0x07e0, "e003");
++		seen_back("5-5-5 Intel", &f, 15);
++	}
++	/* 24 bits, R G B */
++	tc_form(&f, 24, NULL);
++	check("24", &f, 0xf800, "ff0000");
++	check("24", &f, 0x8410, "848284");	/* 10000 100000 10000: each part widened */
++	check("24", &f, 0x0000, "000000");
++	seen_back("24", &f, 24);
++	/* 24 bits, B G R (Intel) */
++	{
++		static const short at[4] = { 16, 8, 0, 0 };
++		info_of(info, 24, at, n888, 0, 1);
++		tc_form(&f, 24, info);
++		check("24 Intel", &f, 0xf800, "0000ff");
++		seen_back("24 Intel (B G R)", &f, 24);
++	}
++	/* 32 bits with none: 00RRGGBB */
++	tc_form(&f, 32, NULL);
++	check("32", &f, 0xffff, "00ffffff");
++	check("32", &f, 0x07e0, "0000ff00");
++	/* fVDI's (ARAnyM): ARGB, alpha set; listed either way */
++	for (down = 0; down < 2; down++) {
++		static const short at[4] = { 16, 8, 0, 24 };
++		info_of(info, 32, at, n8888, down, 0);
++		tc_form(&f, 32, info);
++		check(down ? "ARGB listed down" : "ARGB", &f, 0xf800, "ffff0000");
++		check(down ? "ARGB listed down" : "ARGB", &f, 0x001f, "ff0000ff");
++		check(down ? "ARGB listed down" : "ARGB", &f, 0x0000, "ff000000");
++		seen_back("ARGB", &f, 32);
++	}
++	/* a Radeon's in Intel order: B G R A in memory */
++	{
++		static const short at[4] = { 16, 8, 0, 24 };
++		info_of(info, 32, at, n8888, 0, 1);
++		tc_form(&f, 32, info);
++		check("BGRA", &f, 0xf800, "0000ffff");
++		check("BGRA", &f, 0x07e0, "00ff00ff");
++		seen_back("BGRA", &f, 32);
++	}
++	/* RGBA (red in the top byte) */
++	{
++		static const short at[4] = { 24, 16, 8, 0 };
++		info_of(info, 32, at, n8888, 0, 0);
++		tc_form(&f, 32, info);
++		check("RGBA", &f, 0x001f, "0000ffff");
++		seen_back("RGBA", &f, 32);
++	}
++	/* an answer that makes no sense (a bit twice): the usual */
++	{
++		static const short at[4] = { 16, 16, 0, 0 };
++		info_of(info, 32, at, n888, 0, 0);
++		tc_form(&f, 32, info);
++		check("bad answer", &f, 0xf800, "00ff0000");
++	}
++	/* a row, several pixels */
++	{
++		uint16_t row[3] = { 0xf800, 0x07e0, 0x001f };
++		uint8_t out[12];
++		tc_form(&f, 24, NULL);
++		tc_row(&f, row, out, 3);
++		checks++;
++		if (memcmp(out, "\xff\x00\x00\x00\xff\x00\x00\x00\xff", 9) != 0)
++			printf("FAIL a row of 24\n"), fails++;
++	}
++	/* a row at 32 bits, 8 bits a colour as they are; 15 and 16 bits not drawn so */
++	{
++		static const uint8_t row[12] = { 0, 0x12, 0x34, 0x56, 0, 0xff, 0x01, 0x80, 0, 0, 0, 0 };
++		static const short at[4] = { 8, 16, 24, 0 }, n[4] = { 8, 8, 8, 8 };
++		uint8_t out[12];
++		tc_form(&f, 24, NULL);
++		tc_row32(&f, row, out, 3);
++		checks++;
++		if (!f.deep || memcmp(out, "\x12\x34\x56\xff\x01\x80\x00\x00\x00", 9) != 0)
++			printf("FAIL a row of 24 from 32 bits\n"), fails++;
++		info_of(info, 32, at, n, 0, 1);	/* (red at 8, alpha the lowest byte, Intel order: A R G B in memory) */
++		tc_form(&f, 32, info);
++		tc_row32(&f, row, out, 2);
++		checks++;
++		if (!f.deep || memcmp(out, "\xff\x12\x34\x56\xff\xff\x01\x80", 8) != 0)
++			printf("FAIL a row of Intel ARGB from 32 bits (%s)\n", tc_name(&f)), fails++;
++		tc_form(&f, 16, NULL);
++		checks++;
++		if (f.deep)
++			printf("FAIL 16 bits drawn at 32\n"), fails++;
++	}
++	checks++;
++	if (tc_form(&f, 8, NULL) || tc_form(&f, 12, NULL))
++		printf("FAIL 8 or 12 planes taken as true colour\n"), fails++;
++	printf("tctest: %d checks, %d failed\n", checks, fails);
++	return fails != 0;
++}
+diff --git a/common/ui/tcpix.c b/common/ui/tcpix.c
+new file mode 100644
+index 0000000..6153fd7
+--- /dev/null
++++ b/common/ui/tcpix.c
+@@ -0,0 +1,283 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * tcpix.c - a true-colour screen's pixels (moved from EWeb 1.39, its code
++ * as it was). EWeb draws a page in 5-6-5 (the Falcon's own: its
++ * ui/screen.c), or at 32 bits on a screen of 8 bits a colour (a card's 24
++ * or 32, the FireBee's); a screen of another form than the canvas's (a
++ * card's 15, 24 or 32 bits, NVDI's or fVDI's) has each row made its form
++ * as it is copied to the screen (EWeb's DESIGN.md, Screens deeper than
++ * the Falcon's).
++ *
++ * vq_scrninfo says where each colour's bits go, a bit's place in the
++ * pixel for each (work_out[16..], [32..], [48..], [64..]). Its documents
++ * differ on whether they are listed from the most or the least
++ * significant, so they are taken as sorted: the lowest place is the
++ * least significant bit, whichever way the VDI lists them (every
++ * screen keeps a colour's bits in order). work_out[14]'s bit 7 is the
++ * bytes the other way round (EdDI 1.1: a card on an Intel bus).
++ */
++#include <stdio.h>
++#include <string.h>
++
++#include "tcpix.h"
++
++/* bits n of where each colour's go: the screens with no vq_scrninfo
++   (or one that makes no sense), as their planes have them */
++static void standard(short planes, short n[4], short at[4][8])
++{
++	static const short k15[3][2] = { { 10, 5 }, { 5, 5 }, { 0, 5 } };
++	static const short k16[3][2] = { { 11, 5 }, { 5, 6 }, { 0, 5 } };
++	static const short k24[3][2] = { { 16, 8 }, { 8, 8 }, { 0, 8 } };
++	const short (*k)[2] = planes == 15 ? k15 : planes == 16 ? k16 : k24;
++	short c, j;
++	for (c = 0; c < 3; c++) {
++		n[c] = k[c][1];
++		for (j = 0; j < n[c]; j++)
++			at[c][j] = (short) (k[c][0] + j);
++	}
++	n[3] = 0;
++}
++
++/* vq_scrninfo's places, sorted; 0 if they don't make a screen of
++   bytes bytes a pixel (a colour of 1 to 8 bits, no bit twice) */
++static int from_info(const short *info, short bytes, short n[4], short at[4][8])
++{
++	static const short base[4] = { 16, 32, 48, 64 };
++	uint32_t used = 0;
++	short c, j, k;
++	for (c = 0; c < 4; c++) {
++		n[c] = info[8 + c];
++		if (n[c] < (c < 3) || n[c] > 8)
++			return 0;
++		for (j = 0; j < n[c]; j++) {
++			short p = info[base[c] + j];
++			if (p < 0 || p >= bytes * 8 || (used >> p & 1))
++				return 0;
++			used |= 1UL << p;
++			for (k = j; k > 0 && at[c][k - 1] > p; k--)
++				at[c][k] = at[c][k - 1];
++			at[c][k] = p;
++		}
++	}
++	return 1;
++}
++
++/* a part of src bits (5, 6 or 8) at each value, widened to 8 bits, its top
++   n of them at the screen's places */
++static void table(uint32_t *t, short src, short n, const short *at)
++{
++	short v, j;
++	for (v = 0; v < 1 << src; v++) {
++		unsigned e = src == 8 ? (unsigned) v : (unsigned) (v << (8 - src) | v >> (2 * src - 8));
++		unsigned d = e >> (8 - n);
++		uint32_t px = 0;
++		for (j = 0; j < n; j++)
++			if (d >> j & 1)
++				px |= 1UL << at[j];
++		t[v] = px;
++	}
++}
++
++int tc_form(TC_FORM *f, short planes, const short *info)
++{
++	short n[4], at[4][8], j;
++	memset(f, 0, sizeof *f);
++	if (planes == 15 || planes == 16)
++		f->bytes = 2;
++	else if (planes == 24 || planes == 32)
++		f->bytes = (short) (planes / 8);
++	else
++		return 0;
++	if (info == NULL || !from_info(info, f->bytes, n, at))
++		standard(planes, n, at);
++	f->intel = info != NULL && (info[14] & 0x80);
++	table(f->r, 5, n[0], at[0]);
++	table(f->g, 6, n[1], at[1]);
++	table(f->b, 5, n[2], at[2]);
++	for (j = 0; j < n[3]; j++)
++		f->fill |= 1UL << at[3][j];
++	for (j = 0; j < 3; j++)
++		f->bits[j] = n[j];
++#ifndef TC_NO_DEEP
++	if (f->bytes >= 3 && n[0] == 8 && n[1] == 8 && n[2] == 8) {
++		f->deep = 1;
++		table(f->r8, 8, 8, at[0]);
++		table(f->g8, 8, 8, at[1]);
++		table(f->b8, 8, 8, at[2]);
++	}
++#endif
++	/* the Falcon's 5-6-5 (red's top bit the pixel's: as NVDI has it,
++	   green's least bit sometimes the overlay's and not listed) */
++	f->same = f->bytes == 2 && n[0] == 5 && at[0][4] == 15 && at[0][0] == 11 && n[2] == 5 && at[2][0] == 0;
++	return 1;
++}
++
++/* the bits of v from the lowest, as places in info from at (n of them) */
++static short places(short *info, short at, uint32_t v)
++{
++	short p, n = 0;
++	for (p = 0; p < 32; p++)
++		if (v >> p & 1)
++			info[at + n++] = p;
++	return n;
++}
++
++int tc_seen(short *info, short planes, const uint8_t seen[3][4])
++{
++	static const short base[4] = { 16, 32, 48, 64 };
++	short bytes = planes <= 16 ? 2 : (short) (planes / 8), turned, c, k;
++	for (turned = 0; turned < 2; turned++) {
++		uint32_t v[3], all, run;
++		int ok = 1;
++		for (c = 0; c < 3; c++) {
++			v[c] = 0;
++			for (k = 0; k < bytes; k++)
++				v[c] |= (uint32_t) seen[c][turned ? bytes - 1 - k : k] << (8 * (bytes - 1 - k));
++		}
++		all = v[0] & v[1] & v[2];	/* (alpha: set in each) */
++		for (c = 0; c < 3 && ok; c++) {
++			uint32_t m = v[c] & ~all;
++			if (m == 0 || (m & v[(c + 1) % 3] & ~all) != 0)
++				ok = 0;		/* none, or shared with another */
++			else {
++				run = m;
++				while (!(run & 1))
++					run >>= 1;
++				if ((run & (run + 1)) != 0 || run > 255)
++					ok = 0;	/* not one run of 8 bits at most */
++			}
++		}
++		if (!ok)
++			continue;
++		for (k = 8; k < 128; k++)
++			info[k] = k >= 16 ? -1 : 0;
++		for (c = 0; c < 3; c++)
++			info[8 + c] = places(info, base[c], v[c] & ~all);
++		info[11] = places(info, base[3], all);
++		if (info[11] > 8)
++			continue;
++		info[14] = (short) (turned ? 0x80 : 0);
++		return 1;
++	}
++	return 0;
++}
++
++void tc_row(const TC_FORM *f, const uint16_t *src, uint8_t *dst, long n)
++{
++	long i;
++	if (f->same) {
++		if (!f->intel) {
++			memcpy(dst, src, (size_t) n * 2);
++		} else {
++			for (i = 0; i < n; i++) {
++				dst[2 * i] = (uint8_t) src[i];
++				dst[2 * i + 1] = (uint8_t) (src[i] >> 8);
++			}
++		}
++		return;
++	}
++	for (i = 0; i < n; i++) {
++		unsigned v = src[i];
++		uint32_t px = f->r[v >> 11] | f->g[v >> 5 & 63] | f->b[v & 31] | f->fill;
++		switch (f->bytes) {
++		case 2:
++			if (f->intel) {
++				dst[0] = (uint8_t) px;
++				dst[1] = (uint8_t) (px >> 8);
++			} else {
++				dst[0] = (uint8_t) (px >> 8);
++				dst[1] = (uint8_t) px;
++			}
++			dst += 2;
++			break;
++		case 3:
++			if (f->intel) {
++				dst[0] = (uint8_t) px;
++				dst[1] = (uint8_t) (px >> 8);
++				dst[2] = (uint8_t) (px >> 16);
++			} else {
++				dst[0] = (uint8_t) (px >> 16);
++				dst[1] = (uint8_t) (px >> 8);
++				dst[2] = (uint8_t) px;
++			}
++			dst += 3;
++			break;
++		default:
++			if (f->intel) {
++				dst[0] = (uint8_t) px;
++				dst[1] = (uint8_t) (px >> 8);
++				dst[2] = (uint8_t) (px >> 16);
++				dst[3] = (uint8_t) (px >> 24);
++			} else {
++				dst[0] = (uint8_t) (px >> 24);
++				dst[1] = (uint8_t) (px >> 16);
++				dst[2] = (uint8_t) (px >> 8);
++				dst[3] = (uint8_t) px;
++			}
++			dst += 4;
++			break;
++		}
++	}
++}
++
++#ifndef TC_NO_DEEP
++void tc_row32(const TC_FORM *f, const uint8_t *src, uint8_t *dst, long n)
++{
++	long i;
++	if (f->bytes == 4) {
++		for (i = 0; i < n; i++, src += 4, dst += 4) {
++			uint32_t px = f->r8[src[1]] | f->g8[src[2]] | f->b8[src[3]] | f->fill;
++			if (f->intel) {
++				dst[0] = (uint8_t) px;
++				dst[1] = (uint8_t) (px >> 8);
++				dst[2] = (uint8_t) (px >> 16);
++				dst[3] = (uint8_t) (px >> 24);
++			} else {
++				dst[0] = (uint8_t) (px >> 24);
++				dst[1] = (uint8_t) (px >> 16);
++				dst[2] = (uint8_t) (px >> 8);
++				dst[3] = (uint8_t) px;
++			}
++		}
++	} else {
++		for (i = 0; i < n; i++, src += 4, dst += 3) {
++			uint32_t px = f->r8[src[1]] | f->g8[src[2]] | f->b8[src[3]] | f->fill;
++			if (f->intel) {
++				dst[0] = (uint8_t) px;
++				dst[1] = (uint8_t) (px >> 8);
++				dst[2] = (uint8_t) (px >> 16);
++			} else {
++				dst[0] = (uint8_t) (px >> 16);
++				dst[1] = (uint8_t) (px >> 8);
++				dst[2] = (uint8_t) px;
++			}
++		}
++	}
++}
++#endif
++
++/* the lowest place a part's bits go (where it starts) */
++static short lowest(const uint32_t *t, short top)
++{
++	uint32_t m = t[top];
++	short p = 0;
++	while (m != 0 && !(m & 1)) {
++		m >>= 1;
++		p++;
++	}
++	return p;
++}
++
++const char *tc_name(const TC_FORM *f)
++{
++	static char s[128];
++	snprintf(s, sizeof s, "%d bits a pixel, red %d at %d, green %d at %d, blue %d at %d%s%s", f->bytes * 8,
++		 f->bits[0], lowest(f->r, 31), f->bits[1], lowest(f->g, 63), f->bits[2], lowest(f->b, 31),
++		 f->intel ? ", Intel order" : "", f->same ? " (5-6-5 as drawn)" :
++#ifndef TC_NO_DEEP
++		 f->deep ? " (drawn at 32 bits)" :
++#endif
++		 "");
++	return s;
++}
+diff --git a/common/ui/tcpix.h b/common/ui/tcpix.h
+new file mode 100644
+index 0000000..6b46b1e
+--- /dev/null
++++ b/common/ui/tcpix.h
+@@ -0,0 +1,57 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * tcpix.h - a true-colour screen's pixels: how many bytes, where each
++ * colour's bits go (vq_scrninfo's answer), and a picture's 5-6-5 rows
++ * (or, on a screen of 8 bits a colour, its 32-bit rows) made that form
++ * (EWeb's ui/screen.c, moved here from EWeb 1.39 for every program that
++ * draws on a card's screen; tests/tcpix)
++ */
++#ifndef TCPIX_H
++#define TCPIX_H
++
++/* TC_NO_DEEP: no 8-bit parts (r8, g8, b8, tc_row32), for a build that
++   never meets a card (EWeb's ST build, whose EW_ST still says so) */
++#if defined(EW_ST) && !defined(TC_NO_DEEP)
++#define TC_NO_DEEP
++#endif
++
++#include <stdint.h>
++
++typedef struct {
++	short bytes;		/* a pixel's: 2, 3 or 4 */
++	short intel;		/* its bytes the other way round */
++	short same;		/* the canvas's own 5-6-5 (bytes turned where intel): nothing to widen */
++	short bits[3];		/* red's, green's, blue's */
++	uint32_t r[32], g[64], b[32];	/* each 5-6-5 part's bits where the screen keeps them */
++	uint32_t fill;		/* bits set in every pixel (alpha) */
++#ifndef TC_NO_DEEP
++	short deep;		/* 8 bits each colour (24 or 32): the canvas drawn at 32 bits */
++	uint32_t r8[256], g8[256], b8[256];	/* each 8-bit part's bits where the screen keeps them */
++#endif
++} TC_FORM;
++
++/* the form of a screen of planes bits a pixel (15, 16, 24 or 32), from
++   vq_scrninfo's 272 words (NULL where the VDI hasn't it); 0: not one */
++int tc_form(TC_FORM *f, short planes, const short *info);
++
++/* vq_scrninfo's words 8..11, 14 and 16..79 (each colour's bits) made
++   from what the screen showed: pure red, green and blue drawn by the VDI
++   and read back (seen[c], a pixel's bytes as the screen keeps them),
++   taken in the bytes' order or the other way round, whichever gives
++   each colour one run of bits of its own; 0 if neither does */
++int tc_seen(short *info, short planes, const uint8_t seen[3][4]);
++
++/* n pixels of the canvas's (5-6-5) as the screen keeps them */
++void tc_row(const TC_FORM *f, const uint16_t *src, uint8_t *dst, long n);
++
++#ifndef TC_NO_DEEP
++/* n pixels of the canvas's at 32 bits (the bytes 0, red, green, blue)
++   as the screen keeps them */
++void tc_row32(const TC_FORM *f, const uint8_t *src, uint8_t *dst, long n);
++#endif
++
++/* "32 bits, red 16..23" and so on, for the log */
++const char *tc_name(const TC_FORM *f);
++
++#endif
+-- 
+2.43.0
+
