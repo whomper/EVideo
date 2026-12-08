@@ -134,12 +134,15 @@ play an MP4 itself, without the Gateway: H.264 pictures and AAC sound, decoded o
 - an MP4 file on the disk, with **File > Open...**;
 - an MP4 at an `http://` or `https://` address, with **File > Open URL...**, when Settings,
   Gateway, says **Play through: Direct**. The file is read in parts as it plays, so its server must
-  give parts (most do). An `https://` address takes `tls.ovl` and `cacert.pem` beside
-  `evideo.prg`, as the zip has them.
+  give parts (most do). An `https://` address takes `tls.ovl` (on a CT63 `tls060.ovl`) and
+  `cacert.pem` beside `evideo.prg`, as the zip has them.
 
-Direct needs a true-colour screen. The video plays at its own size; small ones (up to 256 x 144 or
-so) suit these machines best. Where the machine can't keep up, EVideo leaves pictures out and keeps
-to the sound. YouTube needs the Gateway.
+Direct plays in true colour, and in 256 colours (the Falcon's, or a graphics card's) in the
+family's 64 picture colours, dithered, held while EVideo's window is on top. The video plays at
+its own size; small ones (up to 256 x 144 or so) suit these machines best. Where the machine can't
+keep up, EVideo leaves pictures out and keeps to the sound. With **Write a log** on, `evideo.log`
+has a line for each second of a Direct video: the time its pictures, their colours and its sound
+took, and the pictures shown and left out. YouTube needs the Gateway.
 
 ## Keyboard
 
