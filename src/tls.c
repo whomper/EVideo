@@ -2121,3 +2121,20 @@ void tls_close(TLS *t)
 	memset(t, 0, sizeof(*t));
 	free(t);
 }
+
+/* the bytes come and not yet read by the program: the read-ahead's
+   (sock_read takes all the socket has, up to 16 KB, since 1.23: on a
+   station behind, the backlog is there, not in the stack) and the plain
+   text BearSSL holds decrypted. Neither the socket's nor a record half
+   come is counted: net_avail has the socket's. -1 without a connection */
+long tls_waiting(TLS *t)
+{
+	size_t len = 0;
+	long n;
+	if (!t)
+		return -1;
+	n = t->ahead ? t->alen : 0;
+	if (br_ssl_engine_current_state(&t->cc.eng) & BR_SSL_RECVAPP)
+		(void)br_ssl_engine_recvapp_buf(&t->cc.eng, &len);
+	return n + (long)len;
+}
