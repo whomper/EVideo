@@ -22,6 +22,7 @@
 #include "tos.h"
 #include "plat.h"
 #include "../src/polydsp.h"
+#include "../src/tls.h"
 #include "../dsp/ec_prog.h"
 #include "dsppoly.h"
 
@@ -34,7 +35,9 @@
 #define HTXM    (*(volatile unsigned char *)0xffffa206L)
 #define HTXL    (*(volatile unsigned char *)0xffffa207L)
 
-#define DSP_MIN 1024		/* smaller records: the 68030's (a reload costs ~11 ms) */
+#ifndef DSP_MIN
+#define DSP_MIN 1024
+#endif		/* smaller records: the 68030's (a reload costs ~11 ms) */
 
 long get_cookie(long id);
 void conn_log(const char *who, const char *dir, const char *text, long n);
@@ -266,7 +269,9 @@ int dsppoly_accel(const void *key, const void *iv, void *data, unsigned long len
 	if (reloaded && dsppoly_loads == 1)
 		conn_log("TLS", " -- ", trusted ? "ChaCha20-Poly1305 with the MAC on the DSP" :
 			 "the DSP failed its Poly1305 test: the 68030 does it", trusted ? 41 : 51);
-	if (ok)
+	if (ok) {
 		dsppoly_records++;
+		tls_dsp_jobs++;
+	}
 	return ok;
 }
