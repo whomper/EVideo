@@ -39,6 +39,8 @@ ap.add_argument("--no-sound", action="store_true")
 ap.add_argument("--ovl", default=os.path.join(ROOT, "binary", "vdec.ovl"), help="the vdec.ovl to try (a common patch's)")
 ap.add_argument("--https", action="store_true", help="from a web server here over TLS: a CA made for the run its "
                 "cacert.pem, tls.ovl and tls060.ovl beside the program (MACHINE CT63: a 68060 without _CF_)")
+ap.add_argument("--no-dsp", action="store_true", help="the machine without its DSP (Hatari's --dsp none): "
+                "TLS.OVL's handshake on the CPU alone (with --https on CT63: tls060.ovl's own loops)")
 ap.add_argument("--rate", type=int, default=400000, help="the serial bridge's bytes a second")
 ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":96"))
 a = ap.parse_args()
@@ -86,6 +88,8 @@ if not a.no_sound:
     r.m.sound = 48000   # (Hatari's sound on: off, the Falcon's DMA doesn't run, and the clock, the sound's, stands)
 if not a.file:
     r.extra += r.m.network(a.rate)
+if a.no_dsp:
+    r.extra += ["--dsp", "none"]    # (after the machine's own --dsp emu: Hatari takes the last)
 fifo = os.path.join(work, "cmd.fifo")
 r.extra += ["--cmd-fifo", fifo]
 r.put(os.path.join(ROOT, "binary", "evideo.prg"))
@@ -153,7 +157,7 @@ try:
     print(r.shot("ended"))
     l = log()
     for x in l.splitlines():
-        if "Direct" in x or "vdec" in x:
+        if "Direct" in x or "vdec" in x or "TLS.OVL" in x:
             print("  " + x.strip())
     shown = [l for l in lines() if "frames shown" in l]
     print("  " + (shown[-1] if shown else "no count"))
@@ -163,6 +167,12 @@ try:
         check(n >= a.secs * 2, "%d pictures shown of %d (%d passed over late)" % (n, a.secs * a.fps, late))
     if not a.no_sound:
         check("sound" in l and " Hz" in l, "the sound opened")
+    if a.https:
+        m = re.search(r"TLS\.OVL \S+ loaded from (\S+?),", l)
+        want = "tlsfb.ovl" if a.machine.startswith("FireBee") else \
+            "tls060.ovl" if a.machine.startswith("CT63") else "tls.ovl"
+        check(m and m.group(1).lower() == want, "the log names the TLS overlay loaded: %s (%s wanted)" %
+              (m.group(1) if m else "none", want))
 finally:
     r.stop()
     srv.shutdown()
