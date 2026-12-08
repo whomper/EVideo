@@ -1,41 +1,22 @@
-From e2f15e1dc56d67752bed072edfc07adcd9ffdac8 Mon Sep 17 00:00:00 2001
-From: AERA | Erez Yaary <yaary@me.com>
-Date: Tue, 8 Dec 2026 07:39:43 +0000
-Subject: [PATCH] ui/tcpix.c: a true-colour screen's pixels, moved from EWeb
- 1.39 for the family
+ui/tcpix.c: a true-colour screen's pixels, moved from EWeb 1.39 for the family
+(against AERA-Atari's common branch 9ab7698; apply in an app's tree with patch -p1, or in the common branch with -p2)
 
 EWeb's ui/tcpix.c and tcpix.h, and its tests/screen/tctest.c as
 tests/tcpix, moved here so that every program drawing on a card's screen
-(EVideo's Direct first: the CT63's, the FireBee's and the V4SA's chunky
-modes) takes the same reading of vq_scrninfo: its bits taken as sorted,
-15, 16, 24 and 32 bits, EdDI's bit 7 for the bytes the other way round,
-and each row made the screen's form as it is copied.
+(EVideo's Direct first) takes the same reading of vq_scrninfo: its bits
+taken as sorted, 15, 16, 24 and 32 bits, EdDI's bit 7 for the bytes the
+other way round, and each row made the screen's form as it is copied.
 
 Its code is EWeb's as it was. EW_ST, EWeb's ST build's switch, still
 leaves out the 8-bit parts; TC_NO_DEEP is the family's name for it, set
-by EW_ST. Built for the 68000 at -O2, with and without EW_ST, its code
+by EW_ST. Built for the 68000 at -O2, with and without EW_ST, its .text
 is EWeb's 1.39 byte for byte.
 
 tests/tcpix: make test (ASan and UBSan): 99 checks, 0 failed.
 
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SZeNoDgEdiAAvsfsmMXqtX
----
- common/tests/tcpix/Makefile     |  14 ++
- common/tests/tcpix/test_tcpix.c | 249 ++++++++++++++++++++++++++++
- common/ui/tcpix.c               | 283 ++++++++++++++++++++++++++++++++
- common/ui/tcpix.h               |  57 +++++++
- 4 files changed, 603 insertions(+)
- create mode 100644 common/tests/tcpix/Makefile
- create mode 100644 common/tests/tcpix/test_tcpix.c
- create mode 100644 common/ui/tcpix.c
- create mode 100644 common/ui/tcpix.h
-
-diff --git a/common/tests/tcpix/Makefile b/common/tests/tcpix/Makefile
-new file mode 100644
-index 0000000..37532d6
---- /dev/null
-+++ b/common/tests/tcpix/Makefile
+diff -ruN a/common/tests/tcpix/Makefile b/common/tests/tcpix/Makefile
+--- a/common/tests/tcpix/Makefile	1970-01-01 00:00:00.000000000 +0000
++++ b/common/tests/tcpix/Makefile	2026-12-08 07:40:32.616497065 +0000
 @@ -0,0 +1,14 @@
 +# SPDX-License-Identifier: GPL-2.0-or-later
 +# Copyright (C) 2026 AERA | Erez Yaary
@@ -51,11 +32,9 @@ index 0000000..37532d6
 +clean:
 +	rm -rf $(B)
 +.PHONY: test clean
-diff --git a/common/tests/tcpix/test_tcpix.c b/common/tests/tcpix/test_tcpix.c
-new file mode 100644
-index 0000000..06611b9
---- /dev/null
-+++ b/common/tests/tcpix/test_tcpix.c
+diff -ruN a/common/tests/tcpix/test_tcpix.c b/common/tests/tcpix/test_tcpix.c
+--- a/common/tests/tcpix/test_tcpix.c	1970-01-01 00:00:00.000000000 +0000
++++ b/common/tests/tcpix/test_tcpix.c	2026-12-08 07:40:32.616513690 +0000
 @@ -0,0 +1,249 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later
 + * Copyright (C) 2026 AERA | Erez Yaary */
@@ -306,11 +285,9 @@ index 0000000..06611b9
 +	printf("tctest: %d checks, %d failed\n", checks, fails);
 +	return fails != 0;
 +}
-diff --git a/common/ui/tcpix.c b/common/ui/tcpix.c
-new file mode 100644
-index 0000000..6153fd7
---- /dev/null
-+++ b/common/ui/tcpix.c
+diff -ruN a/common/ui/tcpix.c b/common/ui/tcpix.c
+--- a/common/ui/tcpix.c	1970-01-01 00:00:00.000000000 +0000
++++ b/common/ui/tcpix.c	2026-12-08 07:40:32.614967986 +0000
 @@ -0,0 +1,283 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later
 + * Copyright (C) 2026 AERA | Erez Yaary */
@@ -595,11 +572,9 @@ index 0000000..6153fd7
 +		 "");
 +	return s;
 +}
-diff --git a/common/ui/tcpix.h b/common/ui/tcpix.h
-new file mode 100644
-index 0000000..6b46b1e
---- /dev/null
-+++ b/common/ui/tcpix.h
+diff -ruN a/common/ui/tcpix.h b/common/ui/tcpix.h
+--- a/common/ui/tcpix.h	1970-01-01 00:00:00.000000000 +0000
++++ b/common/ui/tcpix.h	2026-12-08 07:40:32.614988995 +0000
 @@ -0,0 +1,57 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later
 + * Copyright (C) 2026 AERA | Erez Yaary */
@@ -658,6 +633,3 @@ index 0000000..6b46b1e
 +const char *tc_name(const TC_FORM *f);
 +
 +#endif
--- 
-2.43.0
-
