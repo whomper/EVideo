@@ -1,0 +1,390 @@
+From 4c1d6848d7a11af93cb60ae151238a1b2c54f662 Mon Sep 17 00:00:00 2001
+From: AERA | Erez Yaary <yaary@me.com>
+Date: Tue, 8 Dec 2026 12:35:54 +0000
+Subject: [PATCH] vdecovl: get_cabac in inline assembly on m68k
+ (third_party/ffmpeg's patch 0002)
+
+The decoder's first assembly (EVideo's Direct), where the profile put the
+most: CABAC's get_cabac, 11.9% of the overlay's instructions alone and
+inlined into a quarter of them. libavcodec/m68k/cabac.h gives FFmpeg's
+get_cabac_inline for the 68020 and better and the ColdFire (mvz.b), as
+x86's and arm's do: the C's sums, low and range kept in registers from
+the first sum to the last, each table through a register of its own (the
+68060 takes a 32-bit displacement in an index's full form slowly);
+cabac_functions.h includes it on m68k and inlines get_cabac there, its
+call gone. VDEC_NO_CABAC_ASM leaves it out. patches/0002 carries it
+against FFmpeg's tag; README.md's table says why.
+
+The profile (QEMU's blocks mapped to vdec.elf's symbols through
+test_ovl's load address; 2 s of a 256x144 H.264 Main, CABAC, 25 fps clip
+with its AAC-LC stereo), the overlay's instructions:
+
+| part                | m68060 before | after  | cfv4e before | after  |
+|---------------------|---------------|--------|--------------|--------|
+| the whole overlay   | 150.4 M       | 146.6 M| 155.7 M      | 151.3 M|
+| CABAC               | 37.9 (25.2%)  | 34.1   | 40.5 (26.0%) | 36.4   |
+| deblocking          | 30.8 (20.5%)  |        | 30.3 (19.5%) |        |
+| motion compensation | 27.3 (18.2%)  |        | 25.0 (16.1%) |        |
+| AAC                 | 11.8 (7.9%)   |        | 14.0 (9.0%)  |        |
+| IDCT                | 6.0 (4.0%)    |        | 5.3 (3.4%)   |        |
+
+(The instructions only: the call's movem of 8 registers each way and the
+loads and stores of low and range through memory, which this takes out,
+cost a 68060 more cycles than their count.) Next by the table: the luma
+deblocking filters, then the chroma MC and qpel lowpass.
+
+tests/vdec: all passed (the host's pictures byte for byte on qemu's
+68060, 68040 and ColdFire, a seek, the cut clip); no060.py: 203 objects,
+nothing a 68060 traps; no warning. SUMS from this commit.
+---
+ third_party/ffmpeg/README.md                  |   1 +
+ .../ffmpeg/libavcodec/cabac_functions.h       |   9 +
+ third_party/ffmpeg/libavcodec/m68k/cabac.h    | 117 +++++++++++++
+ .../ffmpeg/patches/0002-m68k-get-cabac.patch  | 164 ++++++++++++++++++
+ vdecovl/SUMS                                  |   4 +-
+ 5 files changed, 293 insertions(+), 2 deletions(-)
+ create mode 100644 third_party/ffmpeg/libavcodec/m68k/cabac.h
+ create mode 100644 third_party/ffmpeg/patches/0002-m68k-get-cabac.patch
+
+diff --git a/common/third_party/ffmpeg/README.md b/common/third_party/ffmpeg/README.md
+index 45cafad..dadf558 100644
+--- a/common/third_party/ffmpeg/README.md
++++ b/common/third_party/ffmpeg/README.md
+@@ -45,3 +45,4 @@ sent upstream.
+ | Patch | Why |
+ |---|---|
+ | `0001-tx-tables-up-to-2048.patch` | Memory: `libavutil/tx_template.c` keeps a table for every power of two up to 2^21 points, 17 MB of BSS for the Atari. Its tables and split-radix codelets are cut to 2048: AAC's decoder sets up its transforms when it opens (96 to 1024 points, its LTP's 1024, SBR's 64 and 32), whatever the stream; a larger power of two is still made, by FFmpeg's slower kinds of transform with no table of its own, and right, as `tests/vdec` checks. VDEC.OVL's BSS 17 MB -> 386 KB. |
++| `0002-m68k-get-cabac.patch` | Speed: CABAC's `get_cabac_inline` for the 68020 and better and the ColdFire in GCC's inline assembly (`libavcodec/m68k/cabac.h`, included by `cabac_functions.h` on m68k as x86's and arm's are), `get_cabac` inlined on m68k: low and range kept in registers, each table through a register of its own. The same bits as the C (`tests/vdec`: the host's pictures on the 68060, 68040 and ColdFire). Under QEMU, 2 s of a 256x144 clip: CABAC 37.9 M -> 34.1 M instructions on a 68060, 40.5 M -> 36.4 M on the ColdFire. `VDEC_NO_CABAC_ASM` leaves it out. |
+diff --git a/common/third_party/ffmpeg/libavcodec/cabac_functions.h b/common/third_party/ffmpeg/libavcodec/cabac_functions.h
+index c3f08d3..d08868e 100644
+--- a/common/third_party/ffmpeg/libavcodec/cabac_functions.h
++++ b/common/third_party/ffmpeg/libavcodec/cabac_functions.h
+@@ -54,6 +54,9 @@
+ #if ARCH_LOONGARCH64
+ #   include "loongarch/cabac.h"
+ #endif
++#if defined(__m68k__) && !defined(VDEC_NO_CABAC_ASM)
++#   include "m68k/cabac.h"
++#endif
+ 
+ static const uint8_t * const ff_h264_norm_shift = ff_h264_cabac_tables + H264_NORM_SHIFT_OFFSET;
+ static const uint8_t * const ff_h264_lps_range = ff_h264_cabac_tables + H264_LPS_RANGE_OFFSET;
+@@ -141,7 +144,13 @@ static int av_noinline av_unused get_cabac_noinline(CABACContext *c, uint8_t * c
+     return get_cabac_inline(c,state);
+ }
+ 
++#if defined(__m68k__) && !defined(VDEC_NO_CABAC_ASM)
++/* (m68k/cabac.h's: each call of get_cabac its sums in place, the tables'
++   registers and low and range kept where the loop keeps them) */
++static av_always_inline av_unused int get_cabac(CABACContext *c, uint8_t * const state){
++#else
+ static int av_unused get_cabac(CABACContext *c, uint8_t * const state){
++#endif
+     return get_cabac_inline(c,state);
+ }
+ 
+diff --git a/common/third_party/ffmpeg/libavcodec/m68k/cabac.h b/common/third_party/ffmpeg/libavcodec/m68k/cabac.h
+new file mode 100644
+index 0000000..9ea8a7b
+--- /dev/null
++++ b/common/third_party/ffmpeg/libavcodec/m68k/cabac.h
+@@ -0,0 +1,117 @@
++/*
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary
++ *
++ * CABAC's get_cabac_inline for the 68020 and better (the CT63's 68060, the
++ * V4SA's 68080, a 68040) and the ColdFire (the FireBee: mvz.b): the C's
++ * sums (cabac_functions.h) in GCC's inline assembly, low and range kept in
++ * registers from the first sum to the last and stored once, each table
++ * through a register of its own (the 68060 takes a 32-bit displacement in
++ * an index's full form slowly). The same bits and states as the C:
++ * common/tests/vdec compares the pictures with the host's, byte for byte.
++ *
++ * This file is part of FFmpeg as the AERA family builds it
++ * (common/third_party/ffmpeg, patches/0002-m68k-get-cabac.patch).
++ *
++ * FFmpeg is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * FFmpeg is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with FFmpeg; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
++ */
++
++#ifndef AVCODEC_M68K_CABAC_H
++#define AVCODEC_M68K_CABAC_H
++
++#include "libavcodec/cabac.h"
++#include "config.h"
++
++#if HAVE_INLINE_ASM && CABAC_BITS == 16
++
++#ifdef __mcoldfire__
++#define M68K_ZB(src, dst) "mvz.b " src ", " dst "\n\t"
++#else
++#define M68K_ZB(src, dst) "moveq #0, " dst "\n\t" "move.b " src ", " dst "\n\t"
++#endif
++
++/* refill2 as cabac_functions.h has it (without HAVE_FAST_CLZ), for the
++   rare turn when low's 16 bits below are spent */
++static av_noinline av_unused void refill2_m68k(CABACContext *c)
++{
++    int i;
++    unsigned x;
++    x = c->low ^ (c->low - 1);
++    i = 7 - ff_h264_cabac_tables[H264_NORM_SHIFT_OFFSET + (x >> (CABAC_BITS - 1))];
++    x = -CABAC_MASK;
++    x += (c->bytestream[0] << 9) + (c->bytestream[1] << 1);
++    c->low += x << i;
++#if !UNCHECKED_BITSTREAM_READER
++    if (c->bytestream < c->bytestream_end)
++#endif
++        c->bytestream += CABAC_BITS / 8;
++}
++
++#define get_cabac_inline get_cabac_inline_m68k
++static av_always_inline int get_cabac_inline_m68k(CABACContext *c, uint8_t *const state)
++{
++    int low = c->low, range = c->range;
++    int s, lps, t, m, bit;
++    const uint8_t *norm = ff_h264_cabac_tables + H264_NORM_SHIFT_OFFSET;
++    const uint8_t *lpst = ff_h264_cabac_tables + H264_LPS_RANGE_OFFSET;
++    const uint8_t *mlps = ff_h264_cabac_tables + H264_MLPS_STATE_OFFSET + 128;
++    __asm__ (
++        /* RangeLPS = lps_range[2 * (range & 0xC0) + s] */
++        M68K_ZB("(%[st])", "%[s]")
++        "move.l  %[range], %[t]\n\t"
++        "andi.l  #0xC0, %[t]\n\t"
++        "add.l   %[t], %[t]\n\t"
++        "add.l   %[s], %[t]\n\t"
++        M68K_ZB("(%[lpst],%[t].l)", "%[lps]")
++        /* range -= RangeLPS; m = ((range << 17) - low) >> 31 */
++        "sub.l   %[lps], %[range]\n\t"
++        "move.l  %[range], %[t]\n\t"
++        "swap    %[t]\n\t"
++        "clr.w   %[t]\n\t"
++        "add.l   %[t], %[t]\n\t"
++        "move.l  %[t], %[m]\n\t"
++        "sub.l   %[low], %[m]\n\t"
++        "add.l   %[m], %[m]\n\t"
++        "subx.l  %[m], %[m]\n\t"
++        /* low -= (range << 17) & m; range += (RangeLPS - range) & m */
++        "and.l   %[m], %[t]\n\t"
++        "sub.l   %[t], %[low]\n\t"
++        "sub.l   %[range], %[lps]\n\t"
++        "and.l   %[m], %[lps]\n\t"
++        "add.l   %[lps], %[range]\n\t"
++        /* s ^= m; *state = (mlps_state + 128)[s]; bit = s & 1 */
++        "eor.l   %[m], %[s]\n\t"
++        "move.b  (%[mlps],%[s].l), %[t]\n\t"
++        "move.b  %[t], (%[st])\n\t"
++        "moveq   #1, %[bit]\n\t"
++        "and.l   %[s], %[bit]\n\t"
++        /* the norm's shift of range, and of low */
++        M68K_ZB("(%[norm],%[range].l)", "%[t]")
++        "lsl.l   %[t], %[range]\n\t"
++        "lsl.l   %[t], %[low]\n\t"
++        : [low] "+d" (low), [range] "+d" (range), [s] "=&d" (s), [lps] "=&d" (lps),
++          [t] "=&d" (t), [m] "=&d" (m), [bit] "=&d" (bit), [stv] "+m" (*state)
++        : [st] "a" (state), [lpst] "a" (lpst), [mlps] "a" (mlps), [norm] "a" (norm)
++        : "cc");
++    c->low = low;
++    c->range = range;
++    if (!(low & CABAC_MASK))
++        refill2_m68k(c);
++    return bit;
++}
++
++#endif /* HAVE_INLINE_ASM && CABAC_BITS == 16 */
++
++#endif /* AVCODEC_M68K_CABAC_H */
+diff --git a/common/third_party/ffmpeg/patches/0002-m68k-get-cabac.patch b/common/third_party/ffmpeg/patches/0002-m68k-get-cabac.patch
+new file mode 100644
+index 0000000..4b7661a
+--- /dev/null
++++ b/common/third_party/ffmpeg/patches/0002-m68k-get-cabac.patch
+@@ -0,0 +1,164 @@
++From: AERA | Erez Yaary <yaary@me.com>
++Subject: [PATCH] m68k: get_cabac in GCC's inline assembly, inlined (VDEC.OVL)
++
++CABAC's get_cabac_inline for the 68020 and better and the ColdFire
++(libavcodec/m68k/cabac.h, as x86, arm and the others have theirs): the
++C's sums, low and range in registers from the first to the last, each
++table through a register of its own (the 68060 takes a 32-bit
++displacement in an index's full form slowly); get_cabac itself inlined
++on m68k, its call gone. The same bits and states as the C. Under QEMU,
++2 s of a 256x144 CABAC clip with its AAC: CABAC's instructions 37.9 M ->
++34.1 M on a 68060, 40.5 M -> 36.4 M on the ColdFire. VDEC_NO_CABAC_ASM
++leaves it out.
++---
++diff --git a/libavcodec/cabac_functions.h b/libavcodec/cabac_functions.h
++index c3f08d3..d08868e 100644
++--- a/libavcodec/cabac_functions.h
+++++ b/libavcodec/cabac_functions.h
++@@ -54,6 +54,9 @@
++ #if ARCH_LOONGARCH64
++ #   include "loongarch/cabac.h"
++ #endif
+++#if defined(__m68k__) && !defined(VDEC_NO_CABAC_ASM)
+++#   include "m68k/cabac.h"
+++#endif
++ 
++ static const uint8_t * const ff_h264_norm_shift = ff_h264_cabac_tables + H264_NORM_SHIFT_OFFSET;
++ static const uint8_t * const ff_h264_lps_range = ff_h264_cabac_tables + H264_LPS_RANGE_OFFSET;
++@@ -141,7 +144,13 @@ static int av_noinline av_unused get_cabac_noinline(CABACContext *c, uint8_t * c
++     return get_cabac_inline(c,state);
++ }
++ 
+++#if defined(__m68k__) && !defined(VDEC_NO_CABAC_ASM)
+++/* (m68k/cabac.h's: each call of get_cabac its sums in place, the tables'
+++   registers and low and range kept where the loop keeps them) */
+++static av_always_inline av_unused int get_cabac(CABACContext *c, uint8_t * const state){
+++#else
++ static int av_unused get_cabac(CABACContext *c, uint8_t * const state){
+++#endif
++     return get_cabac_inline(c,state);
++ }
++ 
++diff --git a/libavcodec/m68k/cabac.h b/libavcodec/m68k/cabac.h
++new file mode 100644
++index 0000000..9ea8a7b
++--- /dev/null
+++++ b/libavcodec/m68k/cabac.h
++@@ -0,0 +1,117 @@
+++/*
+++ * SPDX-License-Identifier: LGPL-2.1-or-later
+++ * Copyright (C) 2026 AERA | Erez Yaary
+++ *
+++ * CABAC's get_cabac_inline for the 68020 and better (the CT63's 68060, the
+++ * V4SA's 68080, a 68040) and the ColdFire (the FireBee: mvz.b): the C's
+++ * sums (cabac_functions.h) in GCC's inline assembly, low and range kept in
+++ * registers from the first sum to the last and stored once, each table
+++ * through a register of its own (the 68060 takes a 32-bit displacement in
+++ * an index's full form slowly). The same bits and states as the C:
+++ * common/tests/vdec compares the pictures with the host's, byte for byte.
+++ *
+++ * This file is part of FFmpeg as the AERA family builds it
+++ * (common/third_party/ffmpeg, patches/0002-m68k-get-cabac.patch).
+++ *
+++ * FFmpeg is free software; you can redistribute it and/or
+++ * modify it under the terms of the GNU Lesser General Public
+++ * License as published by the Free Software Foundation; either
+++ * version 2.1 of the License, or (at your option) any later version.
+++ *
+++ * FFmpeg is distributed in the hope that it will be useful,
+++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+++ * Lesser General Public License for more details.
+++ *
+++ * You should have received a copy of the GNU Lesser General Public
+++ * License along with FFmpeg; if not, write to the Free Software
+++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
+++ */
+++
+++#ifndef AVCODEC_M68K_CABAC_H
+++#define AVCODEC_M68K_CABAC_H
+++
+++#include "libavcodec/cabac.h"
+++#include "config.h"
+++
+++#if HAVE_INLINE_ASM && CABAC_BITS == 16
+++
+++#ifdef __mcoldfire__
+++#define M68K_ZB(src, dst) "mvz.b " src ", " dst "\n\t"
+++#else
+++#define M68K_ZB(src, dst) "moveq #0, " dst "\n\t" "move.b " src ", " dst "\n\t"
+++#endif
+++
+++/* refill2 as cabac_functions.h has it (without HAVE_FAST_CLZ), for the
+++   rare turn when low's 16 bits below are spent */
+++static av_noinline av_unused void refill2_m68k(CABACContext *c)
+++{
+++    int i;
+++    unsigned x;
+++    x = c->low ^ (c->low - 1);
+++    i = 7 - ff_h264_cabac_tables[H264_NORM_SHIFT_OFFSET + (x >> (CABAC_BITS - 1))];
+++    x = -CABAC_MASK;
+++    x += (c->bytestream[0] << 9) + (c->bytestream[1] << 1);
+++    c->low += x << i;
+++#if !UNCHECKED_BITSTREAM_READER
+++    if (c->bytestream < c->bytestream_end)
+++#endif
+++        c->bytestream += CABAC_BITS / 8;
+++}
+++
+++#define get_cabac_inline get_cabac_inline_m68k
+++static av_always_inline int get_cabac_inline_m68k(CABACContext *c, uint8_t *const state)
+++{
+++    int low = c->low, range = c->range;
+++    int s, lps, t, m, bit;
+++    const uint8_t *norm = ff_h264_cabac_tables + H264_NORM_SHIFT_OFFSET;
+++    const uint8_t *lpst = ff_h264_cabac_tables + H264_LPS_RANGE_OFFSET;
+++    const uint8_t *mlps = ff_h264_cabac_tables + H264_MLPS_STATE_OFFSET + 128;
+++    __asm__ (
+++        /* RangeLPS = lps_range[2 * (range & 0xC0) + s] */
+++        M68K_ZB("(%[st])", "%[s]")
+++        "move.l  %[range], %[t]\n\t"
+++        "andi.l  #0xC0, %[t]\n\t"
+++        "add.l   %[t], %[t]\n\t"
+++        "add.l   %[s], %[t]\n\t"
+++        M68K_ZB("(%[lpst],%[t].l)", "%[lps]")
+++        /* range -= RangeLPS; m = ((range << 17) - low) >> 31 */
+++        "sub.l   %[lps], %[range]\n\t"
+++        "move.l  %[range], %[t]\n\t"
+++        "swap    %[t]\n\t"
+++        "clr.w   %[t]\n\t"
+++        "add.l   %[t], %[t]\n\t"
+++        "move.l  %[t], %[m]\n\t"
+++        "sub.l   %[low], %[m]\n\t"
+++        "add.l   %[m], %[m]\n\t"
+++        "subx.l  %[m], %[m]\n\t"
+++        /* low -= (range << 17) & m; range += (RangeLPS - range) & m */
+++        "and.l   %[m], %[t]\n\t"
+++        "sub.l   %[t], %[low]\n\t"
+++        "sub.l   %[range], %[lps]\n\t"
+++        "and.l   %[m], %[lps]\n\t"
+++        "add.l   %[lps], %[range]\n\t"
+++        /* s ^= m; *state = (mlps_state + 128)[s]; bit = s & 1 */
+++        "eor.l   %[m], %[s]\n\t"
+++        "move.b  (%[mlps],%[s].l), %[t]\n\t"
+++        "move.b  %[t], (%[st])\n\t"
+++        "moveq   #1, %[bit]\n\t"
+++        "and.l   %[s], %[bit]\n\t"
+++        /* the norm's shift of range, and of low */
+++        M68K_ZB("(%[norm],%[range].l)", "%[t]")
+++        "lsl.l   %[t], %[range]\n\t"
+++        "lsl.l   %[t], %[low]\n\t"
+++        : [low] "+d" (low), [range] "+d" (range), [s] "=&d" (s), [lps] "=&d" (lps),
+++          [t] "=&d" (t), [m] "=&d" (m), [bit] "=&d" (bit), [stv] "+m" (*state)
+++        : [st] "a" (state), [lpst] "a" (lpst), [mlps] "a" (mlps), [norm] "a" (norm)
+++        : "cc");
+++    c->low = low;
+++    c->range = range;
+++    if (!(low & CABAC_MASK))
+++        refill2_m68k(c);
+++    return bit;
+++}
+++
+++#endif /* HAVE_INLINE_ASM && CABAC_BITS == 16 */
+++
+++#endif /* AVCODEC_M68K_CABAC_H */
+diff --git a/common/vdecovl/SUMS b/common/vdecovl/SUMS
+index 1a2527c..8a97c29 100644
+--- a/common/vdecovl/SUMS
++++ b/common/vdecovl/SUMS
+@@ -1,2 +1,2 @@
+-d8cff4bd4f8b77e63bf306fa23f294c25c417419433002779f18b210633db08d  vdec.ovl
+-66a2abe736ef81d398b53f886dc9245146c7b8a6e1e6fc6b4a1012f27041b4e6  vdecfb.ovl
++d7f5e0b1ffd9efe33e8bf16192387ad2ade3e39c9b2a72d835d28faa6871c7f6  vdec.ovl
++80ae18ea74824089c451f0e297a53e56ae243c3541b243de6c747969d96df10e  vdecfb.ovl
+-- 
+2.43.0
+
