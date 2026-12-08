@@ -59,11 +59,18 @@ def rect(line):
     return tuple(int(v) for v in m.groups()) if m else None
 
 
-# Settings is centred: where it opens is known from its line; its title bar is the 19 pixels above
-# its tree (XaAES's window). Moved straight down by DY, it uncovers its top DY rows
-DY = 240
-rc = xa("until EVIDEO ready;move 1270 950;wait 3;shot;ctrl ,;until EVIDEO settings;wait 3;shot;"
-        "drag 640 366 640 %d;wait 8;shot" % (366 + DY))
+# Settings is centred: where it opens is its line's, learnt by a first boot (its place moves with the
+# machine's screen and the dialog's height: a drag from a place fixed for one of them took the tree, not
+# the title, and moved nothing, 8 Dec 2026); its title bar is the 19 pixels above its tree (XaAES's
+# window). Moved straight down by DY, as far as the screen lets it, it uncovers its top DY rows
+SCREEN_H = {"tt": 960, "falcon": 480, "ct60": 480}[a.machine]
+SCREEN_W = {"tt": 1280, "falcon": 640, "ct60": 640}[a.machine]
+xa("until EVIDEO ready;ctrl ,;until EVIDEO settings;wait 3")
+first = rect("EVIDEO settings")
+tx, ty = (first[0] + first[2] // 2, first[1] - 10) if first else (SCREEN_W // 2, SCREEN_H // 2)
+DY = min(240, SCREEN_H - (first[1] + first[3]) - 8) if first else 240
+rc = xa("until EVIDEO ready;move %d %d;wait 3;shot;ctrl ,;until EVIDEO settings;wait 3;shot;"
+        "drag %d %d %d %d;wait 8;shot" % (SCREEN_W - 10, SCREEN_H - 10, tx, ty, tx, ty + DY))
 win, dlg = rect("EVIDEO work"), rect("EVIDEO settings")
 check(rc == 0 and win and dlg, "EVideo started and Settings opened (%s, %s)" % (win, dlg))
 shots = sorted(os.listdir(os.path.join(run, "shots"))) if os.path.isdir(os.path.join(run, "shots")) else []
@@ -75,7 +82,9 @@ if not failed:
     # the part of the main window's work area (EVideo's to draw; the frame is the AES's) that Settings
     # covered (its title bar and tree) and no longer does
     x0, x1 = max(wx, dx), min(wx + ww, dx + dw)
-    y0, y1 = max(wy, dy - 19), min(wy + wh, dy - 19 + DY, dy + dh)
+    # (less XaAES's frame above the moved window's title, 6 rows: on a 480-row screen it moves 111, and
+    # its frame lay in the box's last rows, 8 Dec 2026)
+    y0, y1 = max(wy, dy - 19), min(wy + wh, dy - 19 + DY - 6, dy + dh)
     check(x1 > x0 and y1 > y0, "Settings covered part of the main window (%d,%d to %d,%d)" % (x0, y0, x1, y1))
     if x1 > x0 and y1 > y0:
         box = (x0, y0, x1, y1)
