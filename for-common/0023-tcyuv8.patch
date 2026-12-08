@@ -1,0 +1,377 @@
+From 3a40427ace8d6b5a6ac1273baca10cdd861f0fd3 Mon Sep 17 00:00:00 2001
+From: AERA | Erez Yaary <yaary@me.com>
+Date: Tue, 8 Dec 2026 12:03:07 +0000
+Subject: [PATCH] ui/tcyuv8.c: a video's pictures in the family's 64 picture
+ pens
+
+For a 256-colour screen (EVideo's Direct on f6 and c8, decided 8 Dec
+2026): YUV 4:2:0 through tcyuv's BT.601 sums (tc_yuv_sums, split out of
+tc_yuv_init, which calls it: tcyuv's tables and bytes as they were), each
+colour dithered by the family's ordered 4x4 to one of 4 levels, the pen
+the cube's colour of the three, 192 to 255: pen 255 black (TOS's VDI shows
+hardware register 255 as its pen 1, which can't be set: DESIGN.md 3.5),
+192 white. tc8_rgb is the cube in one table, for picpens_take(vdi, 64,
+tc8_rgb) and the Gateway's route alike. tc8_row makes a row of pens (a
+card's packed c8 as it is); tc8_planes makes them a Falcon's 8
+interleaved planes (f6).
+
+tests/tcyuv8: the table (64 colours each another, of 4 levels; pen 255
+black, 192 white); random rows' pens 192 to 255, each colour within a
+level of BT.601 in doubles; 60 flat colours' 4x4 means within half a
+level; black, white and grey; tc8_planes read back as the pens; the
+68000's and the ColdFire's builds with no warning. 9 checks, 0 failed.
+tests/tcyuv as before (35; tcyuv_s 21 on each of the four QEMU builds).
+The assembly comes as a patch of its own.
+---
+ tests/tcyuv8/Makefile      |  22 ++++++
+ tests/tcyuv8/test_tcyuv8.c | 141 +++++++++++++++++++++++++++++++++++++
+ ui/tcyuv.c                 |  14 ++--
+ ui/tcyuv.h                 |   2 +
+ ui/tcyuv8.c                |  60 ++++++++++++++++
+ ui/tcyuv8.h                |  44 ++++++++++++
+ 6 files changed, 279 insertions(+), 4 deletions(-)
+ create mode 100644 tests/tcyuv8/Makefile
+ create mode 100644 tests/tcyuv8/test_tcyuv8.c
+ create mode 100644 ui/tcyuv8.c
+ create mode 100644 ui/tcyuv8.h
+
+diff --git a/common/tests/tcyuv8/Makefile b/common/tests/tcyuv8/Makefile
+new file mode 100644
+index 0000000..9bb4268
+--- /dev/null
++++ b/common/tests/tcyuv8/Makefile
+@@ -0,0 +1,22 @@
++# SPDX-License-Identifier: GPL-2.0-or-later
++# Copyright (C) 2026 AERA | Erez Yaary
++# ui/tcyuv8.c: YUV 4:2:0 made the family's 64 picture pens, against BT.601
++# (ASan and UBSan), and the file built for the 68000 and the ColdFire with
++# no warning: make test
++CFLAGS := -O1 -g -std=gnu99 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I../../ui
++CROSS  ?= m68k-linux-gnu-
++GCCINC := $(shell $(CROSS)gcc -print-file-name=include 2>/dev/null)
++M68K   := -O2 -ffreestanding -fno-builtin -nostdinc -isystem $(GCCINC) -I../../atari/include -I../../ui -Wall -Wextra -Werror
++B      := build
++SRC    := test_tcyuv8.c ../../ui/tcyuv8.c ../../ui/tcyuv.c ../../ui/tcpix.c
++
++$(B)/test_tcyuv8: $(SRC) ../../ui/tcyuv8.h ../../ui/tcyuv.h
++	@mkdir -p $(B)
++	cc $(CFLAGS) -o $@ $(SRC)
++$(B)/m68k: ../../ui/tcyuv8.c ../../ui/tcyuv8.h
++	@mkdir -p $(B)
++	$(CROSS)gcc -m68000 $(M68K) -c ../../ui/tcyuv8.c -o $(B)/tcyuv8_68000.o
++	$(CROSS)gcc -mcpu=5475 $(M68K) -c ../../ui/tcyuv8.c -o $(B)/tcyuv8cf.o
++	touch $@
++test: $(B)/test_tcyuv8 $(B)/m68k
++	./$(B)/test_tcyuv8
+diff --git a/common/tests/tcyuv8/test_tcyuv8.c b/common/tests/tcyuv8/test_tcyuv8.c
+new file mode 100644
+index 0000000..e983c20
+--- /dev/null
++++ b/common/tests/tcyuv8/test_tcyuv8.c
+@@ -0,0 +1,141 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * test_tcyuv8.c - ui/tcyuv8.c: the cube's table (pen 255 black, 192
++ * white, 64 colours each another, its levels 0, 333, 667, 1000); every
++ * pen tc8_row makes one of 192 to 255, its colour within one level of
++ * BT.601 worked out in doubles, and a flat colour's 4x4 dither averaging
++ * within half a level of it; black, white and grey where they belong;
++ * tc8_planes's planes read back give the pens.
++ */
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include "tcyuv8.h"
++
++static int fails, checks;
++static void check(int ok, const char *what)
++{
++	checks++;
++	if (!ok) {
++		fails++;
++		printf("FAIL %s\n", what);
++	} else
++		printf("ok   %s\n", what);
++}
++
++static double ref(int c, int y, int u, int v)
++{
++	double yy = 255.0 / 219 * (y - 16), uu = u - 128, vv = v - 128;
++	double x = c == 0 ? yy + 1.596 * vv : c == 1 ? yy - 0.392 * uu - 0.813 * vv : yy + 2.017 * uu;
++	return x < 0 ? 0 : x > 255 ? 255 : x;
++}
++
++/* a pen's colour, 0-255 a colour, from the table */
++static double col(int pen, int c)
++{
++	return tc8_rgb[pen - 192][c] * 255.0 / 1000;
++}
++
++int main(void)
++{
++	static TC_YUV8 t;
++	static uint8_t y[256], u[128], v[128], pens[256], planes[256], back[256];
++	int i, j, c, line, ok;
++	/* the table */
++	{
++		int distinct = 1, levels = 1;
++		for (i = 0; i < 64; i++) {
++			for (j = 0; j < i; j++)
++				if (!memcmp(tc8_rgb[i], tc8_rgb[j], sizeof tc8_rgb[i]))
++					distinct = 0;
++			for (c = 0; c < 3; c++)
++				if (tc8_rgb[i][c] != 0 && tc8_rgb[i][c] != 333 && tc8_rgb[i][c] != 666 && tc8_rgb[i][c] != 1000)
++					levels = 0;
++		}
++		check(distinct && levels, "the cube: 64 colours, each another, of the levels 0, 333, 666, 1000");
++		check(!tc8_rgb[63][0] && !tc8_rgb[63][1] && !tc8_rgb[63][2], "pen 255 black (the VDI's pen 1, which can't be set)");
++		check(tc8_rgb[0][0] == 1000 && tc8_rgb[0][1] == 1000 && tc8_rgb[0][2] == 1000, "pen 192 white");
++	}
++	tc8_init(&t);
++	/* random rows: every pen 192-255, within a level of BT.601 */
++	srand(5);
++	ok = 1;
++	for (line = 0; line < 64; line++) {
++		for (i = 0; i < 256; i++)
++			y[i] = (uint8_t) (16 + rand() % 220);
++		for (i = 0; i < 128; i++)
++			u[i] = (uint8_t) (16 + rand() % 225), v[i] = (uint8_t) (16 + rand() % 225);
++		tc8_row(&t, line, y, u, v, pens, 256);
++		for (i = 0; i < 256; i++) {
++			if (pens[i] < 192)
++				ok = 0;
++			for (c = 0; c < 3 && pens[i] >= 192; c++)
++				if (col(pens[i], c) < ref(c, y[i], u[i >> 1], v[i >> 1]) - 85.5 ||
++				    col(pens[i], c) > ref(c, y[i], u[i >> 1], v[i >> 1]) + 85.5)
++					ok = 0;
++		}
++	}
++	check(ok, "random rows: every pen 192 to 255, each colour within a level of BT.601");
++	/* flat colours: the 4x4's mean within half a level */
++	ok = 1;
++	for (j = 0; j < 60; j++) {
++		int yy = 16 + (j * 53) % 220, uu = 60 + (j * 31) % 130, vv = 60 + (j * 17) % 130;
++		double sum[3] = { 0, 0, 0 };
++		memset(y, yy, sizeof y);
++		memset(u, uu, sizeof u);
++		memset(v, vv, sizeof v);
++		for (line = 0; line < 4; line++) {
++			tc8_row(&t, line, y, u, v, pens, 4);
++			for (i = 0; i < 4; i++)
++				for (c = 0; c < 3; c++)
++					sum[c] += col(pens[i], c);
++		}
++		for (c = 0; c < 3; c++)
++			if (sum[c] / 16 < ref(c, yy, uu, vv) - 43 || sum[c] / 16 > ref(c, yy, uu, vv) + 43)
++				ok = 0;
++	}
++	check(ok, "60 flat colours: the 4x4 dither's mean within half a level");
++	/* black, white, grey */
++	{
++		static const int ys[3] = { 16, 235, 126 };
++		static const int want[3] = { 255, 192, -1 };
++		for (j = 0; j < 3; j++) {
++			int same = 1;
++			memset(y, ys[j], sizeof y);
++			memset(u, 128, sizeof u);
++			memset(v, 128, sizeof v);
++			for (line = 0; line < 4; line++) {
++				tc8_row(&t, line, y, u, v, pens, 16);
++				for (i = 0; i < 16; i++) {
++					if (want[j] >= 0 && pens[i] != want[j])
++						same = 0;
++					if (want[j] < 0 && (tc8_rgb[pens[i] - 192][0] != tc8_rgb[pens[i] - 192][1] ||
++							    tc8_rgb[pens[i] - 192][1] != tc8_rgb[pens[i] - 192][2]))
++						same = 0;
++				}
++			}
++			check(same, j == 0 ? "black: pen 255" : j == 1 ? "white: pen 192" : "mid grey: greys alone");
++		}
++	}
++	/* the planes read back */
++	ok = 1;
++	for (j = 0; j < 50; j++) {
++		for (i = 0; i < 256; i++)
++			pens[i] = (uint8_t) rand();
++		tc8_planes(pens, planes, 16);
++		for (i = 0; i < 256; i++) {
++			int g = i / 16, x = i % 16, p, val = 0;
++			for (p = 0; p < 8; p++) {
++				unsigned w = (unsigned) planes[g * 16 + 2 * p] << 8 | planes[g * 16 + 2 * p + 1];
++				val |= (int) ((w >> (15 - x)) & 1) << p;
++			}
++			back[i] = (uint8_t) val;
++		}
++		if (memcmp(back, pens, 256))
++			ok = 0;
++	}
++	check(ok, "tc8_planes: 8 interleaved planes that read back as the pens");
++	printf("tcyuv8: %d checks, %d failed\n", checks, fails);
++	return fails != 0;
++}
+diff --git a/common/ui/tcyuv.c b/common/ui/tcyuv.c
+index ad8c6f6..df53f8e 100644
+--- a/common/ui/tcyuv.c
++++ b/common/ui/tcyuv.c
+@@ -50,11 +50,9 @@ static int16_t q64(long k, int v)
+ 	return (int16_t) (x < 0 ? -((-x + 5000) / 10000) : (x + 5000) / 10000);
+ }
+ 
+-void tc_yuv_init(TC_YUV *t, const TC_FORM *f)
++void tc_yuv_sums(TC_YUV *t)
+ {
+-	int i, c, kept[3];
+-	memset(t, 0, sizeof *t);
+-	t->f = f;
++	int i;
+ 	for (i = 0; i < 256; i++) {
+ 		/* (Y's with half of a 64th's step: each sum >> 6 then rounds) */
+ 		t->y[i] = (int16_t) (q64(11644, i - 16) + 32);
+@@ -65,6 +63,14 @@ void tc_yuv_init(TC_YUV *t, const TC_FORM *f)
+ 	}
+ 	for (i = 0; i < 1024; i++)
+ 		t->clip[i] = (uint8_t) (i < 384 ? 0 : i > 384 + 255 ? 255 : i - 384);
++}
++
++void tc_yuv_init(TC_YUV *t, const TC_FORM *f)
++{
++	int i, c, kept[3];
++	memset(t, 0, sizeof *t);
++	t->f = f;
++	tc_yuv_sums(t);
+ 	for (c = 0; c < 3; c++)
+ 		kept[c] = f->bits[c] < 8 ? f->bits[c] : 8;
+ 	for (i = 0; i < 288; i++) {
+diff --git a/common/ui/tcyuv.h b/common/ui/tcyuv.h
+index 886acaf..5607ce0 100644
+--- a/common/ui/tcyuv.h
++++ b/common/ui/tcyuv.h
+@@ -36,6 +36,8 @@ typedef struct {
+ 
+ /* the tables for the screen f (tc_form's, kept by the caller as long as t is) */
+ void tc_yuv_init(TC_YUV *t, const TC_FORM *f);
++/* the sums' tables alone (y, rv, gu, gv, bu, clip): tcyuv8.c's, for the pens */
++void tc_yuv_sums(TC_YUV *t);
+ 
+ /* n pixels of a picture's row (line: its number from the top, the
+    dither's row) made the screen's form at dst; y the row's luma, u and v
+diff --git a/common/ui/tcyuv8.c b/common/ui/tcyuv8.c
+new file mode 100644
+index 0000000..4aafee2
+--- /dev/null
++++ b/common/ui/tcyuv8.c
+@@ -0,0 +1,60 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * tcyuv8.c - tcyuv8.h: tcyuv.c's sums, each colour's 8 bits made a level
++ * with the dither's threshold, (v * 3 + threshold) >> 8 with the
++ * threshold (Bayer's 0 to 15) * 16 + 8: 0 stays 0, 255 stays 3, and a
++ * flat colour's 16 levels average to it.
++ */
++#include <string.h>
++#include "tcyuv8.h"
++
++static const uint8_t bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
++
++#define L(x) ((x) * 1000 / 3)
++#define CUBE(v) { L((63 - (v)) >> 4), L(((63 - (v)) >> 2) & 3), L((63 - (v)) & 3) }
++#define C4(v) CUBE(v), CUBE(v + 1), CUBE(v + 2), CUBE(v + 3)
++#define C16(v) C4(v), C4(v + 4), C4(v + 8), C4(v + 12)
++
++/* [i]: 255 - (192 + i) = 63 - i is red's level times 16, green's times 4,
++   blue's (each 0 to 3, 3 the brightest): 192 white, 255 black */
++const short tc8_rgb[64][3] = { C16(0), C16(16), C16(32), C16(48) };
++
++void tc8_init(TC_YUV8 *t)
++{
++	int k, c, v;
++	static const int place[3] = { 16, 4, 1 };
++	memset(t, 0, sizeof *t);
++	tc_yuv_sums(&t->s);
++	for (k = 0; k < 16; k++)
++		for (c = 0; c < 3; c++)
++			for (v = 0; v < 256; v++)
++				t->lv[k][c][v] = (uint8_t) (((v * 3 + bayer[k] * 16 + 8) >> 8) * place[c]);
++}
++
++void tc8_row(const TC_YUV8 *t, int line, const uint8_t *y, const uint8_t *u, const uint8_t *v, uint8_t *dst, long n)
++{
++	const TC_YUV *s = &t->s;
++	const uint8_t *clip = s->clip + 384;
++	int row = (line & 3) * 4;
++	long i;
++	for (i = 0; i < n; i++) {
++		int cu = u[i >> 1], cv = v[i >> 1], yy = s->y[y[i]], k = row + (int) (i & 3);
++		int r = clip[(yy + s->rv[cv]) >> 6], g = clip[(yy - s->gu[cu] - s->gv[cv]) >> 6], b = clip[(yy + s->bu[cu]) >> 6];
++		dst[i] = (uint8_t) (255 - (t->lv[k][0][r] + t->lv[k][1][g] + t->lv[k][2][b]));
++	}
++}
++
++void tc8_planes(const uint8_t *pens, uint8_t *dst, long groups)
++{
++	long gi;
++	int p, i;
++	for (gi = 0; gi < groups; gi++, pens += 16, dst += 16)
++		for (p = 0; p < 8; p++) {
++			unsigned w = 0;
++			for (i = 0; i < 16; i++)
++				w |= (unsigned) ((pens[i] >> p) & 1) << (15 - i);
++			dst[2 * p] = (uint8_t) (w >> 8);
++			dst[2 * p + 1] = (uint8_t) w;
++		}
++}
+diff --git a/common/ui/tcyuv8.h b/common/ui/tcyuv8.h
+new file mode 100644
+index 0000000..79e5279
+--- /dev/null
++++ b/common/ui/tcyuv8.h
+@@ -0,0 +1,44 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * tcyuv8.h - a video's pictures in the family's 64 picture pens (192-255,
++ * picpens.h; the guidelines 5.2) on a 256-colour screen: YUV 4:2:0 as
++ * tcyuv.h takes it, through the same BT.601 sums, each colour dithered
++ * (the family's ordered 4x4) to one of 4 levels, the pen the cube's
++ * colour of the three (EVideo's Direct on f6 and c8 screens, decided 8
++ * Dec 2026). Pen 255 is black: TOS's VDI shows hardware register 255 as
++ * its pen 1 and it can't be set (DESIGN.md 3.5), so the cube runs from
++ * white in 192 to black in 255. A row of pens is a card's packed 8 bits
++ * (c8) as it is, or is made a Falcon's 8 interleaved planes (f6) by
++ * tc8_planes. tests/tcyuv8.
++ */
++#ifndef TCYUV8_H
++#define TCYUV8_H
++
++#include <stdint.h>
++#include "tcyuv.h"
++
++/* the cube's 64 colours, VDI's 0-1000, for picpens_take(vdi, 64, tc8_rgb):
++   [i] is pen 192 + i; its levels 0, 333, 666, 1000; [63] black */
++extern const short tc8_rgb[64][3];
++
++typedef struct {
++	TC_YUV s;		/* tcyuv's sums (tc_yuv_sums: its y, rv, gu, gv, bu, clip) */
++	/* each colour's part of 255 - pen, by the dither's (row & 3) * 4 +
++	   (column & 3) and the colour's 8 bits: its level (0 to 3) at its
++	   place, red's times 16, green's times 4, blue's as it is */
++	uint8_t lv[16][3][256];
++} TC_YUV8;
++
++void tc8_init(TC_YUV8 *t);
++
++/* n pixels of a picture's row (line: its number from the top, the
++   dither's row) made pens (192 to 255) at dst, a byte each; y, u and v as
++   tc_yuv_row's */
++void tc8_row(const TC_YUV8 *t, int line, const uint8_t *y, const uint8_t *u, const uint8_t *v, uint8_t *dst, long n);
++
++/* groups x 16 pens made a Falcon's 8 interleaved planes: each 16 a group
++   of 8 words, plane 0 first, the leftmost pixel in each word's top bit */
++void tc8_planes(const uint8_t *pens, uint8_t *dst, long groups);
++
++#endif
+-- 
+2.43.0
+
