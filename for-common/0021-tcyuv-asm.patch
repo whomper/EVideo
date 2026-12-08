@@ -1,0 +1,525 @@
+From 4e17bfb18fa6f9858371ab02d960664eacec4f58 Mon Sep 17 00:00:00 2001
+From: AERA | Erez Yaary <yaary@me.com>
+Date: Tue, 8 Dec 2026 11:28:13 +0000
+Subject: [PATCH] ui/tcyuv_s.S: tc_yuv_row's pixels in assembly, the C's bytes
+
+For the screens of 2 bytes a pixel (the Falcon's 5-6-5, 15 bits; with no
+fill) and of 4 (32 bits), in Motorola's order, on a 68020 or better (the
+CT63's 68060, the V4SA's 68080, a 68040; a program's 68000 build carries
+it, tcyuv.c calls it where _CPU says 20 or more) and the FireBee's
+ColdFire (mvz and mvs). The same tables and the same sums as the C, four
+pixels at a time, each colour's place with its dither added worked out
+once a row; the C makes what is left past a multiple of 4, and the forms
+in Intel's order and of 3 bytes. TC_NO_ASM: the C alone. TC_YUV gains run
+at its end (the offsets tcyuv_s.S reads are kept, _Static_assert).
+
+tests/tcyuv: test_asm.c, the assembly's rows against the C's, byte for
+byte, every length from 1 to 300 on 4 lines, from Y, U and V over 0 to
+255, for 5 forms (and 3 left to the C), under qemu-m68k on a 68060, a
+68040, the ColdFire, and as a 68000 build has them (the C 68000 code) on a
+68060: all passed; an asr #5 in place of #6 in one colour fails 5 of them.
+
+Counted under QEMU, a 256 x 144 picture in the Falcon's 5-6-5: 2.99 M
+instructions as a 68000 build's C, 2.44 M as the 68060's C, 1.15 M here
+(31 a pixel; 81 and 66 before).
+---
+ tests/tcyuv/Makefile   |  49 +++++++++++-
+ tests/tcyuv/test_asm.c | 134 +++++++++++++++++++++++++++++++
+ ui/tcyuv.c             |  41 +++++++++-
+ ui/tcyuv.h             |   6 +-
+ ui/tcyuv_s.S           | 174 +++++++++++++++++++++++++++++++++++++++++
+ 5 files changed, 398 insertions(+), 6 deletions(-)
+ create mode 100644 tests/tcyuv/test_asm.c
+ create mode 100644 ui/tcyuv_s.S
+
+diff --git a/common/tests/tcyuv/Makefile b/common/tests/tcyuv/Makefile
+index 11e72ab..862171d 100644
+--- a/common/tests/tcyuv/Makefile
++++ b/common/tests/tcyuv/Makefile
+@@ -1,24 +1,67 @@
+ # SPDX-License-Identifier: GPL-2.0-or-later
+ # Copyright (C) 2026 AERA | Erez Yaary
+ # ui/tcyuv.c: YUV 4:2:0 made each true-colour screen's form against BT.601 (ASan and UBSan), and
+-# the file built for the 68000 and the ColdFire with no warning: make test
++# the file built for the 68000 and the ColdFire with no warning; ui/tcyuv_s.S against the C, byte
++# for byte, under qemu-m68k on a 68060, a 68040 and the ColdFire, and as a program's 68000 build
++# has them (the C 68000 code, the assembly the 68020's) on a 68060 (test_asm.c): make test
+ CFLAGS := -O1 -g -std=gnu99 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=undefined -I../../ui
+ CROSS  ?= m68k-linux-gnu-
+ GCCINC := $(shell $(CROSS)gcc -print-file-name=include 2>/dev/null)
+ M68K   := -O2 -ffreestanding -fno-builtin -nostdinc -isystem $(GCCINC) -I../../atari/include -I../../ui -Wall -Wextra -Werror
+ B      := build
++QEMU   ?= qemu-m68k
++CFT    := ../coldfire
++# (Linux programs with no C library: tests/coldfire's start and libc)
++FREE   := -O2 -fomit-frame-pointer -ffreestanding -fno-builtin -fno-pic -fno-pie -fno-tree-loop-distribute-patterns \
++          -ffunction-sections -nostdinc -isystem $(GCCINC) -I../../atari/include -I../../ui -I../../src -I$(CFT) -Wall -Werror
++# (tcpix.c's tc_name left out: its snprintf, which the libc here hasn't)
++FLINK  := -nostdlib -static -no-pie -Wl,-z,noexecstack -Wl,--gc-sections
++ASMSRC := test_asm.c ../../ui/tcyuv.c ../../ui/tcpix.c ../../ui/tcyuv_s.S $(CFT)/libc.c $(CFT)/rt.S
++ASMDEP := $(ASMSRC) ../../ui/tcyuv.h ../../ui/tcpix.h
++O000   := $(B)/o000
+ 
+ $(B)/test_tcyuv: test_tcyuv.c ../../ui/tcyuv.c ../../ui/tcyuv.h ../../ui/tcpix.c ../../ui/tcpix.h
+ 	@mkdir -p $(B)
+ 	cc $(CFLAGS) -o $@ test_tcyuv.c ../../ui/tcyuv.c ../../ui/tcpix.c
+-$(B)/m68k: ../../ui/tcyuv.c ../../ui/tcyuv.h
++$(B)/m68k: ../../ui/tcyuv.c ../../ui/tcyuv.h ../../ui/tcyuv_s.S
+ 	@mkdir -p $(B)
+ 	$(CROSS)gcc -m68000 $(M68K) -c ../../ui/tcyuv.c -o $(B)/tcyuv68000.o
+ 	$(CROSS)gcc -mcpu=5475 $(M68K) -c ../../ui/tcyuv.c -o $(B)/tcyuvcf.o
+ 	$(CROSS)gcc -m68000 $(M68K) -DTC_NO_DEEP -c ../../ui/tcyuv.c -o $(B)/tcyuvst.o
++	$(CROSS)gcc -m68000 $(M68K) -DTC_NO_ASM -c ../../ui/tcyuv.c -o $(B)/tcyuvnoasm.o
++	$(CROSS)gcc -m68000 -c ../../ui/tcyuv_s.S -o $(B)/tcyuv_s.o
++	$(CROSS)gcc -mcpu=5475 -c ../../ui/tcyuv_s.S -o $(B)/tcyuv_scf.o
+ 	touch $@
+-test: $(B)/test_tcyuv $(B)/m68k
++$(B)/asm_060: $(ASMDEP)
++	@mkdir -p $(B)
++	$(CROSS)gcc -m68060 $(FREE) $(FLINK) -o $@ $(ASMSRC) -lgcc
++$(B)/asm_040: $(ASMDEP)
++	@mkdir -p $(B)
++	$(CROSS)gcc -m68040 $(FREE) $(FLINK) -o $@ $(ASMSRC) -lgcc
++$(B)/asm_cf: $(ASMDEP)
++	@mkdir -p $(B)
++	$(CROSS)gcc -mcpu=5475 $(FREE) $(FLINK) -o $@ $(ASMSRC) -lgcc
++# (a program's 68000 build: the C the 68000's, tcyuv_s.S as it assembles it there)
++$(O000)/%.o: %.c | $(O000)
++	$(CROSS)gcc -m68000 $(FREE) -c -o $@ $<
++$(O000)/%.o: ../../ui/%.c ../../ui/tcyuv.h ../../ui/tcpix.h | $(O000)
++	$(CROSS)gcc -m68000 $(FREE) -c -o $@ $<
++$(O000)/%.o: $(CFT)/%.c | $(O000)
++	$(CROSS)gcc -m68000 $(FREE) -c -o $@ $<
++$(O000)/tcyuv_s.o: ../../ui/tcyuv_s.S | $(O000)
++	$(CROSS)gcc -m68000 -c -o $@ $<
++$(O000)/rt.o: $(CFT)/rt.S | $(O000)
++	$(CROSS)gcc -m68000 -c -o $@ $<
++$(O000):
++	mkdir -p $@
++$(B)/asm_000: $(O000)/test_asm.o $(O000)/tcyuv.o $(O000)/tcpix.o $(O000)/tcyuv_s.o $(O000)/libc.o $(O000)/rt.o
++	$(CROSS)gcc -m68000 $(FLINK) -o $@ $^ -lgcc
++test: $(B)/test_tcyuv $(B)/m68k $(B)/asm_060 $(B)/asm_040 $(B)/asm_cf $(B)/asm_000
+ 	./$(B)/test_tcyuv
++	$(QEMU) -cpu m68060 $(B)/asm_060
++	$(QEMU) -cpu m68040 $(B)/asm_040
++	$(QEMU) -cpu cfv4e $(B)/asm_cf
++	$(QEMU) -cpu m68060 $(B)/asm_000
+ clean:
+ 	rm -rf $(B)
+ .PHONY: test clean
+diff --git a/common/tests/tcyuv/test_asm.c b/common/tests/tcyuv/test_asm.c
+new file mode 100644
+index 0000000..68ea496
+--- /dev/null
++++ b/common/tests/tcyuv/test_asm.c
+@@ -0,0 +1,134 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * test_asm.c - ui/tcyuv_s.S against tcyuv.c's C, byte for byte, under
++ * QEMU (a 68060, a 68040, the ColdFire; and the 68000's C with the 68020's
++ * assembly, as a program's 68000 build has them): each form tcyuv_s.S
++ * makes (the Falcon's 5-6-5, 15 bits, 32 bits with alpha on top), rows of
++ * every length from 1 to 300 (the C makes what's left past a multiple of
++ * 4) on each of 4 lines (the dither's rows), from random Y, U and V over
++ * all of 0 to 255 (past BT.601's own ranges: the clip's ends); the forms
++ * in Intel's order and of 3 bytes are left to the C (run 0). A Linux
++ * program with no C library (tests/coldfire's rt.S and libc.c).
++ */
++#include <stdint.h>
++#include "rt.h"
++#include "tcyuv.h"
++
++/* tcyuv.c's CPU check: a 68020 or better here */
++long get_cookie(long id)
++{
++	return id == 0x5F435055L ? 60 : 0;
++}
++
++static int fails, checks;
++static void check(int ok, const char *what)
++{
++	checks++;
++	if (!ok) {
++		fails++;
++		out("FAIL ");
++		out(what);
++		out("\n");
++	}
++}
++
++static unsigned long seed = 12345;
++static unsigned rnd(void)
++{
++	seed = seed * 1103515245UL + 12345UL;
++	return (unsigned)(seed >> 16) & 0x7fff;
++}
++
++/* a vq_scrninfo answer (tests/tcyuv's): each colour's bits from its lowest place */
++static void info_of(short *info, short planes, const short at[4], const short n[4], int intel)
++{
++	static const short base[4] = { 16, 32, 48, 64 };
++	short c, j;
++	memset(info, 0, 272 * sizeof *info);
++	for (j = 16; j < 128; j++)
++		info[j] = -1;
++	info[0] = 2;
++	info[1] = 2;
++	info[2] = planes;
++	info[14] = (short) (intel ? 0x80 : 0x02);
++	for (c = 0; c < 4; c++) {
++		info[8 + c] = n[c];
++		for (j = 0; j < n[c]; j++)
++			info[base[c] + j] = (short) (at[c] + j);
++	}
++}
++
++typedef struct {
++	const char *name;
++	short planes, at[4], n[4];
++	int intel, run;		/* the run tcyuv_s.S takes: 2, 4, or 0 (the C's alone) */
++} FORM;
++
++static uint8_t y[300], u[150], v[150], a[300 * 4 + 8], c[300 * 4 + 8];
++
++static void one(const FORM *fm, int falcon)
++{
++	static TC_FORM f;
++	static TC_YUV t;
++	static short info[272];
++	int n, line, i, same = 1;
++	if (falcon) {
++		check(tc_form(&f, 16, 0), fm->name);	/* (tcpix's own Falcon, no VDI's answer) */
++	} else {
++		info_of(info, fm->planes, fm->at, fm->n, fm->intel);
++		check(tc_form(&f, fm->planes, info), fm->name);
++	}
++	tc_yuv_init(&t, &f);
++	check(t.run == fm->run, "the run chosen for the form");
++	if (!t.run)
++		return;
++	for (n = 1; n <= 300 && same; n++)
++		for (line = 0; line < 4 && same; line++) {
++			for (i = 0; i < n; i++)
++				y[i] = (uint8_t) rnd();
++			for (i = 0; i < (n + 1) / 2; i++)
++				u[i] = (uint8_t) rnd(), v[i] = (uint8_t) rnd();
++			memset(a, 0x5a, sizeof a);
++			memset(c, 0x5a, sizeof c);
++			tc_yuv_row(&t, line, y, u, v, a, n);
++			t.run = 0;
++			tc_yuv_row(&t, line, y, u, v, c, n);
++			t.run = (short) fm->run;
++			same = !memcmp(a, c, sizeof a);	/* (the bytes after the row too: none written) */
++			if (!same) {
++				out("  first apart at length ");
++				out_num((unsigned long) n);
++				out(", line ");
++				out_num((unsigned long) line);
++				out("\n");
++			}
++		}
++	out(same ? "ok   " : "FAIL ");
++	out(fm->name);
++	out(": tcyuv_s.S's rows the C's, lengths 1 to 300, 4 lines\n");
++	check(same, fm->name);
++}
++
++int main(void)
++{
++	static const FORM forms[] = {
++		{ "the Falcon's 5-6-5 (tcpix's own)", 16, { 0 }, { 0 }, 0, 2 },
++		{ "16 bits, 5-6-5 from the VDI", 16, { 11, 5, 0, 0 }, { 5, 6, 5, 0 }, 0, 2 },
++		{ "15 bits (a card's 5-5-5)", 15, { 10, 5, 0, 0 }, { 5, 5, 5, 0 }, 0, 2 },
++		{ "32 bits, alpha on top", 32, { 16, 8, 0, 24 }, { 8, 8, 8, 8 }, 0, 4 },
++		{ "32 bits, no alpha", 32, { 16, 8, 0, 0 }, { 8, 8, 8, 0 }, 0, 4 },
++		{ "16 bits in Intel's order: the C's", 16, { 11, 5, 0, 0 }, { 5, 6, 5, 0 }, 1, 0 },
++		{ "32 bits in Intel's order: the C's", 32, { 8, 16, 24, 0 }, { 8, 8, 8, 8 }, 1, 0 },
++		{ "24 bits: the C's", 24, { 16, 8, 0, 0 }, { 8, 8, 8, 0 }, 0, 0 },
++	};
++	int i;
++	for (i = 0; i < (int) (sizeof forms / sizeof forms[0]); i++)
++		one(&forms[i], i == 0);
++	out("tcyuv_s: ");
++	out_num((unsigned long) checks);
++	out(" checks, ");
++	out_num((unsigned long) fails);
++	out(" failed\n");
++	return fails != 0;
++}
+diff --git a/common/ui/tcyuv.c b/common/ui/tcyuv.c
+index cc1115c..ad8c6f6 100644
+--- a/common/ui/tcyuv.c
++++ b/common/ui/tcyuv.c
+@@ -11,9 +11,34 @@
+  * Where the screen keeps fewer than 8 bits of a colour, an ordered 4x4
+  * dither adds up to one step of it before its top bits are taken.
+  */
++#include <stddef.h>
+ #include <string.h>
+ #include "tcyuv.h"
+ 
++#if defined(__m68k__) && !defined(TC_NO_ASM)
++#define TC_ASM 1
++#include "tos.h"
++/* tcyuv_s.S: n pixels, a multiple of 4, of a form of 2 or 4 bytes in Motorola's order */
++void tc_yuv_run2(const TC_YUV *t, int line, const uint8_t *y, const uint8_t *u, const uint8_t *v, uint8_t *dst, long n);
++void tc_yuv_run4(const TC_YUV *t, int line, const uint8_t *y, const uint8_t *u, const uint8_t *v, uint8_t *dst, long n);
++/* (the places tcyuv_s.S takes the tables from) */
++_Static_assert(offsetof(TC_YUV, y) == 4 && offsetof(TC_YUV, rv) == 516 && offsetof(TC_YUV, gu) == 1028 &&
++	       offsetof(TC_YUV, gv) == 1540 && offsetof(TC_YUV, bu) == 2052 && offsetof(TC_YUV, clip) == 2564 &&
++	       offsetof(TC_YUV, r) == 3588 && offsetof(TC_YUV, g) == 4740 && offsetof(TC_YUV, b) == 5892 &&
++	       offsetof(TC_YUV, dr) == 7044 && offsetof(TC_YUV, dg) == 7060 && offsetof(TC_YUV, db) == 7076 &&
++	       offsetof(TC_FORM, fill) == 524, "tcyuv_s.S's places");
++
++/* a 68020 or better, or the ColdFire: tcyuv_s.S's instructions */
++static int asm_cpu(void)
++{
++#ifdef __mcoldfire__
++	return 1;
++#else
++	return get_cookie(0x5F435055L) >= 20;	/* '_CPU' */
++#endif
++}
++#endif
++
+ /* the 4x4 ordered thresholds, 0 to 15 (Bayer's) */
+ static const uint8_t bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+ 
+@@ -68,6 +93,10 @@ void tc_yuv_init(TC_YUV *t, const TC_FORM *f)
+ 		for (i = 0; i < 16; i++)
+ 			t->dr[i] = t->dg[i] = t->db[i] = 0;
+ #endif
++#ifdef TC_ASM
++	if (!f->intel && ((f->bytes == 2 && !f->fill) || f->bytes == 4) && asm_cpu())
++		t->run = f->bytes;
++#endif
+ }
+ 
+ static void put(const TC_FORM *f, uint8_t *dst, uint32_t px)
+@@ -115,8 +144,16 @@ void tc_yuv_row(const TC_YUV *t, int line, const uint8_t *y, const uint8_t *u, c
+ 	const uint8_t *dr = t->dr + (line & 3) * 4, *dg = t->dg + (line & 3) * 4, *db = t->db + (line & 3) * 4;
+ 	const uint8_t *clip = t->clip + 384;
+ 	int bytes = f->bytes;
+-	long i;
+-	for (i = 0; i < n; i++) {
++	long i = 0;
++#ifdef TC_ASM
++	if (t->run && n >= 4) {
++		/* (four at a time in tcyuv_s.S, the rest here) */
++		i = n & ~3L;
++		(t->run == 2 ? tc_yuv_run2 : tc_yuv_run4)(t, line, y, u, v, dst, i);
++		dst += i * bytes;
++	}
++#endif
++	for (; i < n; i++) {
+ 		int cu = u[i >> 1], cv = v[i >> 1], yy = t->y[y[i]], k = (int) (i & 3);
+ 		int r = clip[(yy + t->rv[cv]) >> 6], g = clip[(yy - t->gu[cu] - t->gv[cv]) >> 6], b = clip[(yy + t->bu[cu]) >> 6];
+ 		put(f, dst, t->r[r + dr[k]] | t->g[g + dg[k]] | t->b[b + db[k]] | f->fill);
+diff --git a/common/ui/tcyuv.h b/common/ui/tcyuv.h
+index f5b6bf8..886acaf 100644
+--- a/common/ui/tcyuv.h
++++ b/common/ui/tcyuv.h
+@@ -8,7 +8,10 @@
+  * between (EVideo's Direct, decided 8 Dec 2026). Fifteen and sixteen bits
+  * are dithered (an ordered 4x4, the family's: a picture's gradients don't
+  * band); 24 and 32 bits take each colour's 8. tcpix.c's code is EWeb's as
+- * it was: this is a file of its own beside it (tests/tcyuv).
++ * it was: this is a file of its own beside it (tests/tcyuv). On a 68020 or
++ * better and the ColdFire, the screens of 2 and 4 bytes a pixel in
++ * Motorola's order are made by tcyuv_s.S, the same bytes (tests/tcyuv); a
++ * program built with TC_NO_ASM has the C alone.
+  */
+ #ifndef TCYUV_H
+ #define TCYUV_H
+@@ -28,6 +31,7 @@ typedef struct {
+ 	   screen's places (its top bits; past 255 as 255) */
+ 	uint32_t r[288], g[288], b[288];
+ 	uint8_t dr[16], dg[16], db[16];	/* the dither's add, by (row & 3) * 4 + (column & 3) */
++	short run;		/* tcyuv_s.S's for this form: 2 or 4 (its bytes a pixel), 0 the C alone */
+ } TC_YUV;
+ 
+ /* the tables for the screen f (tc_form's, kept by the caller as long as t is) */
+diff --git a/common/ui/tcyuv_s.S b/common/ui/tcyuv_s.S
+new file mode 100644
+index 0000000..e36d231
+--- /dev/null
++++ b/common/ui/tcyuv_s.S
+@@ -0,0 +1,174 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++| tcyuv_s.S - tc_yuv_row's pixels in assembly (tcyuv.h; tcyuv.c says when):
++| the same tables and the same sums as the C, so the same bytes (tests/tcyuv
++| compares them, pixel for pixel, under QEMU's 68060, 68040 and ColdFire),
++| for the screens of 2 bytes a pixel (the Falcon's 5-6-5, 15 bits) and of 4
++| (32 bits), each in Motorola's order. A 68020 or better (the CT63's 68060,
++| the V4SA's 68080, a 68040) or the FireBee's ColdFire (-mcpu=5475: its
++| mvz and mvs for the 68020's moveq and move, ext): a program's 68000 build
++| carries the 68020's, and tcyuv.c calls it only where _CPU says 20 or
++| more.
++|
++|   void tc_yuv_run2(const TC_YUV *t, int line, const uint8_t *y,
++|                    const uint8_t *u, const uint8_t *v, uint8_t *dst, long n)
++|   void tc_yuv_run4(the same)
++|
++| n pixels, a multiple of 4 and more than 0: four at a time, two pairs that
++| share their U and V, each pixel's dither the row's (line & 3) and its
++| column's (0 to 3). For each colour the table's place with the dither
++| added (t->r + dr[k]) is worked out once a row, 12 of them on the stack:
++| t->r[c + dr[k]] is that place's [c], so a pixel is its Y's sum, then for
++| each colour the clip, the table and an or.
++|
++| The C's sums are ints: yy + bu reaches 34239 (Y 235, U 240), past a word,
++| so each table's word is taken sign-extended to a long and summed as one.
++
++#if defined(__mcoldfire__)
++| (the ColdFire: mvz.b and mvs.w)
++#define ZB(src, dn)	mvz.b src, dn
++#define SW(src, dn)	mvs.w src, dn
++#else
++	.cpu	68020
++#define ZB(src, dn)	moveq #0, dn; move.b src, dn
++#define SW(src, dn)	move.w src, dn; ext.l dn
++#endif
++| a byte into d0 or d7, whose upper 24 bits stay 0 the whole row
++#define B0(src, dn)	move.b src, dn
++
++| TC_YUV's parts (tcyuv.h; tcyuv.c's _Static_assert keeps them so)
++#define T_Y	4
++#define T_RV	516
++#define T_GU	1028
++#define T_GV	1540
++#define T_BU	2052
++#define T_CLIP	2564
++#define T_R	3588
++#define T_G	4740
++#define T_B	5892
++#define T_DR	7044		/* dg 16 on, db 32 */
++#define TF_FILL	524		/* TC_FORM's fill */
++
++| the frame: 12 places (r, g, b each for k 0..3), the fill (4 bytes'), the count;
++| then d2-d7/a2-a6 (44), the return, the arguments
++#define F_R	0
++#define F_G	16
++#define F_B	32
++#define F_FILL	48
++#define F_N	52
++#define FRAME	56
++#define ARG	(FRAME + 44 + 4)
++#define A_T	(ARG + 0)
++#define A_LINE	(ARG + 4)
++#define A_Y	(ARG + 8)
++#define A_U	(ARG + 12)
++#define A_V	(ARG + 16)
++#define A_DST	(ARG + 20)
++#define A_N	(ARG + 24)
++
++| a pixel: its Y's sum in d5, then each colour clipped, its table's word at
++| the place for dither k, or'ed into d1 (with the fill: the store's); d2
++| rv, d3 gu + gv, d4 bu; a4 t, a5 clip + 384; d0 and d7 bytes alone
++#define PIXEL(k, STORE) \
++	B0((%a0)+, %d7); \
++	SW(T_Y(%a4,%d7.l*2), %d5); \
++	move.l	%d5, %d6; \
++	add.l	%d2, %d6; \
++	asr.l	#6, %d6; \
++	B0((%a5,%d6.l), %d0); \
++	movea.l	F_R+4*k(%sp), %a6; \
++	move.l	(%a6,%d0.l*4), %d1; \
++	move.l	%d5, %d6; \
++	sub.l	%d3, %d6; \
++	asr.l	#6, %d6; \
++	B0((%a5,%d6.l), %d0); \
++	movea.l	F_G+4*k(%sp), %a6; \
++	or.l	(%a6,%d0.l*4), %d1; \
++	move.l	%d5, %d6; \
++	add.l	%d4, %d6; \
++	asr.l	#6, %d6; \
++	B0((%a5,%d6.l), %d0); \
++	movea.l	F_B+4*k(%sp), %a6; \
++	or.l	(%a6,%d0.l*4), %d1; \
++	STORE
++
++| a pair's U and V: d2 rv[V], d3 gu[U] + gv[V], d4 bu[U]
++#define CHROMA \
++	B0((%a2)+, %d7); \
++	lea	(%a4,%d7.l*2), %a6; \
++	SW(T_RV(%a6), %d2); \
++	SW(T_GV(%a6), %d3); \
++	B0((%a1)+, %d7); \
++	lea	(%a4,%d7.l*2), %a6; \
++	SW(T_GU(%a6), %d4); \
++	add.l	%d4, %d3; \
++	SW(T_BU(%a6), %d4)
++
++| a colour's place for dither k: the table (at a1) + 4 * the dither's byte (at a0 + k)
++#define PLACE(k, frame) \
++	ZB(k(%a0), %d0); \
++	lsl.l	#2, %d0; \
++	lea	(%a1,%d0.l), %a6; \
++	move.l	%a6, frame+4*k(%sp)
++
++#define PLACES(frame) PLACE(0, frame); PLACE(1, frame); PLACE(2, frame); PLACE(3, frame)
++
++#define ROW(name, STORE) \
++	.globl	name; \
++	.even; \
++name: \
++	lea	-(FRAME + 44)(%sp), %sp; \
++	movem.l	%d2-%d7/%a2-%a6, FRAME(%sp); \
++	movea.l	A_T(%sp), %a4; \
++	move.l	A_LINE(%sp), %d0; \
++	moveq	#3, %d1; \
++	and.l	%d1, %d0; \
++	lsl.l	#2, %d0; \
++	lea	T_DR(%a4), %a0; \
++	adda.l	%d0, %a0; \
++	lea	T_R(%a4), %a1; \
++	PLACES(F_R); \
++	lea	16(%a0), %a0; \
++	lea	T_G(%a4), %a1; \
++	PLACES(F_G); \
++	lea	16(%a0), %a0; \
++	lea	T_B(%a4), %a1; \
++	PLACES(F_B); \
++	movea.l	(%a4), %a6; \
++	move.l	TF_FILL(%a6), F_FILL(%sp); \
++	moveq	#0, %d0; \
++	moveq	#0, %d7; \
++	move.l	A_N(%sp), %d0; \
++	lsr.l	#2, %d0; \
++	move.l	%d0, F_N(%sp); \
++	movea.l	A_Y(%sp), %a0; \
++	movea.l	A_U(%sp), %a1; \
++	movea.l	A_V(%sp), %a2; \
++	movea.l	A_DST(%sp), %a3; \
++	lea	T_CLIP+384(%a4), %a5; \
++1: \
++	CHROMA; \
++	PIXEL(0, STORE); \
++	PIXEL(1, STORE); \
++	CHROMA; \
++	PIXEL(2, STORE); \
++	PIXEL(3, STORE); \
++	subq.l	#1, F_N(%sp); \
++	bne	1b; \
++	movem.l	FRAME(%sp), %d2-%d7/%a2-%a6; \
++	lea	(FRAME + 44)(%sp), %sp; \
++	rts
++
++| (the pixel stored: GAS's macros, a comma in an argument being cpp's divider)
++| (2 bytes: tcyuv.c takes it here only with no fill)
++	.macro	store2
++	move.w	%d1, (%a3)+
++	.endm
++	.macro	store4
++	or.l	F_FILL(%sp), %d1
++	move.l	%d1, (%a3)+
++	.endm
++
++	.text
++	ROW(tc_yuv_run2, store2)
++	ROW(tc_yuv_run4, store4)
+-- 
+2.43.0
+
