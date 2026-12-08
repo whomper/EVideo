@@ -1,5 +1,5 @@
 third_party/libm: musl 1.2.5's maths moved from EWeb, for EWeb and VDEC.OVL
-(against AERA-Atari's common branch 4476d17; a git diff: patch -p1 or git apply in an app's tree, -p2 in the common branch; it has an empty file, musl's fp_arch.h)
+(against AERA-Atari's common branch 4476d17; apply in an app's tree with patch -p1, or in the common branch with -p2)
 
 EWeb's third_party/libm (musl 1.2.5, commit 0784374d, MIT) made the
 family's, so VDEC.OVL's FFmpeg takes the same copy (decided 8 Dec 2026):
@@ -15,7 +15,10 @@ EWeb's build takes it with LIBM := common/third_party/libm and
 -I$(LIBM)/include for -I$(LIBM)/eweb, its flags as they are
 (-m68030 -m68881, TOSJS_FPU).
 
-tests/libm: each function at 400 points or more (8,822 answers), on the
+Second version: tests/libm also checks trunc, round, rint, lrint, cbrt and
+hypot, which VDEC's FFmpeg takes from here (11,629 answers).
+
+tests/libm: each function at 400 points or more (11,629 answers), on the
 68030 with its 68881 (EWeb's flags, the FPCR rounding to doubles), the
 68040, the 68060 and the ColdFire under qemu-m68k, against the host's C
 library: all within 2 units in the last place (musl's tanh is the one
@@ -137,10 +140,10 @@ index 0000000..e2c779e
 +sys.exit(1 if failed else 0)
 diff --git a/common/tests/libm/test_libm.c b/common/tests/libm/test_libm.c
 new file mode 100644
-index 0000000..34432bb
+index 0000000..f8e5e28
 --- /dev/null
 +++ b/common/tests/libm/test_libm.c
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,87 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later
 + * Copyright (C) 2026 AERA | Erez Yaary */
 +/*
@@ -201,7 +204,8 @@ index 0000000..34432bb
 +		{ "sinh", sinh, -20, 20 },	{ "cosh", cosh, -20, 20 },	  { "tanh", tanh, -20, 20 },
 +		{ "exp", exp, -700, 700 },	{ "expm1", expm1, -5, 5 },	  { "log", log, 1e-9, 1e9 },
 +		{ "log10", log10, 1e-9, 1e9 }, { "floor", floor, -1e6, 1e6 }, { "ceil", ceil, -1e6, 1e6 },
-+		{ "fabs", fabs, -1e6, 1e6 },
++		{ "fabs", fabs, -1e6, 1e6 },	{ "trunc", trunc, -1e6, 1e6 },	  { "round", round, -1e6, 1e6 },
++		{ "rint", rint, -1e6, 1e6 },	{ "cbrt", cbrt, -1e6, 1e6 },
 +	};
 +	int i, k;
 +#ifdef FPU_DOUBLE
@@ -221,6 +225,9 @@ index 0000000..34432bb
 +		hex("scalbn", x, scalbn(x, k % 40 - 20));
 +		hex("frexp", x, frexp(x * 1234.5, &e) + e);
 +		hex("fabsf", x, (double)fabsf((float)x));
++		hex("lrint", x, (double)lrint(x * 37.25));
++		hex("hypot", x, hypot(x, y * 3));
++		hex("rint.5", x, rint(k - 200 + 0.5));
 +	}
 +	return 0;
 +}
