@@ -22,6 +22,10 @@ int vs_quality(int q);		/* q, or the first offered where q isn't */
 /* the request's part (videogate's snd=, with its &), "" for none: Sound
    off in Settings, or no sound on this machine */
 const char *vs_request(void);
+/* Direct's rate (its sound decoded here, 16-bit stereo): Settings'
+   Quality where it is 16-bit, else this machine's 16-bit at 25 kHz, at 49,
+   at 12.5; 0 where none is (Sound off, or no 16-bit sound here) */
+long vs_rate16(void);
 
 /* a video's head says its sound: the ring opened, the sound taken; 0:
    none here (the 200 Hz clock then), with why said once in the status */

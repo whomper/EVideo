@@ -119,8 +119,26 @@ Once a video has come whole, from its start to its end, **File > Save as...** wr
 Gateway, on a screen with as many colours. A file larger than the memory EVideo keeps a video in can't
 be opened on that machine.
 
+On a machine that plays Direct, **File > Open...** also plays an MP4 file from the disk, decoded on
+the Atari (see [[Direct]]).
+
 The file dialog is the family's; **Use the system file selector** in Settings, Picture, gives the
 system's one instead.
+
+## Direct
+
+On the fast machines (a CT63's 68060, a V4SA's 68080, a 68040 with its FPU, the FireBee) EVideo can
+play an MP4 itself, without the Gateway: H.264 pictures and AAC sound, decoded on the Atari by
+`vdec.ovl` (FFmpeg's decoders, loaded only while such a video plays). It plays:
+
+- an MP4 file on the disk, with **File > Open...**;
+- an MP4 at a plain `http://` address, with **File > Open URL...**, when Settings, Gateway, says
+  **Play through: Direct**. The file is read in parts as it plays, so its server must give parts
+  (most do).
+
+Direct needs a true-colour screen. The video plays at its own size; small ones (up to 256 x 144 or
+so) suit these machines best. Where the machine can't keep up, EVideo leaves pictures out and keeps
+to the sound. YouTube needs the Gateway.
 
 ## Keyboard
 
@@ -180,8 +198,10 @@ the info line says so. A plain ST has no sound EVideo plays: the page is greyed 
 
 **Gateway:**
 
-- **Play through:** the Gateway (Direct, without the Gateway, comes with a later EVideo on the fast
-  machines).
+- **Play through:** the Gateway, or **Direct**: an MP4's address (`http://...mp4`) fetched and
+  decoded on this Atari, without the Gateway (see [[Direct]]). Direct is offered on a 68040, a
+  68060 (a CT63) or a 68080 (a V4SA) with its FPU, and on the FireBee, with `vdec.ovl` beside
+  `evideo.prg`. YouTube and the other sites still go through the Gateway.
 - **Address and Port:** the Gateway's address on your network, and its video service's port,
   8780.
 

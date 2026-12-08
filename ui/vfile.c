@@ -16,9 +16,13 @@
 #include "player.h"
 #include "prefs.h"
 #include "vfile.h"
+#include "direct.h"
 
 static const DL_TYPE types[] = { { "EVideo videos", "EVD" }, { "All files", "" } };
+/* (with Direct here: MP4s too, decoded on this Atari) */
+static const DL_TYPE types_dv[] = { { "EVideo videos", "EVD" }, { "MP4 videos", "MP4" }, { "All files", "" } };
 static const FP_SPEC open_spec = { "Open a video", "Open", "No folder opened from yet", "EVIDEO", types, 2 };
+static const FP_SPEC open_spec_dv = { "Open a video", "Open", "No folder opened from yet", "EVIDEO", types_dv, 3 };
 static const FP_SPEC save_spec = { "Save the video as", "Save", "No folder saved to yet", "EVIDEO", types, 1 };
 
 static char picked[FP_PATH + 16];
@@ -58,7 +62,7 @@ void vfile_open(void)
 		return;
 	picked[0] = 0;
 	nf_debug("EVIDEO open dialog\n");	/* (the rigs) */
-	filepick_run(&open_spec, dir, recent, took, 0);
+	filepick_run(dv_capable(0) ? &open_spec_dv : &open_spec, dir, recent, took, 0);
 	free(recent);
 	if (!picked[0])
 		return;

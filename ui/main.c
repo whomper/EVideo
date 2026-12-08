@@ -10,6 +10,8 @@
 #include <stdio.h>
 #include <string.h>
 #include "ui.h"
+#include "av.h"
+#include "urldlg.h"
 #include "bidi.h"
 #include "click.h"
 #include "text.h"
@@ -448,11 +450,36 @@ static void top_check(void)
 		player_topped(0);
 }
 
+/* a video handed to EVideo (VA_START, or the command line it was started
+   with: the desktop's way to open a file with it): an address played, a
+   file opened (an MP4 Direct's, a saved video EVideo's own); "" alone tops
+   the window */
+static void open_handed(const char *s)
+{
+	char a[URL_MAX];
+	if (!av_arg(s, a, sizeof(a)) || !a[0]) {
+		if (wh > 0)
+			wind_set(wh, WF_TOP, wh, 0, 0, 0);
+		return;
+	}
+	evlog("handed %s", !strncmp(a, "http", 4) ? "an address" : "a file");
+	if (!strncmp(a, "http://", 7) || !strncmp(a, "https://", 8)) {
+		prefs_set_last(a);
+		player_play(a, 0);
+	} else
+		player_open_file(a);
+}
+
 static void on_message(short *m)
 {
+	const char *avs;
 	window_seen(m);
 	if (perf_message(m) || lib_message(m))
 		return;		/* (the Performance window's own, the library's) */
+	if (av_message(m, &avs) == AV_START) {
+		open_handed(avs);
+		return;
+	}
 	switch (m[0]) {
 	case MN_SELECTED:
 		do_cmd(mbar_command(&mb, m[4]));
@@ -612,7 +639,11 @@ int app_main(void)
 	if (prefs_loadwindow_open())
 		perf_open();	/* (open at the end before: where it was) */
 	lib_init();		/* (its window too, open at the end before) */
+	av_init("EVIDEO");	/* (VA_START: the desktop hands EVideo a video, guidelines 4.1) */
+	av_window(wh, 1);
 	nf_debug("EVIDEO ready\n");
+	if (av_command()[0])
+		open_handed(av_command());	/* (started with a video: a file dropped on it) */
 	while (!quit) {
 		menus();
 		/* (the Performance window's look, once a second: a turn of its own) */
@@ -628,6 +659,8 @@ int app_main(void)
 			player_step();
 		}
 	}
+	av_window(wh, 0);
+	av_exit();
 	perf_quitting();
 	lib_quitting();
 	player_stop();

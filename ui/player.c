@@ -48,6 +48,9 @@
 #include "bigbuf.h"
 #include "vsound.h"
 #include "vlib.h"
+#include "direct.h"
+#include "tcyuv.h"
+#include "resamp.h"
 
 #define Logbase() ((unsigned char *)trap14_w(3))
 #define RING_MIN (96L << 10)
@@ -134,6 +137,32 @@ static unsigned long seek_to;
 #define NO_MEMORY "There isn't enough memory to play the video."
 static long budget;			/* the memory's share for the video kept (vidcache) */
 
+/* Direct (direct.c: VDEC.OVL): the video decoded here, a true-colour
+   screen's form (tcyuv) */
+static int direct;			/* the video playing is Direct's */
+static char dsrc[URL_MAX];		/* its file or address */
+static TC_FORM tcf;
+static int tc_ok;			/* the screen is true colour: tcf says its form */
+static TC_YUV *tyuv;
+static VDEC_INFO dinfo;
+static int d_pic;			/* a picture in off, waiting for its time */
+static unsigned long d_pic_ms;
+static int d_end;			/* the pictures' decoder has given all */
+static int d_snd_end;			/* the sound's has */
+static unsigned long d_snd_to;		/* where the sound decoded so far ends, the video's ms */
+static unsigned long d_shown_at;	/* when the last picture was shown (tos_ms) */
+static unsigned long d_t_pic, d_t_make, d_t_snd, d_n_dec;	/* (the rigs: each second's time decoding, making, the sound's) */
+static int d_snd;			/* the sound wanted: opened with its first piece */
+static long d_rate;			/* the DMA's rate for it */
+static RESAMP d_rs;
+static short *d_pcm;			/* sound resampled, waiting for room in the ring */
+static long d_pcm_cap, d_pcm_n, d_pcm_at;
+static unsigned long d_from;		/* a start's or a jump's place: what is before it is passed over */
+static int dv_start(const char *src, unsigned long from);
+static int dv_jump(unsigned long ms);
+static void dv_step(void);
+static void dv_stop(void);
+
 static short pal_n, pal_first, pal_rgb[256][3];	/* the stream's palette (VDI's 0-1000) */
 static int pal_held;
 static short saved16[16][3];
@@ -208,6 +237,11 @@ void player_init(void)
 	case 8: fmt = AVS_F6; gbs = 16; shift = 4; break;
 	case 16: fmt = AVS_TC16; gbs = 32; shift = 5; break;
 	default: fmt = 0; break;
+	}
+	if (planes >= 15) {
+		/* (the form from the VDI where it says it, else tcpix's Falcon) */
+		static short info[272];
+		tc_ok = tc_form(&tcf, planes, vq_scrninfo(vdi_h, info) ? info : 0);
 	}
 	cap = free_ / 4;
 	if (cap > RING_MAX)
@@ -629,7 +663,7 @@ void player_play(const char *u, unsigned long from)
 	} else if (state == PS_ENDED || state == PS_IDLE)
 		rep_done = 0;		/* (the same again, from a place) */
 	stop_quiet();
-	if (!fmt) {
+	if (!fmt && !(prefs_direct() && dv_url(u) && dv_capable(0) && tc_ok)) {
 		alert(1, "[1][EVideo plays on screens of 2, 4,|16 or 256 colours, true colour|and monochrome.][ OK ]");
 		return;
 	}
@@ -646,6 +680,11 @@ void player_play(const char *u, unsigned long from)
 	snprintf(url, sizeof(url), "%s", u);
 	at_ms = from;
 	last_pts = from;	/* (the position shown from the jump's own while it connects) */
+	if (prefs_direct() && dv_url(u) && dv_capable(0) && tc_ok) {
+		dv_start(u, from);	/* (an MP4's address: decoded here) */
+		return;
+	}
+	direct = 0;
 	start(0);
 }
 
@@ -670,6 +709,7 @@ static void stop_quiet(void)
 {
 	close_sock();
 	vs_close();
+	dv_stop();
 	if (state != PS_IDLE && state != PS_ENDED) {
 		state = PS_IDLE;
 		status("Stopped.");
@@ -756,6 +796,11 @@ void player_seek(unsigned long ms)
 		return;
 	if (total_ms && ms + 1000 > total_ms)
 		ms = total_ms > 1000 ? total_ms - 1000 : 0;
+	if (direct) {
+		if (!dv_jump(ms))
+			dv_start(dsrc, ms);	/* (from the key picture before it, the rest passed over) */
+		return;
+	}
 	if ((!joining && seek_kept(ms)) || !url[0])
 		return;		/* (a join on its way: from the Gateway, at the new step) */		/* (a file: all of it in memory, or not read that far yet) */
 	player_play(url, ms);
@@ -776,6 +821,20 @@ int player_open_file(const char *path)
 	long h, size;
 	const char *b;
 	player_stop();
+	if (dv_file(path)) {
+		/* an MP4: Direct's alone (decoded here) */
+		const char *why;
+		if (!dv_capable(&why) || !tc_ok) {
+			alert(1, "[1][EVideo can't play this MP4 here:|%.40s.][ OK ]",
+			      !tc_ok ? "Direct plays on a true-colour screen" : why);
+			return 0;
+		}
+		b = strrchr(path, '\\');
+		snprintf(file_name, sizeof(file_name), "%s", b ? b + 1 : path);
+		url[0] = 0;
+		total_ms = 0;
+		return dv_start(path, 0);
+	}
 	if (!fmt) {
 		alert(1, "[1][EVideo plays on screens of 2, 4,|16 or 256 colours, true colour|and monochrome.][ OK ]");
 		return 0;
@@ -800,6 +859,7 @@ int player_open_file(const char *path)
 	url[0] = 0;
 	total_ms = 0;
 	fh = (int)h;
+	direct = 0;
 	play_size = play_fps = 0;	/* (a file: its size as it was saved; no Auto) */
 	joining = 0;
 	at_ms = last_pts = 0;
@@ -1107,7 +1167,7 @@ static int a_fits(int s)
 
 static int a_on(void)
 {
-	return (!prefs_size() || !prefs_fps()) && url[0] && fh < 0;
+	return (!prefs_size() || !prefs_fps()) && url[0] && fh < 0 && !direct;
 }
 
 static void auto_decide(unsigned long now)
@@ -1665,9 +1725,417 @@ static int reading(unsigned long now, int busy)
 	return 0;
 }
 
+
+/* ---- Direct (DESIGN.md 1; direct.c) ----
+
+   An MP4 decoded here: each turn, what VDEC.OVL gives in the file's order
+   until a picture waits for its time or the turn is spent. A picture is
+   made the screen's form into the picture off the screen (tcyuv) as it
+   comes, and shown at its time (to the screen as a frame from the Gateway
+   is); one already late is passed over unmade, the next one made, so a
+   slow machine shows fewer pictures and keeps to the sound. The sound is
+   made the DMA's rate (resamp.c) and written to vsound's ring, its place
+   the clock, as the Gateway's is. */
+
+static void dv_stop(void)
+{
+	if (dv_is_open())
+		evlog("Direct: closed; pictures shown %ld, passed over late %ld", n_shown, n_late);
+	dv_close();
+	free(d_pcm);
+	d_pcm = 0;
+	d_pcm_cap = d_pcm_n = d_pcm_at = 0;
+	d_pic = 0;
+}
+
+/* the picture off the screen to the screen (show()'s, from off) */
+static void dv_show(void)
+{
+	short mx, my, mb, d;
+	if (fresh) {
+		fresh = 0;
+		main_redraw(&pic);
+		return;
+	}
+	if (bytes_line() && main_whole(&pic)) {
+		long bpl = bytes_line(), row = (long)pic.w * tcf.bytes, y;
+		unsigned char *scr = Logbase() + (long)pic.y * bpl + (long)pic.x * tcf.bytes;
+		const unsigned char *src = off;
+		int hide, took;
+		graf_mkstate(&mx, &my, &mb, &d);
+		hide = mx >= pic.x - 16 && mx < pic.x + pic.w && my >= pic.y - 16 && my < pic.y + pic.h;
+		took = aes_count() != 1 || !(mb & 1);
+		if (took)
+			wind_update(BEG_UPDATE);
+		if (hide)
+			graf_mouse(M_OFF, 0);
+		for (y = 0; y < pic.h; y++, scr += bpl, src += off_stride)
+			memcpy(scr, src, (size_t)row);
+		if (hide)
+			graf_mouse(M_ON, 0);
+		if (took)
+			wind_update(END_UPDATE);
+	} else
+		main_redraw(&pic);
+}
+
+/* a decoded picture made the screen's form in off */
+static void dv_make(const VDEC_OUT *o)
+{
+	int y;
+	unsigned char *d = off;
+	for (y = 0; y < dinfo.h; y++, d += off_stride)
+		tc_yuv_row(tyuv, y, o->plane[0] + (long)y * o->lines[0], o->plane[1] + (long)(y >> 1) * o->lines[1],
+			   o->plane[2] + (long)(y >> 1) * o->lines[2], d, dinfo.w);
+}
+
+/* a piece of sound into the ring, resampled; what doesn't fit waits. The
+   first is opened at the place (a start's or a jump's): the frames before
+   it left out, so the ring starts at its time (AAC's first piece, its
+   encoder's delay, is before 0) */
+static void dv_sound(const VDEC_OUT *o)
+{
+	long most, rate = dinfo.rate ? dinfo.rate : 1, skip = 0, n = o->frames;
+	const short *pcm = o->pcm;
+	if (o->ms + n * 1000L / rate <= (long)d_from)
+		return;		/* (before the place: passed over) */
+	d_snd_to = (unsigned long)(o->ms + n * 1000L / rate);
+	if (d_snd && !vs_on()) {
+		d_snd = 0;	/* (opened once, from the first piece at the place) */
+		if (o->ms < (long)d_from)
+			skip = ((long)d_from - o->ms) * rate / 1000;
+		if (skip > n)
+			skip = n;
+		if (vs_open(AVS_S16S, d_rate, d_from > (unsigned long)(o->ms > 0 ? o->ms : 0) ? d_from :
+			    (unsigned long)o->ms)) {
+			rs_init(&d_rs, rate, d_rate, dinfo.channels);
+			if (any_frame)
+				vs_play();	/* (the pictures already going: the sound from now) */
+		}
+		pcm += skip * (dinfo.channels == 1 ? 1 : 2);
+		n -= skip;
+	}
+	if (!vs_on() || n <= 0)
+		return;
+	most = rs_most(&d_rs, n);
+	if (most > d_pcm_cap) {
+		free(d_pcm);
+		d_pcm = malloc((size_t)most * 4);
+		d_pcm_cap = d_pcm ? most : 0;
+		if (!d_pcm) {
+			vs_close();	/* (no memory for it: on without it) */
+			return;
+		}
+	}
+	d_pcm_n = rs_run(&d_rs, pcm, n, d_pcm);
+	d_pcm_at = 0;
+}
+
+/* the sound waiting written as far as the ring takes it: 1 while some waits */
+static int dv_flush(void)
+{
+	if (d_pcm_n > d_pcm_at && vs_on()) {
+		long took = vs_write((const unsigned char *)(d_pcm + d_pcm_at * 2), (d_pcm_n - d_pcm_at) * 4);
+		d_pcm_at += took / 4;
+	}
+	if (!vs_on())
+		d_pcm_n = d_pcm_at = 0;
+	return d_pcm_n > d_pcm_at;
+}
+
+static int dv_start(const char *src, unsigned long from)
+{
+	char err[100];
+	long need;
+	int same, want = VDEC_PICTURES;
+	const char *b;
+	stop_quiet();
+	if (!tyuv)
+		tyuv = malloc(sizeof(*tyuv));
+	if (!tyuv) {
+		alert(1, "[3][EVideo: not enough memory|for the video.][ OK ]");
+		return 0;
+	}
+	tc_yuv_init(tyuv, &tcf);
+	if (src != dsrc)
+		snprintf(dsrc, sizeof(dsrc), "%s", src);
+	d_rate = vs_rate16();
+	if (d_rate)
+		want |= VDEC_SOUND;
+	direct = 1;
+	vc_reset(budget, 0);	/* (the Gateway's video kept: given back) */
+	state = PS_CONNECTING;
+	strip_update(STRIP_ALL);
+	status("Opening the video...");
+	busy_bee(1);
+	if (!dv_open(dsrc, want, &dinfo, err, sizeof(err))) {
+		busy_bee(0);
+		state = PS_IDLE;
+		strip_update(STRIP_ALL);
+		status("Not played.");
+		evlog("Direct: %s not opened: %s", url[0] ? "the address" : "the file", err);
+		alert(1, "[1][EVideo can't play this video:|%.40s.][ OK ]", err);
+		return 0;
+	}
+	if (from && !dv_seek((long)from))
+		from = 0;
+	busy_bee(0);
+	evlog("Direct: %d x %d, %ld.%02ld frames a second, %ld s; sound %s %ld Hz, %d channels, at %ld Hz; vdec %s, "
+	      "the screen %s", dinfo.w, dinfo.h, dinfo.fps_x100 / 100, dinfo.fps_x100 % 100, dinfo.length_ms / 1000,
+	      dinfo.sound ? "" : "none", dinfo.rate, dinfo.channels, d_rate, dv_version(), tc_name(&tcf));
+	/* the head as the Gateway's would say it: the window's size, title, length */
+	memset(&head, 0, sizeof(head));
+	head.w = (dinfo.w + 15) & ~15;	/* (16s: the VDI's copy; the rest black) */
+	head.h = dinfo.h;
+	head.fps100 = (int)dinfo.fps_x100;
+	head.duration_ms = (unsigned long)dinfo.length_ms;
+	head.sound = dinfo.sound && d_rate ? AVS_S16S : 0;
+	head.rate = (unsigned long)d_rate;
+	b = url[0] ? strrchr(dsrc, '/') : strrchr(dsrc, '\\');
+	snprintf(head.title, sizeof(head.title), "%s", b ? b + 1 : dsrc);
+	need = (long)head.w * tcf.bytes * head.h;
+	same = off && off_need == need && off_w == head.w && off_h == head.h;
+	if (!same) {
+		free(off);
+		off = malloc((size_t)need);
+		if (!off) {
+			dv_stop();
+			state = PS_IDLE;
+			strip_update(STRIP_ALL);
+			alert(1, "[3][EVideo: not enough memory|for the video.][ OK ]");
+			return 0;
+		}
+		off_need = need, off_w = head.w, off_h = head.h;
+		memset(off, 0, (size_t)need);
+	}
+	off_stride = (long)head.w * tcf.bytes;
+	have_head = 1;
+	head_len = pal_len = 0;		/* (nothing to save: Save as... is the Gateway's) */
+	total_ms = head.duration_ms;
+	play_size = play_fps = 0;
+	at_ms = last_pts = from;
+	d_from = from;
+	d_snd = head.sound != 0;
+	d_pic = d_end = d_snd_end = 0;
+	d_snd_to = 0;
+	d_pcm_n = d_pcm_at = 0;
+	any_frame = ended = seeking = 0;
+	snd_tail = 0;
+	n_shown = n_late = 0;
+	fresh = 1;
+	main_title(head.title);
+	if (!same) {
+		main_resize();
+		main_redraw(0);
+	}
+	state = PS_WAITING;
+	strip_update(STRIP_ALL);
+	say("direct opened");
+	return 1;
+}
+
+/* the sound from its own decoder, until the ring is SND_AHEAD ahead (a
+   turn's share of time at most): 1 when it is, or there is no more */
+#define SND_AHEAD 400
+static int dv_feed(void)
+{
+	char err[100];
+	if (d_snd_end || (!vs_on() && !d_snd)) {
+		if (d_snd_end && vs_playing() && !snd_tail && !dv_flush()) {
+			/* all of it written: the tick's silence would hold the clock
+			   a tenth of a second short of the last pictures; the 200 Hz
+			   clock from where the sound stands, to the end (the
+			   Gateway's, feed_sound) */
+			base = tos_ms() - vs_ms();
+			snd_tail = 1;
+		}
+		return 1;
+	}
+	while (!dv_flush()) {
+		VDEC_OUT o;
+		unsigned long t = tos_ms();
+		int r;
+		if (vs_on() && vs_ahead_ms() >= SND_AHEAD)
+			return 1;
+		if (t - turn_t0 >= TURN_MS)
+			return 0;
+		r = dv_next_sound(&o, err, sizeof(err));
+		vs_poll();	/* (the XBIOS's sound, the FireBee's: its tick from here too) */
+		c_busy += tos_ms() - t;
+		d_t_snd += tos_ms() - t;
+		if (r <= 0) {
+			if (r < 0)
+				evlog("Direct: the sound's decoder stopped: %s", err);
+			d_snd_end = 1;
+			if (vs_on() && !vs_playing())
+				vs_play();	/* (the little there is) */
+			return 1;
+		}
+		if (o.kind == VDEC_PIECE)
+			dv_sound(&o);
+	}
+	return 0;			/* (the ring full) */
+}
+
+/* a jump in the video open: both decoders to the key picture at or before
+   ms, the pictures and sound before it passed over, the picture on the
+   screen until the first at the place; 0 when none is open (it ended) */
+static int dv_jump(unsigned long ms)
+{
+	if (!dv_is_open() || !dv_seek((long)ms))
+		return 0;
+	vs_close();		/* (the sound again from the place) */
+	d_from = ms;
+	d_snd = head.sound != 0;
+	d_pic = d_end = d_snd_end = 0;
+	d_snd_to = 0;
+	d_pcm_n = d_pcm_at = 0;
+	any_frame = ended = 0;
+	snd_tail = 0;
+	at_ms = last_pts = ms;
+	state = PS_WAITING;
+	strip_update(STRIP_ALL);
+	{
+		char l[60];
+		snprintf(l, sizeof(l), "jump to %lu.%lu s", ms / 1000, ms % 1000 / 100);
+		say(l);
+	}
+	return 1;
+}
+
+static void dv_step(void)
+{
+	unsigned long now = tos_ms(), t;
+	char err[100];
+	int did = 0, fed;
+	turn_t0 = now;
+	if (last_turn && now - last_turn > 300 && state == PS_PLAYING && !vs_playing())
+		base += now - last_turn - 20;	/* (a menu or a dialog held the turns: the video waited) */
+	last_turn = now;
+	vs_poll();
+	if (!dv_is_open() || state == PS_PAUSED || state == PS_IDLE || state == PS_ENDED)
+		return;
+	if (state == PS_PLAYING && now - last_second >= 1000) {
+		last_second = now;
+		second();
+		if (nf_on) {
+			char l[100];
+			/* (the rigs: each second's time decoding the pictures, making
+			   them the screen's, decoding the sound) */
+			snprintf(l, sizeof(l), "EVIDEO direct: %lu pictures in %lu ms, made in %lu; sound %lu ms\n",
+				 d_n_dec, d_t_pic, d_t_make, d_t_snd);
+			nf_debug(l);
+		}
+		d_n_dec = d_t_pic = d_t_make = d_t_snd = 0;
+		c_busy += tos_ms() - now;
+		return;
+	}
+	fed = dv_feed();
+	for (;;) {
+		VDEC_OUT o;
+		int r;
+		unsigned long clock;
+		t = tos_ms();
+		if (d_pic) {
+			if (!any_frame) {
+				/* (the first picture when the sound has some ahead, not a
+				   tick's silence at once) */
+				if (!fed && vs_on())
+					break;
+				any_frame = 1;
+				state = PS_PLAYING;
+				status("Playing.");
+				strip_update(STRIP_ALL);
+				last_second = 0;
+				if (vs_on() && !vs_playing())
+					vs_play();
+				base = tos_ms() - d_pic_ms;
+			}
+			clock = clock_ms(tos_ms());
+			if (d_pic_ms > clock)
+				break;	/* (not its time yet) */
+			dv_show();
+			d_shown_at = tos_ms();
+			c_busy += tos_ms() - t;
+			n_shown++, c_shown++;
+			last_pts = d_pic_ms;
+			d_pic = 0;
+			did = 1;
+			continue;
+		}
+		if (d_end) {
+			/* all the pictures shown: the end once the sound has played */
+			if (!vs_playing() || (snd_tail && clock_ms(tos_ms()) >= d_snd_to)) {
+				vs_close();
+				dv_close();
+				ended = 1;
+				state = PS_ENDED;
+				strip_update(STRIP_ALL);
+				status("The end.");
+				{
+					char l[80];
+					snprintf(l, sizeof(l), "frames shown %ld, late %ld", n_shown, n_late);
+					say(l);
+				}
+				say("ended");
+			}
+			break;
+		}
+		if (did && tos_ms() - turn_t0 + frame_ms >= TURN_MS)
+			break;		/* (the next decode the next turn: the events in between) */
+		r = dv_next(&o, err, sizeof(err));
+		vs_poll();	/* (the XBIOS's sound: its tick after each picture, not each turn) */
+		t = tos_ms() - t;
+		c_busy += t;
+		d_t_pic += t;
+		d_n_dec++;
+		c_var += t;
+		did = 1;
+		if (r < 0) {
+			evlog("Direct: the decoder stopped: %s", err);
+			dv_stop();
+			fail("The video can't be decoded further: it may be damaged.");
+			return;
+		}
+		if (r == 0) {
+			d_end = 1;
+			continue;
+		}
+		if (o.kind != VDEC_PICTURE || o.ms < (long)d_from)
+			continue;	/* (a jump: the pictures before the place, decoded unseen) */
+		if (any_frame) {
+			clock = clock_ms(tos_ms());
+			if ((unsigned long)o.ms + 40 < clock && tos_ms() - d_shown_at < 300) {
+				/* (but one made at least each 0.3 s of the clock on the
+				   wall: a machine slower than the video still shows it,
+				   every few pictures) */
+				n_late++, c_late++;
+				continue;	/* (late: passed over, the next one made) */
+			}
+		}
+		{
+			unsigned long m = tos_ms();
+			dv_make(&o);
+			vs_poll();
+			d_t_make += tos_ms() - m;
+			frame_ms = t + tos_ms() - m;	/* (a decode and its making: the next guessed by it) */
+			c_busy += tos_ms() - m;
+			c_var += tos_ms() - m;
+		}
+		d_pic = 1;
+		d_pic_ms = (unsigned long)o.ms;
+	}
+	if (any_frame && !fed)
+		dv_feed();		/* (what the turn has left, for the sound) */
+}
+
 void player_step(void)
 {
 	unsigned long now = tos_ms();
+	if (direct) {
+		dv_step();
+		return;
+	}
 	/* (paused: no reads; the Gateway's clock waits for an Atari that doesn't read) */
 	int busy = 0, owed = skipped, net = (sock >= 0 || fh >= 0) && state != PS_PAUSED;
 	turn_t0 = now;
@@ -1739,7 +2207,7 @@ unsigned long player_wait(void)
 {
 	/* (while the stream comes: no wait, the AES's event call alone between
 	   turns, as a turn is short and the network needs the time) */
-	if ((sock >= 0 || fh >= 0) && state != PS_PAUSED)
+	if ((sock >= 0 || fh >= 0 || (direct && dv_is_open())) && state != PS_PAUSED)
 		return 0;
 	if (state == PS_PLAYING || state == PS_WAITING)
 		return 10;
@@ -1784,7 +2252,7 @@ void player_load(PLOAD *l)
 		l->fps100 = head.fps100;
 	}
 	l->len_ms = (long)total_ms;
-	l->file = fh >= 0;
+	l->file = fh >= 0 || (direct && !url[0]);
 	l->whole = vc_whole() || (sock < 0 && fh < 0);
 	/* the video ready: come ahead of the place played; its scale's most
 	   the Gateway's lead, or the rest of a video all here */

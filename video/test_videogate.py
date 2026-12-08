@@ -58,7 +58,7 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
             return super().send_head()
         size = os.path.getsize(path)
         a, _, b = rng[6:].partition("-")
-        start, end = int(a or 0), int(b) if b else size - 1
+        start, end = int(a or 0), min(int(b), size - 1) if b else size - 1   # (a range past the end: to the end)
         if start >= size:
             self.send_error(416)
             return None

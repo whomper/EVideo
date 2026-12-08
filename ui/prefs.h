@@ -27,6 +27,7 @@ void prefs_set_last(const char *url);
 int prefs_log(void);
 int prefs_sysfsel(void);
 int prefs_sound(void);		/* Settings' Sound: on */
+int prefs_direct(void);		/* Settings' Play through: Direct (an MP4's address decoded here) */
 int prefs_quality(void);	/* its Quality (vsound.h's VQ_*) */
 int prefs_volume(void);		/* the strip's volume, 0 to SND_VOL_MAX (snd.h) */
 void prefs_set_volume(int v);

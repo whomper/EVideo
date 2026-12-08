@@ -21,6 +21,7 @@
 #include "alert.h"
 #include "settings.h"
 #include "prefs.h"
+#include "direct.h"
 #include "vsound.h"
 #include "evlog.h"
 #include "vlib.h"
@@ -111,6 +112,7 @@ void prefs_read(void)
 	o.log = (short)num("LOG", 0, 1, 0);
 	o.sysfsel = (short)num("SYSFSEL", 0, 1, 0);
 	o.sound = (short)num("SOUND", 0, 1, 1);
+	o.direct = (short)num("ROUTE", 0, 1, 0);
 	o.quality = (short)num("QUALITY", 0, VQ_N - 1, VQ_8M12);
 	o.volume = (short)num("VOLUME", 0, SND_VOL_MAX, SND_VOL_MAX);
 	if (get("AUTO", v, 16) && strchr(v, ',')) {
@@ -191,6 +193,8 @@ static const char *note(const char *key)
 		return "; The folder a video was last opened from or saved to";
 	if (!strcmp(key, "SOUND"))
 		return "; Sound: 1 on, 0 off";
+	if (!strcmp(key, "ROUTE"))
+		return "; Play through: 0 the Gateway, 1 Direct (an MP4's address decoded on this Atari)";
 	if (!strcmp(key, "QUALITY"))
 		return "; The sound's quality: 0 8-bit mono 12.5 kHz, 1 8-bit mono 25 kHz, 2 8-bit stereo 12.5 kHz,\r\n"
 		       "; 3 8-bit stereo 25 kHz, 4 16-bit stereo 12.5 kHz, 5 16-bit stereo 25 kHz, 6 16-bit stereo 49 kHz";
@@ -274,6 +278,7 @@ void prefs_flush(void)
 	PUTN("LOG", o.log);
 	PUTN("SYSFSEL", o.sysfsel);
 	PUTN("SOUND", o.sound);
+	PUTN("ROUTE", o.direct);
 	PUTN("QUALITY", o.quality);
 	PUTN("VOLUME", o.volume);
 	if (o.asize) {
@@ -323,6 +328,7 @@ const char *prefs_last(void) { return o.last; }
 int prefs_log(void) { return o.log; }
 int prefs_sysfsel(void) { return o.sysfsel; }
 int prefs_sound(void) { return o.sound; }
+int prefs_direct(void) { return o.direct; }
 int prefs_quality(void) { return o.quality; }
 int prefs_volume(void) { return o.volume; }
 
@@ -553,9 +559,11 @@ static void page_gateway(SETTINGS *s, short x, short y, void *user)
 	short r;
 	(void)y, (void)user;
 	set_text(s, x, set_y(s, 0), "Play through:");
+	if (!dv_capable(0))
+		o.direct = 0;
 	r = set_radio(s, (short)(x + 18), set_y(s, 0), 10, route_l, 2, &o.direct);
-	if (r)
-		set_radio_enable(s, r, 1, 0);	/* (Direct comes with 0.5, on the fast machines) */
+	if (r && !dv_capable(0))
+		set_radio_enable(s, r, 1, 0);	/* (Direct on the fast machines, with vdec.ovl beside the program) */
 	set_text(s, x, set_y(s, 2), "Through the Gateway:");
 	set_text(s, x, set_y(s, 3), "Address:");
 	set_long(s, (short)(x + 10), set_y(s, 3), o.gate, 30, (short)(sizeof(o.gate) - 1), 0);

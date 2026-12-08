@@ -33,13 +33,15 @@ ap.add_argument("--rate", type=int, default=120000, help="the serial bridge's by
 ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":93"))
 ap.add_argument("--nvdi", action="store_true")
 ap.add_argument("--log", action="store_true", help="Write a log on (LOG=1): evideo.log written as it goes")
+ap.add_argument("--secs", type=int, default=120, help="the test card's length: longer where the rows outlast it "
+                "(Falcon-4, a menu tried again: the video ended before the last row, 8 Dec 2026)")
 a = ap.parse_args()
 
 work = os.path.abspath(a.work)
 shutil.rmtree(work, ignore_errors=True)
 # (120 s: long enough that the video still plays at the last row; with 40 the card ended before
 # the Performance window's rows, and they timed a still window, 7 Dec 2026)
-gate, page, srv = card.gateway(work, 120)
+gate, page, srv = card.gateway(work, a.secs)
 
 r = speed.Rig(os.path.join(work, "atari"), a.machine, nvdi=a.nvdi, display=a.display)
 r.extra += r.m.network(a.rate)

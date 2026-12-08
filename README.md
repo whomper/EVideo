@@ -14,6 +14,8 @@ in C for GEM.
   sent from one picture to the next.
 - **With its sound** on the STE, TT, Falcon and FireBee, sent ready for the machine's own sound
   hardware: 8-bit mono at 12.5 kHz up to 16-bit stereo at 49 kHz.
+- **Direct on the fast machines:** a CT63, a V4SA or a FireBee plays an MP4 from its disk or a plain
+  web address itself, decoded on the Atari (H.264 and AAC), without the Gateway.
 - **Pause, 10 s back and on, and a position bar** to go anywhere in the video.
 - **Kept in memory as it comes** (TT RAM where there is some): a jump back plays at once; a video come
   whole can be saved to a disk and played again without the Gateway.
@@ -34,6 +36,7 @@ contains:
 | File | What it is |
 |---|---|
 | `evideo.prg` | the program, for every ST, STE, TT and Falcon |
+| `vdec.ovl` | Direct's decoder (H.264 and AAC), loaded on a CT63, a V4SA or a 68040 only while an MP4 plays |
 | `evideo.hyp`, `evideo.ref` | the help, for EHypView or ST-Guide |
 | `icons/` | the desktop icons |
 
@@ -54,7 +57,10 @@ EVideo plays through **[AERA-Gateway](https://github.com/whomper/AERA-Gateway)**
 small service on a Raspberry Pi: it fetches the video, makes each picture ready for the Atari's
 screen and sends only what changed, so even an 8 MHz ST only copies it to the screen. Its README
 has the setup (`aera-gateway install video`, port 8780). The fast machines (CT63, FireBee, V4SA) are
-to play some videos without it, in a later EVideo.
+play MP4s without it, **Direct**: a file from the disk (File > Open...), or a plain `http://` address
+with Settings, Gateway, **Play through: Direct**, decoded on the Atari by `vdec.ovl` (FFmpeg's H.264
+and AAC decoders, built in AERA-Atari's `common/vdecovl`). The FireBee's zip has its own, for its
+ColdFire.
 
 ## Building
 
@@ -87,7 +93,8 @@ docs/       the design (DESIGN.md), the user guide (GUIDE.md) and pictures
 damaged ones, the encoder against AERA-Atari's reference (byte for byte), and the video service with
 a stand-in yt-dlp. `python3 tests/hatari/play.py WORK MACHINE [--ui]` plays a test card in Hatari
 through the real service and the emulated network (ST:mono, Falcon-4:256, Falcon-4:16, TT:ttmed).
-`make PROFILE=20 build/atari-prof/evideo.prg`, then `python3 tests/hatari/speed.py WORK MACHINE` times
+`python3 tests/hatari/direct.py WORK [--file] [--no-sound]` plays an MP4 Direct on the 68060
+stand-in, over HTTP or from C:. `make PROFILE=20 build/atari-prof/evideo.prg`, then `python3 tests/hatari/speed.py WORK MACHINE` times
 each of the user's actions against the family's speed limits (ST and Falcon-4: the stock machines).
 
 ## Licence

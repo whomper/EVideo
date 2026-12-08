@@ -132,6 +132,21 @@ const char *vs_request(void)
 	return req;
 }
 
+long vs_rate16(void)
+{
+	static const int pref[3] = { VQ_16S25, VQ_16S49, VQ_16S12 };
+	int q, i;
+	if (!machine || !prefs_sound())
+		return 0;
+	q = vs_quality(prefs_quality());
+	if (qual[q].form == SND_S16_STEREO && q_rate[q])
+		return q_rate[q];
+	for (i = 0; i < 3; i++)
+		if (q_rate[pref[i]])
+			return q_rate[pref[i]];
+	return 0;
+}
+
 /* the tick (an interrupt: memory and the DMA only): the place, and
    silence where the ring runs short */
 static void tick(void)

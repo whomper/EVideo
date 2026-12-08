@@ -7,6 +7,7 @@
 #   make help       binary/evideo.hyp and .REF from docs/GUIDE.md (HCP=path to
 #                   hcp: common/tools/build-hcp.sh DIR)
 #   make dist       dist/evideo-x.y.zip and evideo-x.y-firebee.zip, as on the Releases page
+#                   (each with its vdec.ovl: make ovl)
 #   make test       the stream's reader (src/avs.c, under ASan, against
 #                   aeravid's streams and damaged ones); the video kept in
 #                   memory (src/vidcache.c, under ASan); the Gateway's
@@ -37,12 +38,12 @@ endif
 LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/atari/link.ld \
            -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments
 
-OWN     := main draw prefs urldlg strip player about evlog vfile perfwin vsound vlib
+OWN     := main draw prefs urldlg strip player about evlog vfile perfwin vsound vlib direct
 OWNA    := plat_tos
-OWNS    := avs vidcache autofit
-CSRC    := util futil conn charset bidi dirlist medialib libjf json http scrfmt tls_none inflate pic png jpegdc
+OWNS    := avs vidcache autofit resamp
+CSRC    := util futil conn charset bidi dirlist medialib libjf json http scrfmt tls_none inflate pic png jpegdc ovl
 CATARI  := libc tos gem crash net_tos sting vidcopy_cf bigbuf snd feed term sndvol
-CUI     := mbar alert dialog field clip text settings dlgbuild popup click busy picpens eye av aboutbox aboutline help transport cpucheck filepick fsel loadwin libwin libgem
+CUI     := mbar alert dialog field clip text settings dlgbuild popup click busy picpens eye av aboutbox aboutline help transport cpucheck filepick fsel loadwin libwin libgem tcpix tcyuv
 SNDOBJ  := $(O)/feed_s.o $(O)/sndxb.o $(O)/feedxb.o
 # FB=1 (make fb, through mkfirebee): the FireBee's sound, the XBIOS's calls
 # alone (sndfb.c as the whole of it, SND_XB_ONLY) and the tick from GEM's
@@ -53,7 +54,8 @@ CFLAGS  += -DSND_XB_ONLY
 SNDOBJ  :=
 endif
 OBJS    := $(O)/crt0.o $(O)/nf.o $(O)/crash_s.o $(O)/sting_s.o $(O)/vidcopy_s.o $(SNDOBJ) \
-           $(addprefix $(O)/,$(addsuffix .o,$(OWN) $(OWNA) $(OWNS) $(CSRC) $(CATARI) $(CUI))) $(O)/gem_emu.o $(O)/tjpgd.o
+           $(addprefix $(O)/,$(addsuffix .o,$(OWN) $(OWNA) $(OWNS) $(CSRC) $(CATARI) $(CUI))) $(O)/gem_emu.o $(O)/tjpgd.o \
+           $(O)/vdec_imports.o
 HDRS    := $(wildcard src/*.h ui/*.h atari/*.h common/src/*.h common/atari/*.h common/atari/include/*.h common/ui/*.h)
 
 all: binary/evideo.prg
@@ -90,6 +92,17 @@ $(O)/sndxb.o: common/atari/sndfb.c $(HDRS) | $(O)
 	$(CC) $(CFLAGS) -DSND_XB_IN -c -o $@ $<
 $(O)/feedxb.o: common/atari/feedfb.c $(HDRS) | $(O)
 	$(CC) $(CFLAGS) -DFEED_XB_IN -c -o $@ $<
+# VDEC.OVL's calls into the program, as common/vdecovl's build lists them
+# (mkovl.py: its CRC checked when the overlay is loaded, direct.c)
+# (a rule only while it is missing: mkfirebee.py's make -n -B would list
+# the overlays' whole build among the program's commands)
+VDECIMP := common/vdecovl/build/vdec_imports.c
+ifeq ($(wildcard $(VDECIMP)),)
+$(VDECIMP):
+	$(MAKE) -C common/vdecovl
+endif
+$(O)/vdec_imports.o: $(VDECIMP) | $(O)
+	$(CC) $(CFLAGS) -c -o $@ $<
 $(O)/tjpgd.o: common/third_party/tjpgd/tjpgd.c | $(O)
 	$(CC) $(CFLAGS) -c -o $@ $<
 $(O)/crt0.o: common/atari/crt0.S | $(O)
@@ -136,12 +149,14 @@ binary/vdec.ovl binary/vdecfb.ovl &: FORCE | binary
 # ColdFire build)
 DIST    := binary/evideo.prg binary/evideo.hyp binary/evideo.ref
 ICONS   := icons/evideo.rsc icons/evideonv.rsc icons/evideo.icn icons/evideomk.icn
-dist: all fb help
+dist: all fb help ovl
 	rm -rf dist
 	mkdir -p dist/zip/icons dist/zipfb/icons
 	cp $(DIST) dist/zip/
+	cp binary/vdec.ovl dist/zip/vdec.ovl
 	cp $(ICONS) dist/zip/icons/
 	cp binary/evideofb.prg dist/zipfb/evideo.prg
+	cp binary/vdecfb.ovl dist/zipfb/vdec.ovl
 	cp binary/evideo.hyp binary/evideo.ref dist/zipfb/
 	cp $(ICONS) dist/zipfb/icons/
 	cd dist/zip && zip -q -9 -r ../evideo-$(VERSION_STR).zip .
@@ -163,7 +178,10 @@ $(H)/test_vidcache: tests/host/test_vidcache.c src/vidcache.c src/vidcache.h | $
 
 $(H)/test_autofit: tests/host/test_autofit.c src/autofit.c src/autofit.h | $(H)
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -o $@ tests/host/test_autofit.c src/autofit.c
-test: $(H)/aeravid $(H)/aeravid-asan $(H)/test_avs $(H)/test_vidcache $(H)/test_autofit
+$(H)/test_resamp: tests/host/test_resamp.c src/resamp.c src/resamp.h | $(H)
+	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -o $@ tests/host/test_resamp.c src/resamp.c -lm
+test: $(H)/aeravid $(H)/aeravid-asan $(H)/test_avs $(H)/test_vidcache $(H)/test_autofit $(H)/test_resamp
+	$(H)/test_resamp
 	$(H)/test_vidcache
 	$(H)/test_autofit
 	python3 video/test_aeravid.py $(H)/aeravid-asan
