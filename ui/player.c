@@ -115,6 +115,7 @@ static long ahead_ms = 2000;		/* the video the Gateway sends ahead of its clock 
 static long snd_pos, snd_off;
 static int snd_tail;			/* all of the sound written: the 200 Hz clock to the end */
 static int snd_tried;			/* the sound's ring opened (or not) for this start or jump */
+static int snd_dead;			/* the DMA's place stood with sound written: not opened again */
 static int rep_done;			/* a library video's place told to its server (vlib.c) */
 
 /* a library video ("jellyfin:<id>") left: where it stopped, or that it
@@ -1273,6 +1274,37 @@ static void status_playing(void)
 	status(t);
 }
 
+/* the sound's clock standing with sound written ahead of it (a DMA that
+   doesn't run: an emulator without sound, a machine whose sound is
+   broken) would hold the video at its place for ever: after 2.5 s of it,
+   on without the sound, the 200 Hz clock from where it stood, as when
+   another program has the sound; not opened again until EVideo starts
+   again. Each second's (the time paused passed over) */
+static void snd_watch(void)
+{
+	static unsigned long ms, moved, seen;
+	unsigned long now = tos_ms(), v;
+	if (!vs_playing() || snd_tail) {
+		seen = 0;
+		return;
+	}
+	v = vs_ms();
+	if (!seen || now - seen > 1500 || v != ms) {
+		ms = v;
+		moved = seen = now;
+		return;
+	}
+	seen = now;
+	if (now - moved >= 2500 && vs_ahead_ms() > 0) {
+		evlog("sound: its place stood %lu ms with %ld ms written ahead: on without it", now - moved,
+		      vs_ahead_ms());
+		base = now - v;
+		vs_close();
+		snd_dead = 1;
+		seen = 0;
+	}
+}
+
 static void second(void)
 {
 	char s[80];
@@ -1290,6 +1322,7 @@ static void second(void)
 			 vs_ahead_ms(), vs_underruns(), vs_ms(), last_pts, vc_last_ms());
 		nf_debug(l);	/* (the rigs': the sound's lead, as it plays) */
 	}
+	snd_watch();
 	strip_update(STRIP_TIME);
 }
 
@@ -1486,7 +1519,7 @@ static int sound_prepare(unsigned long ms)
 	long pos = vc_start(), n;
 	snd_tail = 0;
 	snd_tried = 1;
-	if (!head.sound || !vs_open(head.sound, (long)head.rate, ms))
+	if (snd_dead || !head.sound || !vs_open(head.sound, (long)head.rate, ms))
 		return 0;
 	snd_pos = -1;
 	for (;;) {
@@ -1825,6 +1858,8 @@ static void dv_sound(const VDEC_OUT *o)
 	if (o->ms + n * 1000L / rate <= (long)d_from)
 		return;		/* (before the place: passed over) */
 	d_snd_to = (unsigned long)(o->ms + n * 1000L / rate);
+	if (d_snd && snd_dead)
+		d_snd = 0;	/* (a DMA that didn't run: on without it) */
 	if (d_snd && !vs_on()) {
 		d_snd = 0;	/* (opened once, from the first piece at the place) */
 		if (o->ms < (long)d_from)
