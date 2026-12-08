@@ -15,13 +15,13 @@
    FireBee's ColdFire) and VDEC.OVL is beside the program; why not in
    *why otherwise (for the log) */
 int dv_capable(const char **why);
-/* 1: an address Direct plays: http:// (and https:// once TLS is here)
-   to a file named .mp4, .m4v or .mov */
+/* 1: an address Direct plays: http:// or https:// (TLS.OVL) to a file
+   named .mp4, .m4v or .mov */
 int dv_url(const char *url);
 /* 1: a file Direct plays, by its name */
 int dv_file(const char *path);
 
-/* the video opened (path a file's, or an http:// address): the overlay
+/* the video opened (path a file's, or an http:// or https:// address): the overlay
    loaded, the source opened, its index read; with VDEC_SOUND in want, a
    second decoder for its sound alone (info says it). 0 with err said */
 int dv_open(const char *src, int want, VDEC_INFO *info, char *err, int errlen);

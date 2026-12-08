@@ -7,7 +7,8 @@
 #   make help       binary/evideo.hyp and .REF from docs/GUIDE.md (HCP=path to
 #                   hcp: common/tools/build-hcp.sh DIR)
 #   make dist       dist/evideo-x.y.zip and evideo-x.y-firebee.zip, as on the Releases page
-#                   (each with its vdec.ovl: make ovl)
+#                   (each with its vdec.ovl, make ovl, and tls.ovl and cacert.pem
+#                   for Direct's https: the FireBee's its own ColdFire builds)
 #   make test       the stream's reader (src/avs.c, under ASan, against
 #                   aeravid's streams and damaged ones); the video kept in
 #                   memory (src/vidcache.c, under ASan); the Gateway's
@@ -41,8 +42,8 @@ LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/ata
 OWN     := main draw prefs urldlg strip player about evlog vfile perfwin vsound vlib direct
 OWNA    := plat_tos
 OWNS    := avs vidcache autofit
-CSRC    := util futil conn charset bidi dirlist medialib libjf json http scrfmt tls_none inflate pic png jpegdc ovl resamp
-CATARI  := libc tos gem crash net_tos sting vidcopy_cf bigbuf snd feed term sndvol
+CSRC    := util futil conn charset bidi dirlist medialib libjf json http scrfmt inflate pic png jpegdc ovl resamp
+CATARI  := libc tos gem crash net_tos sting vidcopy_cf bigbuf snd feed term sndvol tls_ovl
 CUI     := mbar alert dialog field clip text settings dlgbuild popup click busy picpens eye av aboutbox aboutline help transport cpucheck filepick fsel loadwin libwin libgem tcpix tcyuv
 SNDOBJ  := $(O)/feed_s.o $(O)/sndxb.o $(O)/feedxb.o
 # FB=1 (make fb, through mkfirebee): the FireBee's sound, the XBIOS's calls
@@ -157,10 +158,13 @@ dist: all fb help ovl
 	mkdir -p dist/zip/icons dist/zipfb/icons
 	cp $(DIST) dist/zip/
 	cp binary/vdec.ovl dist/zip/vdec.ovl
+	cp common/tlsovl/tls.ovl dist/zip/tls.ovl
+	cp common/certs/CACERT.PEM dist/zip/cacert.pem
 	cp $(ICONS) dist/zip/icons/
 	cp binary/evideofb.prg dist/zipfb/evideo.prg
 	cp binary/vdecfb.ovl dist/zipfb/vdec.ovl
-
+	cp common/tlsovl/tlsfb.ovl dist/zipfb/tls.ovl
+	cp common/certs/CACERT.PEM dist/zipfb/cacert.pem
 	cp binary/evideo.hyp binary/evideo.ref dist/zipfb/
 	cp $(ICONS) dist/zipfb/icons/
 	cd dist/zip && zip -q -9 -r ../evideo-$(VERSION_STR).zip .

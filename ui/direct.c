@@ -3,8 +3,8 @@
 /*
  * direct.c - direct.h: VDEC.OVL loaded (common's ovl_load_tail_pf with
  * ovl_imports: the overlay's calls to malloc and the rest placed at this
- * program's), and the bytes it reads: a file's through GEMDOS, an HTTP
- * address's in parts (common's http.c with a Range: each part asked once,
+ * program's), and the bytes it reads: a file's through GEMDOS, an HTTP or
+ * HTTPS (TLS.OVL's) address's in parts (common's http.c with a Range: each part asked once,
  * a few kept, as the MP4's index and its pictures and sound are read in
  * places, not in one run, the pictures' and the sound's each at its own).
  */
@@ -15,6 +15,9 @@
 #include "plat.h"
 #include "util.h"
 #include "http.h"
+#include "conn.h"
+#include "tls.h"
+#include "tlsovl.h"
 #include "ovl.h"
 #include "vdecovl.h"
 #include "evlog.h"
@@ -97,14 +100,33 @@ int dv_url(const char *u)
 {
 	const char *q;
 	long n;
-	if (strncmp(u, "http://", 7))
-		return 0;	/* (https: TLS.OVL's, still to come for EVideo) */
+	if (strncmp(u, "http://", 7) && strncmp(u, "https://", 8))
+		return 0;
 	q = strpbrk(u, "?#");
 	n = q ? (long)(q - u) : (long)strlen(u);
 	return mp4_name(u, n);
 }
 
 /* ---- the source ---- */
+
+/* https: the family's TLS.OVL beside the program, with CACERT.PEM and the
+   files it keeps (ROOTS.DAT, SEED.DAT, SIGS.DAT), as EPlay's; the
+   handshake's sums on the DSP where there is one (a CT63's Falcon) */
+static void tls_paths(void)
+{
+	static int done;
+	const char *d = app_dir();
+	if (done)
+		return;
+	done = 1;
+	snprintf(tls_ovl_path, sizeof(tls_ovl_path), "%stls.ovl", d);
+	snprintf(conn_cacert, sizeof(conn_cacert), "%scacert.pem", d);
+	snprintf(tls_roots_cache, sizeof(tls_roots_cache), "%sroots.dat", d);
+	snprintf(tls_seed_path, sizeof(tls_seed_path), "%sseed.dat", d);
+	snprintf(tls_sigs_path, sizeof(tls_sigs_path), "%ssigs.dat", d);
+	tls_ovl_dsp(0, 1);
+	tls_ovl_dsp(1, 1);
+}
 
 /* an address's parts: PARTS of PART bytes each, the oldest used given up */
 #define PART (64L << 10)
@@ -271,8 +293,9 @@ int dv_open(const char *src, int want, VDEC_INFO *info, char *err, int errlen)
 		snprintf(err, (size_t)errlen, "this Atari doesn't decode videos");
 		return 0;
 	}
-	if (!strncmp(src, "http://", 7)) {
+	if (!strncmp(src, "http://", 7) || !strncmp(src, "https://", 8)) {
 		int i;
+		tls_paths();
 		if (!net_init()) {
 			snprintf(err, (size_t)errlen, "there is no network: start STinG or MiNTnet first");
 			return 0;
