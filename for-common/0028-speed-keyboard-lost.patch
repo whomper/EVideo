@@ -1,0 +1,98 @@
+From ce51413b5b61d47923a0c5054a4637816d36d6fe Mon Sep 17 00:00:00 2001
+From: AERA | Erez Yaary <yaary@me.com>
+Date: Tue, 8 Dec 2026 20:42:39 +0000
+Subject: [PATCH] speed.py: Hatari's lost keyboard interrupt seen and the rig
+ run once more
+
+Under FAKESTNG's stream Hatari's keyboard ACIA can hold its interrupt
+raised (status 0x83) while the MFP reads GPIP4 high with nothing
+pending: no edge comes again, and keys and the mouse are lost for good.
+EVideo's Falcon-4 speed rig met it in about a quarter of its runs
+("View > Performance: no window came"); an mfp_write trace showed no
+program writing the MFP's register B after boot, so it is the
+emulator's.
+
+Rig.keyboard_lost() asks Hatari's debugger through the rig's --cmd-fifo
+(info acia, info mfp) and finds that state; Rig.lost_input(what), for a
+rig whose menu or key got no answer, raises KeyboardLost on it;
+again_once(rig, e) says "Hatari lost the keyboard interrupt", stops the
+machine and runs the rig once more with the same arguments, and a second
+one fails it (AERA_SPEED_AGAIN).
+
+Checked on a hung run's console (ACIA 0x83, GPIP 0x31: lost) and on the
+healthy states (0x02/0x31, 0x83 with GPIP4 low: not lost).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SZeNoDgEdiAAvsfsmMXqtX
+---
+ tests/speed/speed.py | 47 ++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 47 insertions(+)
+
+diff --git a/tests/speed/speed.py b/tests/speed/speed.py
+index ae5e8ad57..7d3db4dea 100644
+--- a/tests/speed/speed.py
++++ b/tests/speed/speed.py
+@@ -60,6 +60,20 @@ JOB_000 = 100   # a sliced job's turns between event calls on a 68000 (guideline
+ JOB_030 = 50    # and on a 68020 or better
+ 
+ 
++class KeyboardLost(RuntimeError):
++    """Hatari's keyboard interrupt lost (Rig.keyboard_lost): not the program's"""
++
++
++def again_once(rig, e):
++    """a KeyboardLost: the rig stopped, the line said, and the same rig run
++    once more (its arguments as given); a second one fails it"""
++    print("  %s" % e, flush=True)
++    rig.stop()
++    if os.environ.get("AERA_SPEED_AGAIN"):
++        sys.exit("%s again: the run failed" % e)
++    os.execve(sys.executable, [sys.executable] + sys.argv, dict(os.environ, AERA_SPEED_AGAIN="1"))
++
++
+ class Rig:
+     def __init__(self, work, machine, nvdi=False, display=":91", extra=()):
+         self.work = os.path.abspath(work)
+@@ -228,6 +242,39 @@ class Rig:
+         time.sleep(1)
+         self.click(title_x + 20, row_y)
+ 
++    # Hatari's lost keyboard interrupt (EVideo, 8 Dec 2026): under FAKESTNG's
++    # stream the keyboard ACIA can hold its interrupt raised (status 0x83)
++    # while the MFP reads GPIP4 high with nothing pending, and no edge comes
++    # again: keys and the mouse are lost for good. No program wrote the MFP's
++    # register B (Hatari's mfp_write trace), so it is the emulator's, not
++    # the program's. A rig whose menu or key got no answer asks lost_input();
++    # KeyboardLost then runs the rig once more (again_once), and a second
++    # one fails it. Needs Hatari's --cmd-fifo among the rig's extra arguments.
++    def keyboard_lost(self):
++        """1 when Hatari shows the lost interrupt: the keyboard ACIA's IRQ
++        set (status bit 7) and GPIP4 high"""
++        fifo = next((self.extra[i + 1] for i, a in enumerate(self.extra[:-1]) if a == "--cmd-fifo"), None)
++        if not fifo or not self.hatari:
++            return False
++        start = os.path.getsize(self.log)
++        for c in ("hatari-debug info acia", "hatari-debug info mfp"):
++            with open(fifo, "w") as f:
++                f.write(c + "\n")
++            time.sleep(1)
++        with open(self.log, "rb") as f:
++            f.seek(start)
++            t = f.read().decode("latin-1")
++        acia = re.search(r"Keyboard ACIA:\s*- Control / status: 0x([0-9a-fA-F]+)", t)
++        gpip = re.search(r"General Purpose Pins:\s*0x([0-9a-fA-F]+)", t)
++        return bool(acia and gpip and int(acia.group(1), 16) & 0x80 and int(gpip.group(1), 16) & 0x10)
++
++    def lost_input(self, what):
++        """after a menu or a key that got no answer: KeyboardLost where
++        Hatari lost the keyboard interrupt (else nothing: the caller fails
++        as it would)"""
++        if self.keyboard_lost():
++            raise KeyboardLost("Hatari lost the keyboard interrupt (%s)" % what)
++
+     def act(self, what, budget, do, job=False, moving=False):
+         """does it, waits until the Atari is still, and keeps the longest
+         stretch that came meanwhile. job=True for an action that starts a
+-- 
+2.43.0
+
