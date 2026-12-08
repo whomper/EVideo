@@ -127,6 +127,7 @@ try:
             r.key(key)
             if wait_for(text, 4, n):
                 return
+        r.lost_input("%s: %r didn't come" % (key, text))
         raise RuntimeError("%s: %r didn't come" % (key, text))
 
     def perf_menu():
@@ -138,6 +139,7 @@ try:
                 return
             print("  View > Performance again")
             r.menu(148, 27)
+        r.lost_input("View > Performance: no window came")
         raise RuntimeError("View > Performance: no window came")
     press_until("space", "EVIDEO status: Paused.")
     r.act("View > Performance opened (paused)", speed.WINDOW, perf_menu, moving=True)
@@ -150,6 +152,12 @@ try:
     if any("EVIDEO status: The end." in l for l in lines()):
         raise RuntimeError("the video ended before the last row: its rows timed a still window")
     rc = r.report()
+except speed.KeyboardLost as e:
+    # (Hatari's, not EVideo's: common's speed.py, 8 Dec 2026) the machine, the Gateway and the site
+    # stopped, and the rig run once more; a second one fails it
+    gate.stop()
+    srv.shutdown()
+    speed.again_once(r, e)
 finally:
     r.stop()
     gate.stop()
