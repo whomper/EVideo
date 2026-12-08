@@ -37,6 +37,8 @@ ap.add_argument("--fps", type=int, default=25)
 ap.add_argument("--file", action="store_true", help="from C: (the INF's OPEN=), not the web server")
 ap.add_argument("--no-sound", action="store_true")
 ap.add_argument("--ovl", default=os.path.join(ROOT, "binary", "vdec.ovl"), help="the vdec.ovl to try (a common patch's)")
+ap.add_argument("--https", action="store_true", help="from a web server here over TLS: a CA made for the run its "
+                "cacert.pem, tls.ovl and tls060.ovl beside the program (MACHINE CT63: a 68060 without _CF_)")
 ap.add_argument("--rate", type=int, default=400000, help="the serial bridge's bytes a second")
 ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":96"))
 a = ap.parse_args()
@@ -55,6 +57,29 @@ subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=%s:
                ["-movflags", "+faststart", clip], check=True)
 srv, port = tv.serve(www)
 url = "http://127.0.0.1:%d/card.mp4" % port
+if a.https:
+    # a CA of the run's own and the server's certificate for 127.0.0.1, signed by it (the name a DNS
+    # name too: BearSSL compares the name asked for with those; FAKESTNG finds no localhost); the server's
+    # socket wrapped in TLS (1.2, an EC key: P-256, as TLS.OVL's handshake goes quickest)
+    import ssl
+    ca = os.path.join(work, "ca")
+    os.makedirs(ca)
+    run = lambda *c: subprocess.run(list(c), check=True, cwd=ca, capture_output=True)  # noqa: E731
+    run("openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", "ca.key")
+    run("openssl", "req", "-x509", "-new", "-key", "ca.key", "-subj", "/CN=EVideo rig CA", "-days", "2", "-out", "ca.pem",
+        "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign")
+    run("openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", "srv.key")
+    run("openssl", "req", "-new", "-key", "srv.key", "-subj", "/CN=127.0.0.1", "-out", "srv.csr")
+    with open(os.path.join(ca, "ext"), "w") as f:
+        f.write("subjectAltName=DNS:127.0.0.1,IP:127.0.0.1\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n")
+    run("openssl", "x509", "-req", "-in", "srv.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days", "2",
+        "-extfile", "ext", "-out", "srv.pem")
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_cert_chain(os.path.join(ca, "srv.pem"), os.path.join(ca, "srv.key"))
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    url = "https://127.0.0.1:%d/card.mp4" % port
 
 r = speed.Rig(os.path.join(work, "atari"), a.machine, display=a.display)
 if not a.no_sound:
@@ -68,6 +93,11 @@ shutil.copy(a.ovl, os.path.join(work, "vdec.ovl"))
 r.put(os.path.join(work, "vdec.ovl"))
 if a.file:
     r.put(clip)
+if a.https:
+    for f in ("tls.ovl", "tls060.ovl"):
+        r.put(os.path.join(ROOT, "common", "tlsovl", f))
+    shutil.copy(os.path.join(work, "ca", "ca.pem"), os.path.join(work, "cacert.pem"))
+    r.put(os.path.join(work, "cacert.pem"))
 r.write("evideo.inf", "NATFEATS=1\n\nLOG=1\n\nROUTE=1\n\nGATE=127.0.0.1\n\nADDRESS=%s\n\nFOLDER=C:\\\n" % url +
         ("\nSYSFSEL=1\n" if a.file else ""))
 failed = 0
