@@ -8,7 +8,7 @@ the main window it uncovered must be drawn again at once, the same as
 before Settings opened (guidelines 3.5: the window behind a dialog is
 drawn while the dialog waits, not when it closes).
 
-    python3 tests/hatari/xaaes.py WORK [--machine tt|falcon]
+    python3 tests/hatari/xaaes.py WORK [--machine tt|falcon|ct60]  (ct60: a 68060, the overlays' row)
 
 Exit 1 when the uncovered part differs, or a step didn't come.
 """
@@ -27,7 +27,7 @@ import machines  # noqa: E402
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("work")
-ap.add_argument("--machine", default="tt", choices=["tt", "falcon"])
+ap.add_argument("--machine", default="tt", choices=["tt", "falcon", "ct60"])
 ap.add_argument("--prg", default=os.path.join(ROOT, "binary", "evideo.prg"))
 ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":97"))
 a = ap.parse_args()
