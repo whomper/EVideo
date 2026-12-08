@@ -50,6 +50,7 @@
 #include "vlib.h"
 #include "direct.h"
 #include "tcyuv.h"
+#include "tcyuv8.h"
 #include "resamp.h"
 
 #define Logbase() ((unsigned char *)trap14_w(3))
@@ -144,6 +145,10 @@ static char dsrc[URL_MAX];		/* its file or address */
 static TC_FORM tcf;
 static int tc_ok;			/* the screen is true colour: tcf says its form */
 static TC_YUV *tyuv;
+static TC_YUV8 *t8;			/* a 256-colour screen's: the family's picture pens (tcyuv8) */
+static uint8_t *d_row;			/* (f6: a row's pens before tc8_planes makes them planes) */
+static int d_bpp;			/* the picture kept off the screen: its bytes a pixel (8 bits: 1) */
+#define DV_SCREEN (tc_ok || PENS8)	/* a screen Direct plays on: true colour, or 256 colours */
 static VDEC_INFO dinfo;
 static int d_pic;			/* a picture in off, waiting for its time */
 static unsigned long d_pic_ms;
@@ -151,7 +156,8 @@ static int d_end;			/* the pictures' decoder has given all */
 static int d_snd_end;			/* the sound's has */
 static unsigned long d_snd_to;		/* where the sound decoded so far ends, the video's ms */
 static unsigned long d_shown_at;	/* when the last picture was shown (tos_ms) */
-static unsigned long d_t_pic, d_t_make, d_t_snd, d_n_dec;	/* (the rigs: each second's time decoding, making, the sound's) */
+static unsigned long d_t_pic, d_t_make, d_t_snd, d_n_dec;
+static long d_s_shown, d_s_late;		/* (the counts at the last second's line) */	/* (the rigs: each second's time decoding, making, the sound's) */
 static int d_snd;			/* the sound wanted: opened with its first piece */
 static long d_rate;			/* the DMA's rate for it */
 static RESAMP d_rs;
@@ -164,6 +170,7 @@ static void dv_step(void);
 static void dv_stop(void);
 
 static short pal_n, pal_first, pal_rgb[256][3];	/* the stream's palette (VDI's 0-1000) */
+#define PENS8 (fmt == AVS_F6 || fmt == AVS_C8)	/* the family's picture pens, 192-255 */
 static int pal_held;
 static short saved16[16][3];
 
@@ -234,9 +241,17 @@ void player_init(void)
 	case 1: fmt = AVS_MONO; gbs = 2; shift = 1; break;
 	case 2: fmt = AVS_ST2; gbs = 4; shift = 2; break;
 	case 4: fmt = AVS_ST4; gbs = 8; shift = 3; break;
-	case 8: fmt = AVS_F6; gbs = 16; shift = 4; break;
+	case 8: fmt = AVS_F6; gbs = 16; shift = 4; break;	/* (c8 below: a card's packed pixels) */
 	case 16: fmt = AVS_TC16; gbs = 32; shift = 5; break;
 	default: fmt = 0; break;
+	}
+	if (planes == 8) {
+		/* a graphics card's 256 colours, a byte a pixel (vq_scrninfo's
+		   word 0: 2, packed pixels): c8, the same pens as f6, 16 bytes
+		   a group of 16 (DESIGN.md 3.3); else the Falcon's planes, f6 */
+		static short info[272];
+		if (vq_scrninfo(vdi_h, info) && info[0] == 2)
+			fmt = AVS_C8;
 	}
 	if (planes >= 15) {
 		/* (the form from the VDI where it says it, else tcpix's Falcon) */
@@ -385,7 +400,7 @@ static short dark_pen(void)
 {
 	int i, best = 0;
 	long bv = 1L << 30;
-	if (!pal_held || fmt == AVS_F6)
+	if (!pal_held || PENS8)
 		return 1;
 	for (i = 0; i < pal_n && i < 16; i++) {
 		long v = (long)pal_rgb[i][0] + pal_rgb[i][1] + pal_rgb[i][2];
@@ -430,7 +445,7 @@ void player_topped(int on)
 {
 	int i, was = pal_held;
 	if (on && pal_n && !pal_held) {
-		if (fmt == AVS_F6) {
+		if (PENS8) {
 			pal_held = picpens_take(vdi_h, pal_n, (const short (*)[3])pal_rgb);
 		} else if ((fmt == AVS_ST4 || fmt == AVS_ST2) && prefs_own_colours()) {
 			for (i = 0; i < pal_n && i < 16; i++) {
@@ -440,7 +455,7 @@ void player_topped(int on)
 			pal_held = 1;
 		}
 	} else if (!on && pal_held) {
-		if (fmt == AVS_F6)
+		if (PENS8)
 			picpens_give(vdi_h);
 		else
 			for (i = 0; i < pal_n && i < 16; i++)
@@ -524,6 +539,7 @@ static const char *fmt_name(void)
 	case AVS_ST2: return "st2";
 	case AVS_ST4: return "st4";
 	case AVS_F6: return "f6";
+	case AVS_C8: return "c8";
 	case AVS_TC16: return "tc16";
 	}
 	return "";
@@ -663,7 +679,7 @@ void player_play(const char *u, unsigned long from)
 	} else if (state == PS_ENDED || state == PS_IDLE)
 		rep_done = 0;		/* (the same again, from a place) */
 	stop_quiet();
-	if (!fmt && !(prefs_direct() && dv_url(u) && dv_capable(0) && tc_ok)) {
+	if (!fmt && !(prefs_direct() && dv_url(u) && dv_capable(0) && DV_SCREEN)) {
 		alert(1, "[1][EVideo plays on screens of 2, 4,|16 or 256 colours, true colour|and monochrome.][ OK ]");
 		return;
 	}
@@ -680,7 +696,7 @@ void player_play(const char *u, unsigned long from)
 	snprintf(url, sizeof(url), "%s", u);
 	at_ms = from;
 	last_pts = from;	/* (the position shown from the jump's own while it connects) */
-	if (prefs_direct() && dv_url(u) && dv_capable(0) && tc_ok) {
+	if (prefs_direct() && dv_url(u) && dv_capable(0) && DV_SCREEN) {
 		dv_start(u, from);	/* (an MP4's address: decoded here) */
 		return;
 	}
@@ -749,7 +765,7 @@ void player_pause(void)
    planes 6 and 7 set) */
 static void blank_off(void)
 {
-	memset(off, 0, (size_t)off_need);
+	memset(off, fmt == AVS_C8 ? 192 : 0, (size_t)off_need);	/* (c8: pen 192, as f6's) */
 	if (fmt == AVS_F6) {
 		long i;
 		for (i = 12; i < off_need; i += 16)
@@ -824,9 +840,9 @@ int player_open_file(const char *path)
 	if (dv_file(path)) {
 		/* an MP4: Direct's alone (decoded here) */
 		const char *why;
-		if (!dv_capable(&why) || !tc_ok) {
+		if (!dv_capable(&why) || !DV_SCREEN) {
 			alert(1, "[1][EVideo can't play this MP4 here:|%.40s.][ OK ]",
-			      !tc_ok ? "Direct plays on a true-colour screen" : why);
+			      !DV_SCREEN ? "Direct plays in 256 colours or true colour" : why);
 			return 0;
 		}
 		b = strrchr(path, '\\');
@@ -1758,8 +1774,8 @@ static void dv_show(void)
 		return;
 	}
 	if (bytes_line() && main_whole(&pic)) {
-		long bpl = bytes_line(), row = (long)pic.w * tcf.bytes, y;
-		unsigned char *scr = Logbase() + (long)pic.y * bpl + (long)pic.x * tcf.bytes;
+		long bpl = bytes_line(), row = (long)pic.w * d_bpp, y;
+		unsigned char *scr = Logbase() + (long)pic.y * bpl + (long)pic.x * d_bpp;
 		const unsigned char *src = off;
 		int hide, took;
 		graf_mkstate(&mx, &my, &mb, &d);
@@ -1784,9 +1800,18 @@ static void dv_make(const VDEC_OUT *o)
 {
 	int y;
 	unsigned char *d = off;
-	for (y = 0; y < dinfo.h; y++, d += off_stride)
-		tc_yuv_row(tyuv, y, o->plane[0] + (long)y * o->lines[0], o->plane[1] + (long)(y >> 1) * o->lines[1],
-			   o->plane[2] + (long)(y >> 1) * o->lines[2], d, dinfo.w);
+	for (y = 0; y < dinfo.h; y++, d += off_stride) {
+		const uint8_t *py = o->plane[0] + (long)y * o->lines[0], *pu = o->plane[1] + (long)(y >> 1) * o->lines[1],
+			      *pv = o->plane[2] + (long)(y >> 1) * o->lines[2];
+		if (!t8)
+			tc_yuv_row(tyuv, y, py, pu, pv, d, dinfo.w);
+		else if (fmt == AVS_C8)
+			tc8_row(t8, y, py, pu, pv, d, dinfo.w);	/* (a card's bytes: the pens as they are) */
+		else {
+			tc8_row(t8, y, py, pu, pv, d_row, dinfo.w);	/* (the Falcon's: made planes) */
+			tc8_planes(d_row, d, head.w / 16);
+		}
+	}
 }
 
 /* a piece of sound into the ring, resampled; what doesn't fit waits. The
@@ -1850,13 +1875,26 @@ static int dv_start(const char *src, unsigned long from)
 	int same, want = VDEC_PICTURES;
 	const char *b;
 	stop_quiet();
-	if (!tyuv)
-		tyuv = malloc(sizeof(*tyuv));
-	if (!tyuv) {
+	if (tc_ok) {
+		/* true colour: the screen's form (tcyuv) */
+		if (!tyuv)
+			tyuv = malloc(sizeof(*tyuv));
+		if (tyuv)
+			tc_yuv_init(tyuv, &tcf);
+		d_bpp = tcf.bytes;
+	} else {
+		/* 256 colours: the family's picture pens (tcyuv8), held while
+		   EVideo's window is on top, as the Gateway's (player_topped) */
+		if (!t8)
+			t8 = malloc(sizeof(*t8));
+		if (t8)
+			tc8_init(t8);
+		d_bpp = 1;
+	}
+	if (tc_ok ? !tyuv : !t8) {
 		alert(1, "[3][EVideo: not enough memory|for the video.][ OK ]");
 		return 0;
 	}
-	tc_yuv_init(tyuv, &tcf);
 	if (src != dsrc)
 		snprintf(dsrc, sizeof(dsrc), "%s", src);
 	d_rate = vs_rate16();
@@ -1882,7 +1920,8 @@ static int dv_start(const char *src, unsigned long from)
 	busy_bee(0);
 	evlog("Direct: %d x %d, %ld.%02ld frames a second, %ld s; sound %s %ld Hz, %d channels, at %ld Hz; vdec %s, "
 	      "the screen %s", dinfo.w, dinfo.h, dinfo.fps_x100 / 100, dinfo.fps_x100 % 100, dinfo.length_ms / 1000,
-	      dinfo.sound ? "" : "none", dinfo.rate, dinfo.channels, d_rate, dv_version(), tc_name(&tcf));
+	      dinfo.sound ? "" : "none", dinfo.rate, dinfo.channels, d_rate, dv_version(), tc_ok ? tc_name(&tcf) : fmt == AVS_C8 ? "256 colours, a byte a pixel (c8)" :
+	      "256 colours, the Falcon's planes (f6)");
 	/* the head as the Gateway's would say it: the window's size, title, length */
 	memset(&head, 0, sizeof(head));
 	head.w = (dinfo.w + 15) & ~15;	/* (16s: the VDI's copy; the rest black) */
@@ -1893,7 +1932,7 @@ static int dv_start(const char *src, unsigned long from)
 	head.rate = (unsigned long)d_rate;
 	b = url[0] ? strrchr(dsrc, '/') : strrchr(dsrc, '\\');
 	snprintf(head.title, sizeof(head.title), "%s", b ? b + 1 : dsrc);
-	need = (long)head.w * tcf.bytes * head.h;
+	need = (long)head.w * d_bpp * head.h;
 	same = off && off_need == need && off_w == head.w && off_h == head.h;
 	if (!same) {
 		free(off);
@@ -1908,7 +1947,33 @@ static int dv_start(const char *src, unsigned long from)
 		off_need = need, off_w = head.w, off_h = head.h;
 		memset(off, 0, (size_t)need);
 	}
-	off_stride = (long)head.w * tcf.bytes;
+	off_stride = (long)head.w * d_bpp;
+	if (t8) {
+		/* the pens: the cube's colours, set while on top (player_topped);
+		   a row's pens past the picture's width black, its 16s whole */
+		int i, c;
+		free(d_row);
+		d_row = malloc((size_t)head.w);
+		if (!d_row) {
+			dv_stop();
+			state = PS_IDLE;
+			strip_update(STRIP_ALL);
+			alert(1, "[3][EVideo: not enough memory|for the video.][ OK ]");
+			return 0;
+		}
+		memset(d_row, 255, (size_t)head.w);
+		if (!same)
+			memset(off, fmt == AVS_C8 ? 255 : 0xff, (size_t)need);	/* (black: pen 255, every plane set) */
+		for (i = 0; i < 64; i++)
+			for (c = 0; c < 3; c++)
+				pal_rgb[i][c] = tc8_rgb[i][c];
+		pal_n = 64;
+		pal_first = 0;
+		if (pal_held)
+			player_topped(0);
+		if (ours_on_top())
+			player_topped(1);
+	}
 	have_head = 1;
 	head_len = pal_len = 0;		/* (nothing to save: Save as... is the Gateway's) */
 	total_ms = head.duration_ms;
@@ -1922,6 +1987,7 @@ static int dv_start(const char *src, unsigned long from)
 	any_frame = ended = seeking = 0;
 	snd_tail = 0;
 	n_shown = n_late = 0;
+	d_s_shown = d_s_late = 0;
 	fresh = 1;
 	main_title(head.title);
 	if (!same) {
@@ -2018,13 +2084,21 @@ static void dv_step(void)
 	if (state == PS_PLAYING && now - last_second >= 1000) {
 		last_second = now;
 		second();
-		if (nf_on) {
+		{
+			/* each second's time decoding the pictures, making them the
+			   screen's, decoding the sound, and the pictures shown and
+			   passed over: in the log (a tester's on a real CT63 or
+			   FireBee says where the time goes) and to the rigs */
 			char l[100];
-			/* (the rigs: each second's time decoding the pictures, making
-			   them the screen's, decoding the sound) */
-			snprintf(l, sizeof(l), "EVIDEO direct: %lu pictures in %lu ms, made in %lu; sound %lu ms\n",
-				 d_n_dec, d_t_pic, d_t_make, d_t_snd);
-			nf_debug(l);
+			snprintf(l, sizeof(l), "direct: %lu pictures decoded in %lu ms, made in %lu; sound %lu ms; %ld shown, %ld late",
+				 d_n_dec, d_t_pic, d_t_make, d_t_snd, n_shown - d_s_shown, n_late - d_s_late);
+			evlog("%s", l);
+			if (nf_on) {
+				char m[110];
+				snprintf(m, sizeof(m), "EVIDEO %s\n", l);
+				nf_debug(m);
+			}
+			d_s_shown = n_shown, d_s_late = n_late;
 		}
 		d_n_dec = d_t_pic = d_t_make = d_t_snd = 0;
 		c_busy += tos_ms() - now;
@@ -2232,6 +2306,7 @@ static int colours(void)
 	case AVS_ST2: return 4;
 	case AVS_ST4: return 16;
 	case AVS_F6: return 64;
+	case AVS_C8: return 64;
 	}
 	return 0;		/* (true colour) */
 }
