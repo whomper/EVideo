@@ -1734,7 +1734,7 @@ static int reading(unsigned long now, int busy)
    comes, and shown at its time (to the screen as a frame from the Gateway
    is); one already late is passed over unmade, the next one made, so a
    slow machine shows fewer pictures and keeps to the sound. The sound is
-   made the DMA's rate (resamp.c) and written to vsound's ring, its place
+   made the DMA's rate (common's resamp.c, EPlay's) and written to vsound's ring, its place
    the clock, as the Gateway's is. */
 
 static void dv_stop(void)
@@ -1808,7 +1808,7 @@ static void dv_sound(const VDEC_OUT *o)
 			skip = n;
 		if (vs_open(AVS_S16S, d_rate, d_from > (unsigned long)(o->ms > 0 ? o->ms : 0) ? d_from :
 			    (unsigned long)o->ms)) {
-			rs_init(&d_rs, rate, d_rate, dinfo.channels);
+			rs_init(&d_rs, rate, d_rate);
 			if (any_frame)
 				vs_play();	/* (the pictures already going: the sound from now) */
 		}
@@ -1827,7 +1827,7 @@ static void dv_sound(const VDEC_OUT *o)
 			return;
 		}
 	}
-	d_pcm_n = rs_run(&d_rs, pcm, n, d_pcm);
+	d_pcm_n = rs_run(&d_rs, pcm, n, dinfo.channels == 1 ? 1 : 2, d_pcm);
 	d_pcm_at = 0;
 }
 

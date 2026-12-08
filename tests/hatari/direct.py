@@ -27,13 +27,6 @@ sys.path.insert(0, os.path.join(ROOT, "common", "tests", "speed"))
 sys.path.insert(0, os.path.join(ROOT, "video"))
 import speed  # noqa: E402
 import test_videogate as tv  # noqa: E402
-import machines  # noqa: E402
-
-# (true colour 640 wide: on an RGB monitor, 640x200. machines.py's 640x480
-# on VGA is no mode a Falcon has, and EmuTOS 1.4 clears past the end of
-# memory for it, a bus error at its start, as for 640x400; 320x480 is under
-# the family's 640: 8 Dec 2026, the hub told)
-machines.FALCON_MODE["65536"] = 0x002C
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("work")
@@ -64,14 +57,8 @@ srv, port = tv.serve(www)
 url = "http://127.0.0.1:%d/card.mp4" % port
 
 r = speed.Rig(os.path.join(work, "atari"), a.machine, display=a.display)
-if a.machine.endswith(":65536"):
-    r.extra += ["--monitor", "rgb"]
 if not a.no_sound:
-    # (Hatari's sound on, through SDL's silent driver: with machines.py's
-    # --sound off the Falcon's DMA doesn't run, and the sound, the clock,
-    # stays at its start)
-    os.environ["SDL_AUDIODRIVER"] = "dummy"
-    r.extra += ["--sound", "48000"]
+    r.m.sound = 48000   # (Hatari's sound on: off, the Falcon's DMA doesn't run, and the clock, the sound's, stands)
 if not a.file:
     r.extra += r.m.network(a.rate)
 fifo = os.path.join(work, "cmd.fifo")

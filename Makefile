@@ -40,8 +40,8 @@ LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/ata
 
 OWN     := main draw prefs urldlg strip player about evlog vfile perfwin vsound vlib direct
 OWNA    := plat_tos
-OWNS    := avs vidcache autofit resamp
-CSRC    := util futil conn charset bidi dirlist medialib libjf json http scrfmt tls_none inflate pic png jpegdc ovl
+OWNS    := avs vidcache autofit
+CSRC    := util futil conn charset bidi dirlist medialib libjf json http scrfmt tls_none inflate pic png jpegdc ovl resamp
 CATARI  := libc tos gem crash net_tos sting vidcopy_cf bigbuf snd feed term sndvol
 CUI     := mbar alert dialog field clip text settings dlgbuild popup click busy picpens eye av aboutbox aboutline help transport cpucheck filepick fsel loadwin libwin libgem tcpix tcyuv
 SNDOBJ  := $(O)/feed_s.o $(O)/sndxb.o $(O)/feedxb.o
@@ -53,7 +53,7 @@ CATARI  := $(filter-out snd feed,$(CATARI)) sndfb feedfb
 CFLAGS  += -DSND_XB_ONLY
 SNDOBJ  :=
 endif
-OBJS    := $(O)/crt0.o $(O)/nf.o $(O)/crash_s.o $(O)/sting_s.o $(O)/vidcopy_s.o $(SNDOBJ) \
+OBJS    := $(O)/crt0.o $(O)/nf.o $(O)/crash_s.o $(O)/sting_s.o $(O)/vidcopy_s.o $(O)/tcyuv_s.o $(SNDOBJ) \
            $(addprefix $(O)/,$(addsuffix .o,$(OWN) $(OWNA) $(OWNS) $(CSRC) $(CATARI) $(CUI))) $(O)/gem_emu.o $(O)/tjpgd.o \
            $(O)/vdec_imports.o
 HDRS    := $(wildcard src/*.h ui/*.h atari/*.h common/src/*.h common/atari/*.h common/atari/include/*.h common/ui/*.h)
@@ -109,6 +109,9 @@ $(O)/crt0.o: common/atari/crt0.S | $(O)
 	$(CC) -m68000 -c -o $@ $<
 $(O)/nf.o: common/atari/nf.S | $(O)
 	$(CC) -m68000 -c -o $@ $<
+# (common's tcyuv's rows on a 68020 or better and the ColdFire: Direct's)
+$(O)/tcyuv_s.o: common/ui/tcyuv_s.S | $(O)
+	$(CC) -m68000 -c -o $@ $<
 $(O)/%_s.o: common/atari/%.S | $(O)
 	$(CC) -m68000 -c -o $@ $<
 $(O) $(H) binary:
@@ -157,6 +160,7 @@ dist: all fb help ovl
 	cp $(ICONS) dist/zip/icons/
 	cp binary/evideofb.prg dist/zipfb/evideo.prg
 	cp binary/vdecfb.ovl dist/zipfb/vdec.ovl
+
 	cp binary/evideo.hyp binary/evideo.ref dist/zipfb/
 	cp $(ICONS) dist/zipfb/icons/
 	cd dist/zip && zip -q -9 -r ../evideo-$(VERSION_STR).zip .
@@ -178,10 +182,7 @@ $(H)/test_vidcache: tests/host/test_vidcache.c src/vidcache.c src/vidcache.h | $
 
 $(H)/test_autofit: tests/host/test_autofit.c src/autofit.c src/autofit.h | $(H)
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -o $@ tests/host/test_autofit.c src/autofit.c
-$(H)/test_resamp: tests/host/test_resamp.c src/resamp.c src/resamp.h | $(H)
-	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -o $@ tests/host/test_resamp.c src/resamp.c -lm
-test: $(H)/aeravid $(H)/aeravid-asan $(H)/test_avs $(H)/test_vidcache $(H)/test_autofit $(H)/test_resamp
-	$(H)/test_resamp
+test: $(H)/aeravid $(H)/aeravid-asan $(H)/test_avs $(H)/test_vidcache $(H)/test_autofit
 	$(H)/test_vidcache
 	$(H)/test_autofit
 	python3 video/test_aeravid.py $(H)/aeravid-asan
