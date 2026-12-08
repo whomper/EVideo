@@ -1,0 +1,42 @@
+From e8684f77b78c098d657e50bb239af570e49f7b45 Mon Sep 17 00:00:00 2001
+From: AERA | Erez Yaary <yaary@me.com>
+Date: Tue, 8 Dec 2026 14:18:20 +0000
+Subject: [PATCH] tls_ovl.c: the log's load line names the overlay file
+ (tls060.ovl on a 68060, tlsfb.ovl on a FireBee)
+
+A tester's log then says which build did the handshake.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SZeNoDgEdiAAvsfsmMXqtX
+---
+ atari/tls_ovl.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/atari/tls_ovl.c b/atari/tls_ovl.c
+index ac71b52ac..ff7cc28ad 100644
+--- a/atari/tls_ovl.c
++++ b/atari/tls_ovl.c
+@@ -105,6 +105,7 @@ int tls_ovl_load(char *err, int errlen)
+ {
+ 	const TLS_OVL *o;
+ 	char path[200];
++	const char *name;
+ 	long taken;
+ 	unsigned long t0;
+ 	char msg[80];
+@@ -149,7 +150,11 @@ int tls_ovl_load(char *err, int errlen)
+ 		return 0;
+ 	}
+ 	ov = o;
+-	snprintf(msg, sizeof(msg), "TLS.OVL %.7s loaded, %ld KB, %lu ms", ov->version,
++	/* the file's name in the log (tls060.ovl on a CT63, tlsfb.ovl on a FireBee): a tester's log
++	   says which build ran (8 Dec 2026) */
++	for (name = path + strlen(path); name > path && name[-1] != '\\' && name[-1] != '/'; name--)
++		;
++	snprintf(msg, sizeof(msg), "TLS.OVL %.7s loaded from %.12s, %ld KB, %lu ms", ov->version, name,
+ 		 (taken + 1023) / 1024, pf_ms() - t0);
+ 	conn_log("TLS", " -- ", msg, strlen(msg));
+ 	ov->dsp_rsa(want[0]);
+-- 
+2.43.0
+
