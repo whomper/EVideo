@@ -120,6 +120,16 @@ fb: binary/evideofb.prg
 binary/evideofb.prg: $(O)/evideo.elf common/tools/mkfirebee.py | binary
 	python3 common/tools/mkfirebee.py --elf $(O)/evideo.elf --make "FB=1" --outdir $(B)/cf/ $@
 
+# VDEC.OVL, the Direct route's decoder (common/vdecovl, decided 8 Dec 2026):
+# built from common's sources and checked against its SUMS (the same bytes
+# from the same commit); vdec.ovl the standard package's (a 68060, a 68040,
+# the V4SA's 68080), vdecfb.ovl the FireBee's, each shipped as vdec.ovl
+ovl: binary/vdec.ovl binary/vdecfb.ovl
+binary/vdec.ovl binary/vdecfb.ovl &: FORCE | binary
+	$(MAKE) -C common/vdecovl check
+	cp common/vdecovl/build/vdec.ovl binary/vdec.ovl
+	cp common/vdecovl/build/vdecfb.ovl binary/vdecfb.ovl
+
 # what the Releases page has, and nothing else (the guidelines, 7.4: a file
 # that isn't a zip turns off EUpdate's unpacking): evideo-x.y.zip and
 # evideo-x.y-firebee.zip, the FireBee's, the same names (its evideo.prg the
@@ -163,4 +173,4 @@ test: $(H)/aeravid $(H)/aeravid-asan $(H)/test_avs $(H)/test_vidcache $(H)/test_
 
 clean:
 	rm -rf $(B) binary
-.PHONY: all test clean help dist fb FORCE
+.PHONY: all test clean help dist fb ovl FORCE
