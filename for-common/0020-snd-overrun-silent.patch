@@ -1,0 +1,71 @@
+From 01d67afba2e501271f9de5327ee319e852725210 Mon Sep 17 00:00:00 2001
+From: AERA | Erez Yaary <yaary@me.com>
+Date: Tue, 8 Dec 2026 11:00:40 +0000
+Subject: [PATCH] snd, sndfb: frames played past what was written count as
+ silence
+
+Where the DMA has played past what was written (a tick too late: the
+XBIOS's sound on the FireBee is ticked from GEM's turns, and a turn that
+decodes a picture is long), snd_update moved written up to it without
+counting those frames in snd_silent, so a program's place in its own
+sound (snd_played() - snd_silent) ran on through the ring's old sound:
+EVideo's Direct on the FireBee stand-in, its clock 6.6 s at the end of 4 s
+of sound, the pictures shown ahead of it. Counted with the silence now (a
+raw ring only: snd_silent is snd_quiet's, the program's own ring's), in
+snd.c's update as in sndfb.c's.
+
+tests/snd all passed.
+---
+ atari/snd.c   | 4 ++++
+ atari/snd.h   | 5 ++++-
+ atari/sndfb.c | 3 +++
+ 3 files changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/common/atari/snd.c b/common/atari/snd.c
+index cd9d092..d4a2e12 100644
+--- a/common/atari/snd.c
++++ b/common/atari/snd.c
+@@ -1168,6 +1168,10 @@ void snd_update(void)
+ 	if (played + d > written) {	/* past what was written: it played old sound */
+ 		if (!snd_underruns++)
+ 			snd_first_under = played;
++		if (snd_raw)
++			snd_silent += played + d - written;	/* (not the program's sound: counted
++								   as silence, a clock of the sound
++								   played holds there, EVideo's) */
+ 		written = played + d;
+ 		wpos = p;
+ 	}
+diff --git a/common/atari/snd.h b/common/atari/snd.h
+index 105236f..2339e81 100644
+--- a/common/atari/snd.h
++++ b/common/atari/snd.h
+@@ -169,7 +169,10 @@ int snd_resume(void);
+ int snd_paused(void);
+ /* (from the tick) fewer than lead frames written ahead: silence put in up
+    to lead. A stretch of it counts once in snd_underruns; its frames in
+-   snd_silent, so the program's own place is snd_played() - snd_silent */
++   snd_silent, so the program's own place is snd_played() - snd_silent.
++   Frames the DMA played past what was written (a tick too late: the
++   XBIOS's, from GEM's turns) count in snd_silent too, the ring's old sound
++   not the program's */
+ void snd_quiet(long lead);
+ extern long snd_silent;
+ 
+diff --git a/common/atari/sndfb.c b/common/atari/sndfb.c
+index ae471b2..a13c559 100644
+--- a/common/atari/sndfb.c
++++ b/common/atari/sndfb.c
+@@ -348,6 +348,9 @@ void snd_update(void)
+ 	if (played + d > written) {
+ 		if (!snd_underruns++)
+ 			snd_first_under = played;
++		if (raw)
++			snd_silent += played + d - written;	/* (old sound, not the program's:
++								   counted as silence, as snd.c) */
+ 		written = played + d;
+ 		wpos = (played + d - pos0) % ring_n;	/* (where the DMA is now) */
+ 	}
+-- 
+2.43.0
+
