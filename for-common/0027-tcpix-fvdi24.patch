@@ -1,0 +1,75 @@
+From 2ad15b187415d9ecad3853e4766b38556e45e7a7 Mon Sep 17 00:00:00 2001
+From: AERA | Erez Yaary <yaary@me.com>
+Date: Tue, 8 Dec 2026 15:57:30 +0000
+Subject: [PATCH] tcpix.c: a 24-bit screen whose places are a long's top three
+ bytes (fVDI's ARAnyM driver)
+
+fVDI's ARAnyM driver at 24 bits answers vq_scrninfo with red at bits
+8-15, green 16-23 and blue 24-31: a long's top three bytes, B G R in
+memory. from_info refused places past bit 23 for a 3-byte pixel and fell
+back to R G B, so red and blue came out swapped (EVideo's Direct pictures
+on the gate's row 5 at 24 bits). Such places are now read 8 lower.
+
+test_tcpix: the fVDI 24-bit answer, red, green and blue each checked;
+105 checks, 0 failed. tests/tcyuv: 21 checks, 0 failed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SZeNoDgEdiAAvsfsmMXqtX
+---
+ tests/tcpix/test_tcpix.c | 10 ++++++++++
+ ui/tcpix.c               | 13 +++++++++++--
+ 2 files changed, 21 insertions(+), 2 deletions(-)
+
+diff --git a/tests/tcpix/test_tcpix.c b/tests/tcpix/test_tcpix.c
+index 06611b933..8c583e6c2 100644
+--- a/tests/tcpix/test_tcpix.c
++++ b/tests/tcpix/test_tcpix.c
+@@ -172,6 +172,16 @@ int main(void)
+ 		check("24 Intel", &f, 0xf800, "0000ff");
+ 		seen_back("24 Intel (B G R)", &f, 24);
+ 	}
++	/* fVDI's ARAnyM driver at 24 bits: its places a long's top three bytes
++	   (red at 8, green 16, blue 24), the bytes B G R */
++	{
++		static const short at[4] = { 8, 16, 24, 0 };
++		info_of(info, 24, at, n888, 0, 0);
++		tc_form(&f, 24, info);
++		check("24 fVDI (B G R, a long's top bytes)", &f, 0xf800, "0000ff");
++		check("24 fVDI (B G R, a long's top bytes)", &f, 0x07e0, "00ff00");
++		check("24 fVDI (B G R, a long's top bytes)", &f, 0x001f, "ff0000");
++	}
+ 	/* 32 bits with none: 00RRGGBB */
+ 	tc_form(&f, 32, NULL);
+ 	check("32", &f, 0xffff, "00ffffff");
+diff --git a/ui/tcpix.c b/ui/tcpix.c
+index 6153fd7a0..b92bc26a4 100644
+--- a/ui/tcpix.c
++++ b/ui/tcpix.c
+@@ -45,13 +45,22 @@ static int from_info(const short *info, short bytes, short n[4], short at[4][8])
+ {
+ 	static const short base[4] = { 16, 32, 48, 64 };
+ 	uint32_t used = 0;
+-	short c, j, k;
++	short c, j, k, low = 32, off = 0;
++	/* a pixel of 3 bytes whose places are a long's top three (8 to 31):
++	   fVDI's ARAnyM driver at 24 bits (red at 8, green 16, blue 24: the
++	   bytes B G R), read as those bytes (8 Dec 2026) */
++	for (c = 0; c < 4; c++)
++		for (j = 0; j < info[8 + c] && j < 8; j++)
++			if (info[base[c] + j] >= 0 && info[base[c] + j] < low)
++				low = info[base[c] + j];
++	if (bytes == 3 && low >= 8 && low < 32)
++		off = 8;
+ 	for (c = 0; c < 4; c++) {
+ 		n[c] = info[8 + c];
+ 		if (n[c] < (c < 3) || n[c] > 8)
+ 			return 0;
+ 		for (j = 0; j < n[c]; j++) {
+-			short p = info[base[c] + j];
++			short p = (short) (info[base[c] + j] - off);
+ 			if (p < 0 || p >= bytes * 8 || (used >> p & 1))
+ 				return 0;
+ 			used |= 1UL << p;
+-- 
+2.43.0
+
