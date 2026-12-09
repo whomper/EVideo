@@ -35,8 +35,11 @@ beside this file). The Atari only copies. The protocol is EVideo's
               8-bit mono), s8s (signed 8-bit stereo), s16s (16-bit
               big-endian stereo), u8m (unsigned 8-bit mono), or m8m and
               m8s (G.711 u-law, mono and stereo: a byte a sample with
-              16-bit's range, which the Atari expands; an older service
-              refuses them with 400), with @RATE (Hz, 6000-50066): s8m@12517
+              16-bit's range, which the Atari expands), or p12m and p12s
+              (12-bit, mono and stereo: two samples in three bytes, the
+              first's 12 bits then the second's, big-endian); an older
+              service refuses these with 400; with @RATE (Hz,
+              6000-50066): s8m@12517
         at    where to start, in seconds (0; to the thousandth: 12.345)
         kbs   the most KB a second the Atari wants (8-4000; 0 no limit)
         ahead the seconds sent ahead of the picture's time, after the
@@ -55,7 +58,7 @@ beside this file). The Atari only copies. The protocol is EVideo's
            H  u16 version 1, u16 format (1 mono, 2 st2, 4 st4, 6 f6,
               8 f8, 16 tc16, 108 c8), u16 w, u16 h, u16 fps x 100,
               u16 sound (0 none, 1 s8m, 2 s8s, 4 s16s, 8 u8m, 16 m8m,
-              32 m8s), u32 its
+              32 m8s, 64 p12m, 128 p12s), u32 its
               rate (Hz; 0 none), u32 duration ms (0 unknown or
               live), u16 title's length, the title (Latin-1, ? for what
               it lacks; with tenc=utf8 UTF-8, the flags' bit 0 set), a 0
@@ -76,7 +79,7 @@ beside this file). The Atari only copies. The protocol is EVideo's
     it, 404 no such page or video, 502 the site or yt-dlp failed, 503
     too many at once). Jellyfin's: 403 "Jellyfin refused the key", 404
     "no such video in Jellyfin", 415 "not a video" (a song, a folder),
-    502 "Jellyfin isn't answering on the Pi.".
+    502 "Jellyfin isn't answering on the Gateway.".
 
 Pacing (DESIGN.md 3.4): the first two seconds (ahead) as fast as the
 link takes them, then in real time. aeravid codes each frame against what
@@ -146,7 +149,26 @@ SOUNDS = {"s8m": (1, "s8", 1, 1, 0), "s8s": (2, "s8", 2, 2, 0), "s16s": (4, "s16
           # G.711 u-law (FFmpeg's mulaw), a byte a sample: 16-bit stereo's range at a quarter of its bytes
           # mono, the Atari expanding it into its 16-bit ring (silence is 0xFF)
           "m8m": (16, "mulaw", 1, 1, 0xFF), "m8s": (32, "mulaw", 2, 2, 0xFF),
+          # 12-bit (decided 9 Dec 2026: the Falcon's default, mono): ffmpeg's 16-bit packed two samples
+          # to three bytes (pack12), the Atari unpacking it into its 16-bit ring; 16 dB under 8-bit's hiss
+          # at half again its bytes
+          "p12m": (64, "s16be", 1, 2, 0), "p12s": (128, "s16be", 2, 4, 0),
           "u8m": (8, "u8", 1, 1, 0x80)}
+PACK12 = ("p12m", "p12s")
+
+
+def pack12(b):
+    """16-bit big-endian samples (an even number) rounded to 12 bits, two to three bytes: the
+    first's 12 bits, then the second's (its high nibble in the middle byte's low half)"""
+    v = struct.unpack(">%dh" % (len(b) // 2), b)
+    out = bytearray()
+    for a, c in zip(v[0::2], v[1::2]):
+        a = min(2047, (a + 8) >> 4) & 0xFFF
+        c = min(2047, (c + 8) >> 4) & 0xFFF
+        out += bytes((a >> 4, (a & 15) << 4 | c >> 8, c & 255))
+    return bytes(out)
+
+
 PAUSE_MAX = 600                     # seconds an Atari may stop reading
 TITLE_MAX = 120
 JF_HOST = "jellyfin.invalid"        # ffmpeg's way to Jellyfin: through the proxy, with a lease
@@ -454,7 +476,7 @@ def jf_get(path, key):
             raise Refused(404, "no such video in Jellyfin")
         raise Refused(502, "Jellyfin answered %d" % e.code)
     except (urllib.error.URLError, OSError):
-        raise Refused(502, "Jellyfin isn't answering on the Pi.")
+        raise Refused(502, "Jellyfin isn't answering on the Gateway.")
     try:
         v = json.loads(data)
     except ValueError:
@@ -713,9 +735,9 @@ class Handler(BaseHTTPRequestHandler):
         snd = None
         v = q.get("snd", "none")
         if v != "none":
-            m = re.fullmatch(r"(s8m|s8s|s16s|u8m|m8m|m8s)@(\d{4,5})", v)
+            m = re.fullmatch(r"(s8m|s8s|s16s|u8m|m8m|m8s|p12m|p12s)@(\d{4,5})", v)
             if not m or not 6000 <= int(m.group(2)) <= 50066:
-                raise Refused(400, "snd: none, or s8m, s8s, s16s, u8m, m8m or m8s @ a rate of 6000-50066 Hz")
+                raise Refused(400, "snd: none, or s8m, s8s, s16s, u8m, m8m, m8s, p12m or p12s @ a rate of 6000-50066 Hz")
             snd = (m.group(1), int(m.group(2)))
         tenc = q.get("tenc", "latin1")
         if tenc not in ("latin1", "utf8"):
@@ -896,6 +918,8 @@ class Handler(BaseHTTPRequestHandler):
             rate = snd[1]
             want = int(upto * rate) - snd_frames[0]
             step = 2 // bpf if bpf < 2 else 1     # (frames, for an even number of bytes)
+            if snd[0] in PACK12:
+                step = 4 // ch                    # (whole groups of three bytes, an even number of them)
             if wait:
                 aud_end.wait(10)
             while want >= step:
@@ -911,6 +935,8 @@ class Handler(BaseHTTPRequestHandler):
                     b = bytes(aud[:take])
                     del aud[:take]
                 b += bytes([quiet]) * (n * bpf - len(b))
+                if snd[0] in PACK12:
+                    b = pack12(b)
                 send(packet("A", struct.pack(">L", snd_frames[0] * 1000 // rate) + b))
                 snd_frames[0] += n
                 want -= n
@@ -1025,7 +1051,7 @@ class Handler(BaseHTTPRequestHandler):
                 load = " %.1f" % os.getloadavg()[0]
             except OSError:
                 load = ""
-            return "%s, %d frames of %d; %d left out late, %d s waiting on ffmpeg (the Pi's load%s), %d s on aeravid " \
+            return "%s, %d frames of %d; %d left out late, %d s waiting on ffmpeg (the Gateway's load%s), %d s on aeravid " \
                    "and the Atari" % (why, shown, i, late, waited[0], load, waited[1])
         return "%s, %d frames of %d" % (why, shown, i)
 
