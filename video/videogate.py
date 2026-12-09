@@ -17,7 +17,7 @@ beside this file). The Atari only copies. The protocol is EVideo's
         duration (s, 0 unknown), width, height, fps, live (0 or 1)
 
     GET /info?jf=ITEM&key=TOKEN
-        a video in Jellyfin on the Pi (decided 6 Dec 2026, AERA-Atari
+        a video in Jellyfin beside the Gateway (decided 6 Dec 2026, AERA-Atari
         standards/LIBRARY.md): ITEM its item id (32 hex digits, or the
         GUID with its dashes), TOKEN the Jellyfin user's token EVideo
         signed in for (16-128 letters and digits). The same lines, and
@@ -95,7 +95,7 @@ watched which host, how long and how much, never the address's path or
 the title. --jobs videos at once (2); ffmpeg and aeravid at a low
 priority, ffmpeg with --memory-mb.
 
-Jellyfin is reached on the Pi's own loopback only (127.0.0.1, port
+Jellyfin is reached on the Gateway's own loopback only (127.0.0.1, port
 --jellyfin-port, 8096): the Atari names the item and gives the token,
 never a host. The token goes from videogate to Jellyfin in the
 MediaBrowser header, never in an address: ffmpeg is given a one-off
@@ -173,7 +173,7 @@ class Config:
 
 
 class CheckedProxy:
-    """A web proxy on the Pi's own loopback, for yt-dlp and ffmpeg alone: every
+    """A web proxy on the Gateway's own loopback, for yt-dlp and ffmpeg alone: every
     connection either makes, a redirect's included, goes through it, and each
     host is checked as aeragate checks one (lookup: never the home network
     without --allow-local; dial: only the address that was checked). CONNECT
@@ -439,7 +439,7 @@ def jf_auth(key):
 
 
 def jf_get(path, key):
-    """Jellyfin's JSON answer for path, on the Pi's loopback (never through a
+    """Jellyfin's JSON answer for path, on the Gateway's loopback (never through a
     proxy), else Refused"""
     req = urllib.request.Request("http://127.0.0.1:%d%s" % (Config.jf_port, path),
                                  headers={"Authorization": jf_auth(key), "Accept": "application/json"})
@@ -807,7 +807,7 @@ class Handler(BaseHTTPRequestHandler):
             if video:
                 # the decoding cheaper, unseen at the Atari's sizes: no deblocking, the decoder's fast
                 # path, and where at most half the frames are kept, the non-reference ones not decoded
-                # (a Jellyfin film is its original file, 1080p: a Pi's processor was the limit, 0.6)
+                # (a Jellyfin film is its original file, 1080p: the Gateway's processor was the limit, 0.6)
                 o += ["-skip_loop_filter", "all", "-flags2", "+fast"]
                 if fps <= 12.5:
                     o += ["-skip_frame", "noref"]
@@ -1018,7 +1018,7 @@ class Handler(BaseHTTPRequestHandler):
                     os.unlink(palfile)
                 except OSError:
                     pass
-        # frames left out behind real time, and where the time went: a slow Pi (ffmpeg's decoding,
+        # frames left out behind real time, and where the time went: a slow Gateway (ffmpeg's decoding,
         # its load) or the Atari's reading (the network and the Atari)
         if late:
             try:

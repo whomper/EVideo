@@ -5,7 +5,7 @@
 Jellyfin of this file's (its INF's LIB... keys), browses it through
 FAKESTNG and plays one of its episodes through the real videogate (jf=:
 the Gateway reaches the same stand-in on 127.0.0.1, --jellyfin-port, as
-it reaches Jellyfin on its own Pi), from where it was stopped; where it is
+it reaches Jellyfin on its own machine), from where it was stopped; where it is
 stopped, and that it was watched to its end, are told back to Jellyfin.
 
     python3 tests/hatari/library.py WORK MACHINE [--secs 12]

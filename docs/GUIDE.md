@@ -84,7 +84,7 @@ and quality on the server. When you stop it, play another or quit, EVideo tells 
 stopped; one watched to its end is marked watched there. Your phone or television then goes on from the
 same place, and so does EVideo from theirs.
 
-The library needs Jellyfin on the Gateway's own Raspberry Pi (the Gateway reaches it there), and your
+The library needs Jellyfin on the same machine as the AERA Gateway (the Gateway reaches it there), and your
 account in **Options > Settings..., Library**: the platform (Jellyfin), the server's address as your
 Atari reaches it (http://192.168.1.x:8096), your user name and password, then **Sign in**. The password
 is used for that once and kept nowhere; EVideo keeps the key Jellyfin gives.
@@ -211,28 +211,21 @@ the info line says so. A plain ST has no sound EVideo plays: the page is greyed 
 
 ## The Gateway
 
-EVideo plays through the **AERA Gateway**, a small service on a Raspberry Pi on your network: it
-fetches the video, makes each picture ready for your screen, and sends only what changed from one
-picture to the next. Your Atari only shows it.
+EVideo plays through the **AERA Gateway**, a small service on your network: it fetches the video,
+makes each picture ready for your screen, and sends only what changed from one picture to the next.
+Your Atari only shows it.
 
-On a Raspberry Pi with Raspberry Pi OS:
+Set up the AERA Gateway as its own page says (github.com/whomper/AERA-Gateway), with its video
+service: `aera-gateway install video --allow ATARI_IP`. To check it: `aera-gateway status`.
 
-    sudo apt install -y git
-    git clone https://github.com/whomper/AERA-Gateway
-    cd AERA-Gateway
-    ./update-pi.sh
-    sudo gateway/aera-gateway install video --allow ATARI_IP
-
-To update it: `cd ~/AERA-Gateway && ./update-pi.sh`. To check it: `gateway/aera-gateway status`.
-
-Then in EVideo, **Options > Settings..., Gateway**: its Address (the Pi's address on your network,
-such as 192.168.1.20) and Port 8780.
+Then in EVideo, **Options > Settings..., Gateway**: its Address (the Gateway's address on your
+network, such as 192.168.1.20) and Port 8780.
 
 ## Troubleshooting
 
 - **"Where is the Gateway?"** No Gateway address is given yet: Options > Settings..., Gateway.
-- **"The Gateway doesn't answer"** The Pi is off, its video service isn't installed, or the
-  address or port is wrong. On the Pi, `gateway/aera-gateway status` lists what runs.
+- **"The Gateway doesn't answer"** The AERA Gateway is off, its video service isn't installed, or
+  the address or port is wrong. On the Gateway, `aera-gateway status` lists what runs.
 - **"There is no network"** Start STinG or MiNTnet first.
 - **The picture stops and goes on:** the network can't carry the picture as it is. Choose a smaller
   Size or fewer Frames a second in Settings, or Grey.

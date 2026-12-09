@@ -16,8 +16,8 @@ Decided 5 Dec 2026: the user picks the route in Settings.
 | | Through the Gateway | Direct |
 |---|---|---|
 | Machines | every Atari: ST, STE, TT, Falcon, the fast ones | CT63, FireBee, V4SA |
-| Who fetches | the Gateway's `video` service on the Pi, port 8780, with yt-dlp | the Atari, over HTTP(S) (TLS.OVL / TLSFB.OVL) or from its disk |
-| Who decodes | ffmpeg on the Pi | FFmpeg 7.1 (LGPL; h264 + aac) on the Atari, as an overlay |
+| Who fetches | the AERA Gateway's `video` service, port 8780, with yt-dlp | the Atari, over HTTP(S) (TLS.OVL / TLSFB.OVL) or from its disk |
+| Who decodes | ffmpeg on the AERA Gateway | FFmpeg 7.1 (LGPL; h264 + aac) on the Atari, as an overlay |
 | What reaches the Atari | the picture already in the screen's own format, as the 16-pixel groups that changed (section 3), and sound as the machine plays it | an MP4 (H.264 + AAC) |
 | The Atari's work | copy bytes to the screen and the sound ring | decode, convert colour, copy |
 | What limits it | the network (2) | the CPU (2) |
@@ -91,11 +91,11 @@ GET /play?jf=ITEM&key=TOKEN&fmt=F&...   (the same parameters as an address's)
 
 Jellyfin (decided 6 Dec 2026, AERA-Atari `standards/LIBRARY.md`): the video is named by its Jellyfin item id
 (32 hex digits, or the GUID with dashes) and the token EVideo signed in for; videogate reaches Jellyfin only
-on the Pi's own loopback (127.0.0.1, `--jellyfin-port`, 8096), so the Atari never names a host for it. The
+on the Gateway's own loopback (127.0.0.1, `--jellyfin-port`, 8096), so the Atari never names a host for it. The
 token goes in the MediaBrowser header, never in an address: ffmpeg is given a one-off address on videogate's
 proxy, which adds the header, and the lease ends with the video. Jellyfin's own transcoding is not used.
 Its refusals: 403 "Jellyfin refused the key", 404 "no such video in Jellyfin", 415 "not a video", 502
-"Jellyfin isn't answering on the Pi."; the log names neither the token, the item nor its title.
+"Jellyfin isn't answering on the Gateway."; the log names neither the token, the item nor its title.
 
 `/play`'s parameters (all checked; out of range is 400 with one line saying why):
 
@@ -174,7 +174,7 @@ picture has changed so much that it no longer fits (a scene change, with a whole
 - One encoder runs a stream; `--jobs` (2) streams at once; ffmpeg and the encoder at a low priority, with
   `--memory`, as radiogate.
 
-### 3.5 What runs on the Pi
+### 3.5 What runs on the AERA Gateway
 
 - **yt-dlp** finds the streams (the lowest that's at least the asked size), **ffmpeg** decodes, scales to
   `w` x `h` (with the pixel aspect of the Atari's mode), and dithers: `paletteuse=dither=bayer` (the same
@@ -184,7 +184,7 @@ picture has changed so much that it no longer fits (a scene change, with a whole
   white and the last black (the screen's VDI pens 0 and 1, the strip's black and white while the video holds
   the pens); the median cut chooses the other 14. `st2` can't spare two of its 4: its pens go lightest first,
   darkest last.
-- **`aeravid`**, a small C program built on the Pi from `video/aeravid.c` as aerapens and aerapdf are (gcc and
+- **`aeravid`**, a small C program built on the Gateway's machine from `video/aeravid.c` as aerapens and aerapdf are (gcc and
   make, which the Gateway already installs for `web` and `pdf`): it reads ffmpeg's raw frames and does what
   standard Python is too slow for at 12.5 fps (64 000 pixels a frame): the planes, the groups, the
   threshold's error against what was sent, the runs. Its output is the stream's `V` packets, checked byte for
@@ -263,7 +263,7 @@ FireBee's, V4SA's) are unmeasured; their rate decides what the Gateway route giv
 
 ## 7. Sound
 
-- Played as the machine's hardware takes it, made so by ffmpeg on the Pi: the STE's and TT's 8-bit DMA
+- Played as the machine's hardware takes it, made so by ffmpeg on the AERA Gateway: the STE's and TT's 8-bit DMA
   (signed, mono or stereo, 12 517 or 25 033 Hz), the Falcon's 16-bit DMA (stereo, 12 292, 24 585 or 49 170
   Hz), the FireBee's XBIOS. Its cost on the network: 8-bit mono at 12.5 kHz is 12 KB/s; 16-bit stereo at
   24.6 kHz is 96 KB/s, more than the picture (D7).
@@ -384,7 +384,7 @@ the family's Settings dialog, changed; a throwaway copy, never released):
   (Open address... until 0.3). The library of videos is Jellyfin's (decided 6 Dec 2026, AERA-Atari
   `standards/LIBRARY.md`, in place of a video kind in EPDF's Library): the family's one library browser,
   shared with EPlay through `common/` (`medialib.h`, `libjf.c`, `ui/libwin.c`), showing videos; a video
-  chosen there is streamed by videogate from Jellyfin on the Pi (3.1), whatever its kind and quality, made
+  chosen there is streamed by videogate from Jellyfin beside the AERA Gateway (3.1), whatever its kind and quality, made
   smaller to fit the machine as an address's video is, from where the user stopped.
 
 - **The library, built (0.4):** common's medialib, libjf, libwin and libgem (EPlay's, made the family's:
