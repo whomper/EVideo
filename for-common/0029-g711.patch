@@ -1,0 +1,320 @@
+From f19c657348ae87fcd94ff468f95bca0bc98c5266 Mon Sep 17 00:00:00 2001
+From: AERA | Erez Yaary <yaary@me.com>
+Date: Wed, 9 Dec 2026 06:08:42 +0000
+Subject: [PATCH] g711.c: G.711's u-law and A-law codes decoded by a table, for
+ the family
+
+One byte a sample with about 14 bits' range: EVideo's Gateway sends its
+sound so (videogate's snd=m8m, m8s: a quarter of 16-bit stereo's bytes,
+without 8-bit linear's hiss) and the Atari expands it into the DMA's
+16-bit ring, a lookup a sample. EPlay's .au and .wav may take either law.
+
+src/g711.c is tools/mkg711.py's (FFmpeg's pcm_mulaw and pcm_alaw formulas).
+tests/g711: the 256 codes of each law against the formula, a tone FFmpeg
+encoded (-f mulaw, -f alaw) decoded byte for byte as FFmpeg decodes it,
+the file made again by mkg711.py and compared, and the 68000 build calling
+no multiply or divide routine: 514 checks, 0 failed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SZeNoDgEdiAAvsfsmMXqtX
+---
+ src/g711.c             | 76 ++++++++++++++++++++++++++++++++++++
+ src/g711.h             | 17 +++++++++
+ tests/g711/Makefile    | 35 +++++++++++++++++
+ tests/g711/test_g711.c | 87 ++++++++++++++++++++++++++++++++++++++++++
+ tools/mkg711.py        | 40 +++++++++++++++++++
+ 5 files changed, 255 insertions(+)
+ create mode 100644 src/g711.c
+ create mode 100644 src/g711.h
+ create mode 100644 tests/g711/Makefile
+ create mode 100644 tests/g711/test_g711.c
+ create mode 100644 tools/mkg711.py
+
+diff --git a/src/g711.c b/src/g711.c
+new file mode 100644
+index 000000000..3c4e42f00
+--- /dev/null
++++ b/src/g711.c
+@@ -0,0 +1,76 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * g711.c - G.711's codes decoded (g711.h). Made by tools/mkg711.py: change it there.
++ */
++#include "g711.h"
++
++const short g711_ulaw[256] = {
++	-32124, -31100, -30076, -29052, -28028, -27004, -25980, -24956,
++	-23932, -22908, -21884, -20860, -19836, -18812, -17788, -16764,
++	-15996, -15484, -14972, -14460, -13948, -13436, -12924, -12412,
++	-11900, -11388, -10876, -10364,  -9852,  -9340,  -8828,  -8316,
++	 -7932,  -7676,  -7420,  -7164,  -6908,  -6652,  -6396,  -6140,
++	 -5884,  -5628,  -5372,  -5116,  -4860,  -4604,  -4348,  -4092,
++	 -3900,  -3772,  -3644,  -3516,  -3388,  -3260,  -3132,  -3004,
++	 -2876,  -2748,  -2620,  -2492,  -2364,  -2236,  -2108,  -1980,
++	 -1884,  -1820,  -1756,  -1692,  -1628,  -1564,  -1500,  -1436,
++	 -1372,  -1308,  -1244,  -1180,  -1116,  -1052,   -988,   -924,
++	  -876,   -844,   -812,   -780,   -748,   -716,   -684,   -652,
++	  -620,   -588,   -556,   -524,   -492,   -460,   -428,   -396,
++	  -372,   -356,   -340,   -324,   -308,   -292,   -276,   -260,
++	  -244,   -228,   -212,   -196,   -180,   -164,   -148,   -132,
++	  -120,   -112,   -104,    -96,    -88,    -80,    -72,    -64,
++	   -56,    -48,    -40,    -32,    -24,    -16,     -8,      0,
++	 32124,  31100,  30076,  29052,  28028,  27004,  25980,  24956,
++	 23932,  22908,  21884,  20860,  19836,  18812,  17788,  16764,
++	 15996,  15484,  14972,  14460,  13948,  13436,  12924,  12412,
++	 11900,  11388,  10876,  10364,   9852,   9340,   8828,   8316,
++	  7932,   7676,   7420,   7164,   6908,   6652,   6396,   6140,
++	  5884,   5628,   5372,   5116,   4860,   4604,   4348,   4092,
++	  3900,   3772,   3644,   3516,   3388,   3260,   3132,   3004,
++	  2876,   2748,   2620,   2492,   2364,   2236,   2108,   1980,
++	  1884,   1820,   1756,   1692,   1628,   1564,   1500,   1436,
++	  1372,   1308,   1244,   1180,   1116,   1052,    988,    924,
++	   876,    844,    812,    780,    748,    716,    684,    652,
++	   620,    588,    556,    524,    492,    460,    428,    396,
++	   372,    356,    340,    324,    308,    292,    276,    260,
++	   244,    228,    212,    196,    180,    164,    148,    132,
++	   120,    112,    104,     96,     88,     80,     72,     64,
++	    56,     48,     40,     32,     24,     16,      8,      0,
++};
++
++const short g711_alaw[256] = {
++	 -5504,  -5248,  -6016,  -5760,  -4480,  -4224,  -4992,  -4736,
++	 -7552,  -7296,  -8064,  -7808,  -6528,  -6272,  -7040,  -6784,
++	 -2752,  -2624,  -3008,  -2880,  -2240,  -2112,  -2496,  -2368,
++	 -3776,  -3648,  -4032,  -3904,  -3264,  -3136,  -3520,  -3392,
++	-22016, -20992, -24064, -23040, -17920, -16896, -19968, -18944,
++	-30208, -29184, -32256, -31232, -26112, -25088, -28160, -27136,
++	-11008, -10496, -12032, -11520,  -8960,  -8448,  -9984,  -9472,
++	-15104, -14592, -16128, -15616, -13056, -12544, -14080, -13568,
++	  -344,   -328,   -376,   -360,   -280,   -264,   -312,   -296,
++	  -472,   -456,   -504,   -488,   -408,   -392,   -440,   -424,
++	   -88,    -72,   -120,   -104,    -24,     -8,    -56,    -40,
++	  -216,   -200,   -248,   -232,   -152,   -136,   -184,   -168,
++	 -1376,  -1312,  -1504,  -1440,  -1120,  -1056,  -1248,  -1184,
++	 -1888,  -1824,  -2016,  -1952,  -1632,  -1568,  -1760,  -1696,
++	  -688,   -656,   -752,   -720,   -560,   -528,   -624,   -592,
++	  -944,   -912,  -1008,   -976,   -816,   -784,   -880,   -848,
++	  5504,   5248,   6016,   5760,   4480,   4224,   4992,   4736,
++	  7552,   7296,   8064,   7808,   6528,   6272,   7040,   6784,
++	  2752,   2624,   3008,   2880,   2240,   2112,   2496,   2368,
++	  3776,   3648,   4032,   3904,   3264,   3136,   3520,   3392,
++	 22016,  20992,  24064,  23040,  17920,  16896,  19968,  18944,
++	 30208,  29184,  32256,  31232,  26112,  25088,  28160,  27136,
++	 11008,  10496,  12032,  11520,   8960,   8448,   9984,   9472,
++	 15104,  14592,  16128,  15616,  13056,  12544,  14080,  13568,
++	   344,    328,    376,    360,    280,    264,    312,    296,
++	   472,    456,    504,    488,    408,    392,    440,    424,
++	    88,     72,    120,    104,     24,      8,     56,     40,
++	   216,    200,    248,    232,    152,    136,    184,    168,
++	  1376,   1312,   1504,   1440,   1120,   1056,   1248,   1184,
++	  1888,   1824,   2016,   1952,   1632,   1568,   1760,   1696,
++	   688,    656,    752,    720,    560,    528,    624,    592,
++	   944,    912,   1008,    976,    816,    784,    880,    848,
++};
+diff --git a/src/g711.h b/src/g711.h
+new file mode 100644
+index 000000000..44c15fa54
+--- /dev/null
++++ b/src/g711.h
+@@ -0,0 +1,17 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * g711.h - G.711's u-law and A-law, one byte a sample with about 14 bits'
++ * range, decoded by a table: a code's 16-bit sample, as FFmpeg's pcm_mulaw
++ * and pcm_alaw give it. EVideo's Gateway sends its sound so (videogate's
++ * snd=m8m, m8s: a quarter of 16-bit stereo's bytes); the Atari expands it
++ * into the DMA's 16-bit ring, a lookup a sample, no multiply (68000-clean).
++ * The tables are tools/mkg711.py's (src/g711.c), checked by tests/g711.
++ */
++#ifndef G711_H
++#define G711_H
++
++extern const short g711_ulaw[256];	/* u-law code -> sample (-32124 .. 32124) */
++extern const short g711_alaw[256];	/* A-law code -> sample (-32256 .. 32256) */
++
++#endif
+diff --git a/tests/g711/Makefile b/tests/g711/Makefile
+new file mode 100644
+index 000000000..3ef3ee441
+--- /dev/null
++++ b/tests/g711/Makefile
+@@ -0,0 +1,35 @@
++# SPDX-License-Identifier: GPL-2.0-or-later
++# Copyright (C) 2026 AERA | Erez Yaary
++# src/g711.c: its tables against G.711's formula and against FFmpeg's own
++# decode of a tone it encoded (-f mulaw, -f alaw), byte for byte (make test,
++# FFmpeg where it is); the table again from tools/mkg711.py, the same; and its
++# 68000 build calling no multiply or divide routine (make m68k)
++S      := ../../src
++B      := build
++CROSS  ?= m68k-linux-gnu-
++CFLAGS := -O2 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=undefined -I$(S)
++TONE   := sine=frequency=440:sample_rate=12292:duration=3,volume=0.9
++
++test: $(B)/test_g711
++	python3 ../../tools/mkg711.py $(B)/g711.c && cmp $(B)/g711.c $(S)/g711.c && echo "ok   src/g711.c is mkg711.py's"
++	@if command -v ffmpeg >/dev/null 2>&1; then \
++	  ffmpeg -v error -y -f lavfi -i "$(TONE)" -f mulaw $(B)/u.raw && \
++	  ffmpeg -v error -y -f mulaw -ar 12292 -ac 1 -i $(B)/u.raw -f s16le $(B)/u.s16 && \
++	  ffmpeg -v error -y -f lavfi -i "$(TONE)" -f alaw $(B)/a.raw && \
++	  ffmpeg -v error -y -f alaw -ar 12292 -ac 1 -i $(B)/a.raw -f s16le $(B)/a.s16 && \
++	  ./$(B)/test_g711 $(B)/u.raw $(B)/u.s16 $(B)/a.raw $(B)/a.s16; \
++	else ./$(B)/test_g711; fi
++	@if command -v $(CROSS)gcc >/dev/null 2>&1; then $(MAKE) --no-print-directory m68k; \
++	else echo "no $(CROSS)gcc: the 68000 check left out"; fi
++$(B)/test_g711: test_g711.c $(S)/g711.c $(S)/g711.h | $(B)
++	cc $(CFLAGS) -o $@ test_g711.c $(S)/g711.c
++m68k: | $(B)
++	$(CROSS)gcc -m68000 -Os -ffreestanding -fno-builtin -Wall -Wextra -Werror -c -o $(B)/g711.o $(S)/g711.c
++	@if $(CROSS)objdump -dr $(B)/g711.o | grep -E '__(mul|div|udiv|mod|umod)[sd]i3'; then \
++	  echo "FAIL g711.c calls a multiply or divide routine on a 68000"; exit 1; \
++	else echo "ok   the 68000 build: a table, no routine"; fi
++$(B):
++	mkdir -p $@
++clean:
++	rm -rf $(B)
++.PHONY: test m68k clean
+diff --git a/tests/g711/test_g711.c b/tests/g711/test_g711.c
+new file mode 100644
+index 000000000..8f39a0d46
+--- /dev/null
++++ b/tests/g711/test_g711.c
+@@ -0,0 +1,87 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * test_g711.c - src/g711.c's tables: each of the 256 codes against G.711's
++ * formula (as FFmpeg's pcm_mulaw and pcm_alaw decode), then a tone FFmpeg
++ * encoded (-f mulaw, -f alaw) decoded by the tables, byte for byte as
++ * FFmpeg decodes the same codes (its s16le). test_g711 [UCODES USAMPLES ACODES ASAMPLES]
++ */
++#include <stdio.h>
++#include <stdlib.h>
++
++#include "g711.h"
++
++static int fails, checks;
++
++static int ulaw(int c)
++{
++	int u = ~c & 0xff, t = ((u & 0x0f) << 3) + 0x84;
++	t <<= (u & 0x70) >> 4;
++	return u & 0x80 ? 0x84 - t : t - 0x84;
++}
++
++static int alaw(int c)
++{
++	int a = c ^ 0x55, t = a & 0x0f, seg = (a & 0x70) >> 4;
++	t = seg ? (t + t + 1 + 32) << (seg + 2) : (t + t + 1) << 3;
++	return a & 0x80 ? t : -t;
++}
++
++static unsigned char *load(const char *p, long *n)
++{
++	FILE *f = fopen(p, "rb");
++	unsigned char *b;
++	if (!f) {
++		printf("FAIL %s: not there\n", p);
++		exit(1);
++	}
++	fseek(f, 0, SEEK_END);
++	*n = ftell(f);
++	rewind(f);
++	b = malloc((size_t)*n + 1);
++	if (!b || fread(b, 1, (size_t)*n, f) != (size_t)*n)
++		exit(1);
++	fclose(f);
++	return b;
++}
++
++/* codes decoded by tab against FFmpeg's own decode of them (s16le) */
++static void tone(const char *what, const short *tab, const char *codes, const char *pcm)
++{
++	long nc, np, i, bad = 0;
++	unsigned char *c = load(codes, &nc), *s = load(pcm, &np);
++	checks++;
++	if (np != nc * 2) {
++		printf("FAIL %s: %ld codes, %ld bytes of samples\n", what, nc, np);
++		fails++;
++		return;
++	}
++	for (i = 0; i < nc; i++)
++		if (tab[c[i]] != (short)(s[2 * i] | s[2 * i + 1] << 8))
++			bad++;
++	if (bad || nc < 1000) {
++		printf("FAIL %s: %ld of %ld samples otherwise than FFmpeg's\n", what, bad, nc);
++		fails++;
++	}
++	free(c);
++	free(s);
++}
++
++int main(int argc, char **argv)
++{
++	int c;
++	for (c = 0; c < 256; c++) {
++		checks += 2;
++		if (g711_ulaw[c] != ulaw(c))
++			printf("FAIL u-law %d: %d, want %d\n", c, g711_ulaw[c], ulaw(c)), fails++;
++		if (g711_alaw[c] != alaw(c))
++			printf("FAIL A-law %d: %d, want %d\n", c, g711_alaw[c], alaw(c)), fails++;
++	}
++	if (argc == 5) {
++		tone("u-law tone", g711_ulaw, argv[1], argv[2]);
++		tone("A-law tone", g711_alaw, argv[3], argv[4]);
++	} else
++		printf("(no FFmpeg tone: the formula alone)\n");
++	printf("g711: %d checks, %d failed\n", checks, fails);
++	return fails != 0;
++}
+diff --git a/tools/mkg711.py b/tools/mkg711.py
+new file mode 100644
+index 000000000..f4ba166d4
+--- /dev/null
++++ b/tools/mkg711.py
+@@ -0,0 +1,40 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: GPL-2.0-or-later
++# Copyright (C) 2026 AERA | Erez Yaary
++"""mkg711.py [OUT]: src/g711.c, G.711's u-law and A-law codes decoded to 16-bit
++samples (ITU-T G.711, as FFmpeg's pcm_mulaw and pcm_alaw decode them: a byte's
++code to the same sample, so ffmpeg -f mulaw's output plays as ffmpeg plays it)."""
++import sys
++
++
++def ulaw(c):
++    u = ~c & 0xFF
++    t = ((u & 0x0F) << 3) + 0x84
++    t <<= (u & 0x70) >> 4
++    return 0x84 - t if u & 0x80 else t - 0x84
++
++
++def alaw(c):
++    a = c ^ 0x55
++    t = a & 0x0F
++    seg = (a & 0x70) >> 4
++    t = (t + t + 1 + 32) << (seg + 2) if seg else (t + t + 1) << 3
++    return t if a & 0x80 else -t
++
++
++def table(name, f):
++    v = [f(c) for c in range(256)]
++    rows = ["\t" + ", ".join("%6d" % x for x in v[i:i + 8]) + "," for i in range(0, 256, 8)]
++    return "const short %s[256] = {\n%s\n};\n" % (name, "\n".join(rows))
++
++
++def main():
++    out = sys.argv[1] if len(sys.argv) > 1 else "src/g711.c"
++    with open(out, "w") as f:
++        f.write("/* SPDX-License-Identifier: GPL-2.0-or-later\n * Copyright (C) 2026 AERA | Erez Yaary */\n"
++                "/*\n * g711.c - G.711's codes decoded (g711.h). Made by tools/mkg711.py: change it there.\n */\n"
++                '#include "g711.h"\n\n' + table("g711_ulaw", ulaw) + "\n" + table("g711_alaw", alaw))
++
++
++if __name__ == "__main__":
++    main()
+-- 
+2.43.0
+
