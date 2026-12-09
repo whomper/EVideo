@@ -101,8 +101,8 @@ int avs_head(const AVS_PKT *p, AVS_HEAD *h, const char **why)
 int avs_sound_bytes(int sound)
 {
 	switch (sound) {
-	case AVS_S8M: case AVS_U8M: return 1;
-	case AVS_S8S: return 2;
+	case AVS_S8M: case AVS_U8M: case AVS_M8M: return 1;
+	case AVS_S8S: case AVS_M8S: return 2;
 	case AVS_S16S: return 4;
 	}
 	return 0;

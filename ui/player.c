@@ -108,6 +108,12 @@ static long a_ceiling;			/* a step's cost too much in this video (autofit.h) */
 static int a_go;			/* the change to make, the next turn */
 static unsigned long a_t, a_busy, a_var, a_shown, a_late;
 static long a_under;			/* the sound's underruns at the start */
+static unsigned long a_refill;		/* the holds for the network at the start */
+static unsigned long a_wait0;		/* Auto waiting for the Gateway's lead to be here: since */
+static unsigned long a_again;		/* a "stays": measured again from (tos_ms), 0 now */
+static unsigned long clock_ms(unsigned long now);
+static long asked_sig = -1;		/* Settings as the stream was asked with (settings_sig) */
+static long settings_sig(void);
 
 static long ahead_ms = 2000;		/* the video the Gateway sends ahead of its clock (videogate's ahead=) */
 /* the sound's own place in memory, ahead of the frames': the next packet
@@ -135,6 +141,14 @@ static char file_name[80];		/* its name, for the log and the title */
 static unsigned char head_pkt[8 + AVS_HEAD_MIN + AVS_TITLE_MAX + 2], pal_pkt[8 + 4 + 64 * 3];
 static long head_len, pal_len;		/* the stream's head and palette as they came: a file saved starts with them */
 static int seeking;			/* a jump in memory: frames applied unseen up to seek_to */
+/* the network fallen behind (decided 9 Dec 2026): the video kept ahead of
+   the clock under REFILL_LOW while the stream still comes, the clock and the
+   sound held until REFILL_HIGH is here (or all of it), so that the sound
+   never runs dry a few ms at a time, heard as crackle and buzz */
+#define REFILL_LOW 400
+#define REFILL_HIGH 2000
+static int refill;
+static unsigned long refill_at, refill_clock, n_refill;
 static unsigned long seek_to;
 #define NO_MEMORY "There isn't enough memory to play the video."
 static long budget;			/* the memory's share for the video kept (vidcache) */
@@ -644,10 +658,12 @@ static int start(int join)
 		return 1;	/* (the video plays on from memory meanwhile) */
 	}
 	play_size = rq_size, play_fps = rq_fps;
-	any_frame = ended = seeking = snd_tried = 0;
+	any_frame = ended = seeking = snd_tried = refill = 0;
 	n_shown = n_late = 0;
 	last_pts = at_ms;
+	asked_sig = settings_sig();	/* (what this stream was asked with) */
 	a_secs = a_go = joining = 0;	/* (Auto measures the new stream afresh) */
+	a_wait0 = a_again = 0;
 	vc_reset(budget, at_ms);	/* (a new stream: what was kept goes) */
 	play_pos = 0;
 	state = PS_WAITING;
@@ -724,6 +740,7 @@ void player_stop(void)
 
 static void stop_quiet(void)
 {
+	refill = 0;
 	close_sock();
 	vs_close();
 	dv_stop();
@@ -734,15 +751,42 @@ static void stop_quiet(void)
 	}
 }
 
+/* what Settings ask the Gateway for (the picture's size and rate, its
+   colours, the sound and its quality), as a number: the stream's own, kept
+   when it is asked for, against Settings now. Changed while the video was
+   paused or stopped (decided 9 Dec 2026): Play asks the Gateway again from
+   the place, with them, not the video kept in memory */
+
+static long settings_sig(void)
+{
+	return (((((long)prefs_size() * 8 + prefs_fps()) * 8 + prefs_colours()) * 2 + prefs_own_colours()) * 2 +
+		prefs_sound()) * 16 + vs_quality(prefs_quality());
+}
+
+static int settings_changed(void)
+{
+	return !direct && url[0] && asked_sig >= 0 && settings_sig() != asked_sig;
+}
+
 void player_pause(void)
 {
 	unsigned long now = tos_ms();
 	if (state == PS_PLAYING) {
+		if (refill) {
+			/* (held for the network: a pause from here, the clock where it was) */
+			base += now - refill_at;
+			refill = 0;
+		}
 		state = PS_PAUSED;
 		paused_at = now;
 		a_secs = 0;		/* (Auto's seconds again from the start: a pause isn't the processor's) */
 		vs_pause();		/* (the sound given back meanwhile) */
 		status("Paused.");
+	} else if (state == PS_PAUSED && settings_changed()) {
+		evlog("Settings changed while paused: the Gateway asked again from %lu.%lu s", player_pos_ms() / 1000,
+		      player_pos_ms() % 1000 / 100);
+		player_play(url, player_pos_ms());
+		return;
 	} else if (state == PS_PAUSED) {
 		state = PS_PLAYING;
 		base += now - paused_at;
@@ -755,6 +799,9 @@ void player_pause(void)
 			vs_close();
 			status("Another program has the sound: the video plays on without it.");
 		}
+	} else if ((state == PS_IDLE || state == PS_ENDED) && settings_changed()) {
+		player_play(url, state == PS_ENDED ? 0 : player_pos_ms());	/* (Settings changed: asked again) */
+		return;
 	} else if ((state == PS_IDLE || state == PS_ENDED) && (url[0] || file_name[0]))
 		player_seek(state == PS_ENDED ? 0 : player_pos_ms());	/* (from memory where it is there) */
 	else if (state == PS_IDLE && prefs_last()[0])
@@ -788,6 +835,7 @@ static int seek_kept(unsigned long ms)
 	else
 		blank_off();
 	vs_close();		/* (the sound again from the first frame shown) */
+	refill = 0;
 	play_pos = pos;
 	vc_playing(pos);
 	seek_to = ms;
@@ -1200,7 +1248,7 @@ static void auto_decide(unsigned long now)
 	in.shown = (long)(c_shown - a_shown);
 	in.late = (long)(c_late - a_late);
 	in.due = (long)(dt * (unsigned long)fps_x100[in.fps] / 100000UL);
-	in.underruns = vs_on() ? vs_underruns() - a_under : 0;
+	in.underruns = (vs_on() ? vs_underruns() - a_under : 0) + (long)(n_refill - a_refill);	/* (a hold for the network: one) */
 	in.fixed_size = prefs_size();
 	in.fixed_fps = prefs_fps();
 	in.ceiling = a_ceiling;
@@ -1220,14 +1268,34 @@ static void auto_decide(unsigned long now)
 	if (bs != in.size || bf != in.fps)
 		a_go = 1;	/* (the next turn: the join) */
 	else
-		a_settled = 1;	/* (the best for this video: no more steps) */
+		a_again = now + 30000;	/* (as it is now: measured again in half a minute, the network
+					   or the picture's cost may have changed; 0.8 settled the video) */
 }
 
 /* once a second while it plays: a measure each step, AUTO_SECS after AUTO_WARM */
 static void auto_second(unsigned long now)
 {
-	if (!a_on() || a_settled || joining || a_go || seeking || !any_frame || !play_size)
+	if (!a_on() || a_settled || joining || a_go || seeking || !any_frame || !play_size || refill)
 		return;
+	if (a_again && now < a_again)
+		return;
+	a_again = 0;
+	if (!a_secs) {
+		/* a measure begun only with the Gateway's lead here (three quarters
+		   of it): before, the network's reads catch up faster than the
+		   video plays and their time isn't the step's (0.8 measured 59% on
+		   a Falcon at 160 x 96, its picture's 20%); after 20 s without it
+		   (a network that never gets ahead) measured as it is */
+		unsigned long last = vc_last_ms(), c = clock_ms(now);
+		long ready = last == VC_NONE || last < c ? 0 : (long)(last - c);
+		if (ready < ahead_ms * 3 / 4 && sock >= 0) {
+			if (!a_wait0)
+				a_wait0 = now;
+			if (now - a_wait0 < 20000)
+				return;
+		}
+		a_wait0 = 0;
+	}
 	if (++a_secs == AUTO_WARM) {
 		a_t = now;
 		a_busy = c_busy;
@@ -1235,6 +1303,7 @@ static void auto_second(unsigned long now)
 		a_shown = c_shown;
 		a_late = c_late;
 		a_under = vs_on() ? vs_underruns() : 0;
+		a_refill = n_refill;
 	} else if (a_secs == AUTO_WARM + AUTO_SECS) {
 		a_secs = 0;
 		auto_decide(now);
@@ -1284,8 +1353,8 @@ static void snd_watch(void)
 {
 	static unsigned long ms, moved, seen;
 	unsigned long now = tos_ms(), v;
-	if (!vs_playing() || snd_tail) {
-		seen = 0;
+	if (!vs_playing() || snd_tail || refill) {
+		seen = 0;	/* (held for the network: its place stands by design) */
 		return;
 	}
 	v = vs_ms();
@@ -1569,7 +1638,37 @@ static void sound_go(unsigned long ms)
 /* the video's clock: the sound's place while it plays, else the 200 Hz one */
 static unsigned long clock_ms(unsigned long now)
 {
+	if (refill)
+		return refill_clock;
 	return vs_playing() && !snd_tail ? vs_ms() : now - base;
+}
+
+/* the clock and the sound held while the network catches up */
+static void refill_start(unsigned long now)
+{
+	refill_clock = clock_ms(now);
+	refill = 1;
+	refill_at = now;
+	n_refill++;
+	vs_pause();
+	evlog("the network behind: the video held at %lu.%lu s until %d s of it is here", refill_clock / 1000,
+	      refill_clock % 1000 / 100, REFILL_HIGH / 1000);
+	status("The Gateway is fetching the video...");
+}
+
+static void refill_end(unsigned long now)
+{
+	if (!refill)
+		return;
+	refill = 0;
+	base += now - refill_at;
+	if (!vs_resume()) {
+		if (!snd_tail)
+			base = now - vs_ms();
+		vs_close();
+	}
+	evlog("the video on after %lu ms", now - refill_at);
+	status_playing();
 }
 
 /* the frames kept, as far as their time has come */
@@ -1643,6 +1742,7 @@ static int packets(int did)
 			play_size = rq_size, play_fps = rq_fps;
 			joining = 0;
 			a_secs = 0;	/* (Auto measures the new step) */
+			a_wait0 = a_again = 0;
 			evlog("Auto: joined at %lu.%lu s, %d x %d, %s a second", join_at / 1000, join_at % 1000 / 100,
 			      af_w[play_size], af_h[play_size], af_fps_words[play_fps]);
 			status_playing();
@@ -1723,6 +1823,14 @@ static void refused(void)
 	why[k] = 0;
 	if (!strncmp(why, "videogate: ", 11))
 		memmove(why, why + 11, strlen(why + 11) + 1);
+	if (k && strstr(why, "snd:") && vs_compact_refused()) {
+		/* a Gateway older than Compact sound (u-law: snd=m8m, m8s): the
+		   same asked again with 16-bit stereo, from the same place */
+		evlog("the Gateway is older than Compact sound: asked again with 16-bit stereo");
+		close_sock();
+		start(joining);
+		return;
+	}
 	if (why[0] >= 'a' && why[0] <= 'z')
 		why[0] = (char)(why[0] - 32);
 	evlog("the Gateway's reason: %s", k ? why : "(none given)");
@@ -2289,6 +2397,17 @@ void player_step(void)
 		feed_sound();
 		c_busy += tos_ms() - t;
 	}
+	/* the network fallen behind: held until it has caught up */
+	if (state == PS_PLAYING && any_frame && !seeking && !joining) {
+		unsigned long last = vc_last_ms(), c = clock_ms(tos_ms());
+		long ready = last == VC_NONE || last < c ? 0 : (long)(last - c);
+		if (sock < 0)
+			refill_end(tos_ms());	/* (all of it here) */
+		else if (!refill && ready < REFILL_LOW)
+			refill_start(tos_ms());
+		else if (refill && ready >= REFILL_HIGH)
+			refill_end(tos_ms());
+	}
 	if (state == PS_WAITING || state == PS_PLAYING)
 		busy |= packets(busy);
 	if (net && !owed && (sock >= 0 || fh >= 0) && reading(now, busy))
@@ -2301,7 +2420,7 @@ void player_step(void)
 	if ((state == PS_PLAYING || state == PS_WAITING) && !seeking && play_pos >= vc_end() && rd == wr) {
 		if (sock >= 0 || fh >= 0) {
 			/* nothing more come and the frame's time past: the clock waits for the Gateway */
-			if (state == PS_PLAYING && (!vs_playing() || snd_tail) && now - base > last_pts + 500)
+			if (state == PS_PLAYING && !refill && (!vs_playing() || snd_tail) && now - base > last_pts + 500)
 				base = now - last_pts - 500;	/* (with sound its silence holds the clock) */
 		} else if (!ended) {
 			vs_close();

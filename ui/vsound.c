@@ -22,12 +22,18 @@
 #include "feed.h"
 #include "prefs.h"
 #include "vsound.h"
+#include "g711.h"
+#include "avs.h"
 
 static const struct {
 	int form;		/* snd.h's: also the head's sound kind */
 	long nominal;		/* the rate asked for: the machine's nearest */
 	const char *what, *name;	/* the pop-up's words, videogate's snd= */
 } qual[VQ_N] = {
+	/* (Compact: u-law in, 16-bit stereo to the DMA) */
+	{ SND_S16_STEREO, 12500, "Compact mono", "m8m" },
+	{ SND_S16_STEREO, 25000, "Compact mono", "m8m" },
+	{ SND_S16_STEREO, 25000, "Compact stereo", "m8s" },
 	{ SND_S8_MONO, 12500, "8-bit mono", "s8m" },
 	{ SND_S8_MONO, 25000, "8-bit mono", "s8m" },
 	{ SND_S8_STEREO, 12500, "8-bit stereo", "s8s" },
@@ -45,6 +51,8 @@ static char req[32];
 static int on;				/* the ring open, the sound taken */
 static volatile int playing;		/* the DMA started (the tick's) */
 static long rate, bpf, lead;
+static long inb;			/* the stream's bytes a frame (Compact's 1 or 2; else bpf) */
+static int mu;				/* Compact: its channels (1, 2), expanded to 16-bit stereo; 0 not */
 static unsigned long from;		/* the video's time at the ring's first frame */
 static long silent0;			/* snd_silent at the DMA's start */
 static int said_busy;
@@ -84,10 +92,14 @@ void vs_setup(void)
 	/* two choices the same here (a rate list with one near both): the first kept */
 	for (q = 1; q < VQ_N; q++)
 		for (i = 0; i < q; i++)
-			if (q_rate[q] && q_rate[q] == q_rate[i] && qual[q].form == qual[i].form)
+			if (q_rate[q] && q_rate[q] == q_rate[i] && qual[q].form == qual[i].form &&
+			    !strcmp(qual[q].name, qual[i].name))
 				q_rate[q] = 0;
 	machine = q_rate[VQ_8M12] || q_rate[VQ_8S12] || q_rate[VQ_16S12];
 }
+
+/* Compact: one of its qualities */
+static int compact(int q) { return q >= VQ_C1M12 && q <= VQ_C1S25; }
 
 int vs_machine(void) { return machine; }
 
@@ -116,10 +128,28 @@ int vs_quality(int q)
 	int i;
 	if (vs_offered(q))
 		return q;
+	if (q_rate[VQ_C1M12])
+		return VQ_C1M12;
+	if (q_rate[VQ_8M12])
+		return VQ_8M12;
 	for (i = 0; i < VQ_N; i++)
 		if (q_rate[i])
 			return i;
-	return 0;
+	return VQ_8M12;
+}
+
+static int no_compact;			/* the Gateway refused it: 16-bit stereo asked instead */
+
+int vs_compact_asked(void)
+{
+	return machine && prefs_sound() && !no_compact && compact(vs_quality(prefs_quality()));
+}
+
+int vs_compact_refused(void)
+{
+	int was = vs_compact_asked();
+	no_compact = 1;
+	return was;
 }
 
 const char *vs_request(void)
@@ -128,6 +158,12 @@ const char *vs_request(void)
 	if (!machine || !prefs_sound())
 		return "";
 	q = vs_quality(prefs_quality());
+	if (compact(q) && no_compact) {
+		/* (an older Gateway: 16-bit stereo at the rate here) */
+		q = q == VQ_C1M12 ? VQ_16S12 : VQ_16S25;
+		if (!q_rate[q])
+			q = vs_quality(-1) == q ? q : VQ_8M12;
+	}
 	snprintf(req, sizeof(req), "&snd=%s@%ld", qual[q].name, q_rate[q]);
 	return req;
 }
@@ -163,6 +199,9 @@ int vs_open(int kind, long r, unsigned long from_ms)
 	vs_close();
 	if (!machine || !kind)
 		return 0;
+	mu = kind == AVS_M8M ? 1 : kind == AVS_M8S ? 2 : 0;
+	if (mu)
+		kind = SND_S16_STEREO;	/* (u-law expanded here into the DMA's 16-bit stereo) */
 	if (!(snd_formats() & kind)) {
 		status("This Atari doesn't play this sound: the video plays without it.");
 		return 0;
@@ -176,6 +215,7 @@ int vs_open(int kind, long r, unsigned long from_ms)
 	said_busy = 0;
 	form = kind;
 	bpf = kind == SND_S16_STEREO ? 4 : kind == SND_S8_STEREO ? 2 : 1;
+	inb = mu ? mu : bpf;
 	/* two seconds' ring (128 KB at the most: ST RAM), a tenth of a second
 	   the least written ahead before silence */
 	frames = r * 2;
@@ -216,7 +256,7 @@ void vs_exit(void)
 
 int vs_on(void) { return on; }
 int vs_playing(void) { return on && playing; }
-long vs_bytes_frame(void) { return bpf; }
+long vs_bytes_frame(void) { return inb; }
 long vs_rate(void) { return rate; }
 long vs_underruns(void) { return on ? snd_underruns : 0; }
 
@@ -225,7 +265,7 @@ long vs_write(const unsigned char *d, long n)
 	long took = 0;
 	if (!on)
 		return 0;
-	while (n >= bpf) {
+	while (n >= inb) {
 		long room = snd_room(), k;
 		/* (where the volume goes on the samples, half a second ahead at
 		   most: a new volume heard within it, not after the whole ring) */
@@ -240,16 +280,28 @@ long vs_write(const unsigned char *d, long n)
 		p = snd_raw_ptr(&k);
 		if (k > room)
 			k = room;
-		if (k > n / bpf)
-			k = n / bpf;
+		if (k > n / inb)
+			k = n / inb;
 		if (k <= 0)
 			break;
-		memcpy(p, d, (size_t)(k * bpf));
+		if (mu == 1) {
+			/* (Compact mono: a byte's sample to both sides, a lookup each) */
+			short *o = (short *)p;
+			long i;
+			for (i = 0; i < k; i++)
+				o[2 * i] = o[2 * i + 1] = g711_ulaw[d[i]];
+		} else if (mu == 2) {
+			short *o = (short *)p;
+			long i;
+			for (i = 0; i < 2 * k; i++)
+				o[i] = g711_ulaw[d[i]];
+		} else
+			memcpy(p, d, (size_t)(k * bpf));
 		snd_scale(p, k * bpf, form, gain);
 		snd_wrote(k);
-		d += k * bpf;
-		n -= k * bpf;
-		took += k * bpf;
+		d += k * inb;
+		n -= k * inb;
+		took += k * inb;
 	}
 	return took;
 }

@@ -43,7 +43,7 @@ static struct {
 	short sound, quality;		/* Sound: on; its Quality (vsound.h's VQ_*) */
 	short volume;			/* the strip's volume, 0 to SND_VOL_MAX */
 	short asize, afps;		/* what Auto found fits (AUTO=size,fps): 0 nothing measured yet */
-} o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 1, VQ_8M12, SND_VOL_MAX, 0, 0 };
+} o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 1, -1, SND_VOL_MAX, 0, 0 };
 
 /* the library (File > Library..., vlib.c): its platform (0 none, 1
    Jellyfin: ml_adapter's number), the account (EPlay's keys: LIBRARY,
@@ -113,7 +113,10 @@ void prefs_read(void)
 	o.sysfsel = (short)num("SYSFSEL", 0, 1, 0);
 	o.sound = (short)num("SOUND", 0, 1, 1);
 	o.direct = (short)num("ROUTE", 0, 1, 0);
-	o.quality = (short)num("QUALITY", 0, VQ_N - 1, VQ_8M12);
+	/* (SOUNDQUALITY in the list's order since 0.9, Compact first; 0.8's
+	   QUALITY not read: its default, 8-bit mono, was saved with every INF,
+	   and a Falcon now starts on Compact. None: the machine's default) */
+	o.quality = (short)num("SOUNDQUALITY", 0, VQ_N - 1, -1);
 	o.volume = (short)num("VOLUME", 0, SND_VOL_MAX, SND_VOL_MAX);
 	if (get("AUTO", v, 16) && strchr(v, ',')) {
 		int a = atoi(v), f = atoi(strchr(v, ',') + 1);
@@ -195,9 +198,11 @@ static const char *note(const char *key)
 		return "; Sound: 1 on, 0 off";
 	if (!strcmp(key, "ROUTE"))
 		return "; Play through: 0 the Gateway, 1 Direct (an MP4's address decoded on this Atari)";
-	if (!strcmp(key, "QUALITY"))
-		return "; The sound's quality: 0 8-bit mono 12.5 kHz, 1 8-bit mono 25 kHz, 2 8-bit stereo 12.5 kHz,\r\n"
-		       "; 3 8-bit stereo 25 kHz, 4 16-bit stereo 12.5 kHz, 5 16-bit stereo 25 kHz, 6 16-bit stereo 49 kHz";
+	if (!strcmp(key, "SOUNDQUALITY"))
+		return "; The sound's quality: 0 Compact mono 12.5 kHz, 1 Compact mono 25 kHz, 2 Compact stereo 25 kHz,\r\n"
+		       "; 3 8-bit mono 12.5 kHz, 4 8-bit mono 25 kHz, 5 8-bit stereo 12.5 kHz, 6 8-bit stereo 25 kHz,\r\n"
+		       "; 7 16-bit stereo 12.5 kHz, 8 16-bit stereo 25 kHz, 9 16-bit stereo 49 kHz (Compact: 16-bit's range in a\r\n"
+		       "; byte a sample); none: Compact mono where 16-bit plays, else 8-bit mono";
 	if (!strcmp(key, "LIBRARY"))
 		return "; The library (File > Library...): 0 none, 1 Jellyfin; its server, user and key below";
 	if (!strcmp(key, "LIBWINDOW"))
@@ -279,7 +284,8 @@ void prefs_flush(void)
 	PUTN("SYSFSEL", o.sysfsel);
 	PUTN("SOUND", o.sound);
 	PUTN("ROUTE", o.direct);
-	PUTN("QUALITY", o.quality);
+	if (o.quality >= 0)
+		PUTN("SOUNDQUALITY", o.quality);
 	PUTN("VOLUME", o.volume);
 	if (o.asize) {
 		snprintf(v, sizeof(v), "%d,%d", o.asize, o.afps);

@@ -11,14 +11,24 @@
 #define VSOUND_H
 
 /* Settings' Quality, as the Gateway is asked for it (videogate's snd=) */
-enum { VQ_8M12, VQ_8M25, VQ_8S12, VQ_8S25, VQ_16S12, VQ_16S25, VQ_16S49, VQ_N };
+/* Settings' Quality, as the Gateway is asked for it (videogate's snd=), the
+   pop-up's order: Compact (G.711 u-law, a byte a sample, played as 16-bit
+   stereo: 16-bit's range at 8-bit's bytes) first, where 16-bit plays */
+enum { VQ_C1M12, VQ_C1M25, VQ_C1S25, VQ_8M12, VQ_8M25, VQ_8S12, VQ_8S25, VQ_16S12, VQ_16S25, VQ_16S49, VQ_N };
 
 void vs_setup(void);		/* once at the start: what the machine plays */
 void vs_exit(void);		/* at the end: everything given back */
 int vs_machine(void);		/* 1: this Atari has sound EVideo plays */
 const char *vs_label(int q);	/* the Quality pop-up's words ("8-bit mono, 12.5 kHz") */
 int vs_offered(int q);		/* 1: this machine plays q */
-int vs_quality(int q);		/* q, or the first offered where q isn't */
+/* q, or this machine's default where q isn't offered (-1: none chosen):
+   Compact mono, 12.5 kHz where 16-bit plays (a Falcon, the FireBee, decided
+   9 Dec 2026), else 8-bit mono, else the first offered */
+int vs_quality(int q);
+/* an older Gateway refused Compact (400 on snd=m8m): asked for 16-bit
+   stereo at the same rate from now on; 1 when that changes the request */
+int vs_compact_refused(void);
+int vs_compact_asked(void);	/* 1: the request asks for Compact */
 /* the request's part (videogate's snd=, with its &), "" for none: Sound
    off in Settings, or no sound on this machine */
 const char *vs_request(void);
