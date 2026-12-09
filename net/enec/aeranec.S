@@ -2131,16 +2131,49 @@ pg_check:
 | collision). Called with interrupts let through: STinG's IPL 3
 tx_wait:
 	tst.b	tx_busy
-	beq.s	2f
+	beq	2f
 	move.w	#30000,%d1
 1:	getr	R_CR, %d0
 	btst	#2,%d0
-	dbeq	%d1,1b
-	sub.w	#30000,%d1
+	beq.s	3f			| sent
+	moveq	#63,%d0			| every 64 turns (01.08): in half duplex
+	and.w	%d1,%d0			| the card waits for the frames coming
+	bne.s	4f			| in, which fill a ring of four while the
+	bsr	tx_drain		| lock is ours and the timer can't take them
+4:	subq.w	#1,%d1
+	bne.s	1b
+3:	sub.w	#30000,%d1
 	neg.w	%d1
 	ext.l	%d1
 	add.l	%d1,at_tx_spins
 	bra.s	tx_free
+
+| (01.08) the ring emptied into the queue while the send waits, as the
+| timer would (a 68020 or better, no overrun's recovery under way); every
+| register kept
+tx_drain:
+	tst.b	cpu_fast
+	beq.s	9f
+	tst.b	ovw_on
+	bne.s	9f
+	tst.b	ovw_stop
+	bne.s	9f
+	movem.l	%d0-%d7/%a0-%a1/%a3/%a6,-(%sp)
+	move.w	drain_left,-(%sp)
+	move.w	dr_taken,-(%sp)
+	getr	R_ISR, %d0		| an overrun: the poll's
+	btst	#4,%d0
+	bne.s	8f
+	clr.w	dr_taken
+	move.w	#TC_FAST,drain_left
+	bsr	drain
+	moveq	#0,%d0
+	move.w	dr_taken,%d0
+	add.l	%d0,aq_timer		| (counted with the timer's)
+8:	move.w	(%sp)+,dr_taken
+	move.w	(%sp)+,drain_left
+	movem.l	(%sp)+,%d0-%d7/%a0-%a1/%a3/%a6
+9:	rts
 
 | Z set when the transmitter is free, without waiting (01.06: with
 | interrupts held off); d0, d1 changed
@@ -2325,7 +2358,7 @@ msg_run:	.asciz	"AERANEC.STX: a STinG module, loaded by STinG.\r\n"
 msg_card:	.asciz	"AERANEC.STX: no EtherNEC or NetUSBee answers on the cartridge port.\r\n"
 msg_sting:	.asciz	"AERANEC.STX: STinG not found.\r\n"
 s_name:		.asciz	"EtherNet"
-s_version:	.asciz	"01.07"
+s_version:	.asciz	"01.08"
 dup_name:	.asciz	"AERANEC_DUPLEX"
 s_author:	.asciz	"AERA | Erez Yaary"
 s_none:		.asciz	"No selection"
