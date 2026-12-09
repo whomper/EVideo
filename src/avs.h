@@ -37,12 +37,21 @@ typedef struct {
 	unsigned long len;
 } AVS_PKT;
 
-/* the head's sound: its form as the DMA plays it (snd.h's numbers but u8m) */
+/* the head's sound: its form as the DMA plays it (snd.h's numbers but u8m),
+   or u-law, which the Atari expands */
 #define AVS_S8M 1
 #define AVS_S8S 2
 #define AVS_S16S 4
 #define AVS_U8M 8
-int avs_sound_bytes(int sound);		/* a sound frame's bytes; 0 for none or one EVideo doesn't know */
+#define AVS_M8M 16	/* G.711 u-law mono (videogate's m8m): expanded to 16-bit stereo here */
+#define AVS_M8S 32	/* u-law stereo (m8s) */
+#define AVS_P12M 64	/* 12-bit mono (p12m): two samples in three bytes, unpacked to 16-bit stereo here */
+#define AVS_P12S 128	/* 12-bit stereo (p12s): a frame in three bytes */
+/* the sound's unit (the bytes that hold a whole number of frames: a frame,
+   or 12-bit mono's two): its bytes, 0 for none or one EVideo doesn't
+   know; and its frames */
+int avs_sound_bytes(int sound);
+int avs_sound_frames(int sound);
 /* an 'A' packet checked against the head (a sound in it, whole frames):
    its time in *ms, its sound's bytes at *d, *n of them. 0, or -1 */
 int avs_sound(const AVS_PKT *p, const AVS_HEAD *h, unsigned long *ms, const unsigned char **d, long *n);

@@ -274,6 +274,17 @@ FireBee's, V4SA's) are unmeasured; their rate decides what the Gateway route giv
   ahead of the DMA, the DMA's position as the clock, and give everything back (guidelines 5.13).
 - The plain ST has only the YM: a sample through its volumes costs a large share of an 8 MHz 68000 at 8 kHz.
   Measured before it is offered (D7).
+- **12-bit and Compact (0.9; 12-bit on every Falcon, decided 9 Dec 2026):** 8-bit linear sound
+  hisses on music at its usual level (29 dB on a music clip at 12.3 kHz). videogate's `p12m`/`p12s`
+  send 12 bits, two samples in three bytes (53 dB, 18 KB/s mono), and `m8m`/`m8s` G.711 u-law, a byte
+  a sample (37 dB, 12 KB/s; common's `g711.c`); the Atari unpacks or expands them into its 16-bit
+  ring. 12-bit mono at 12.5 kHz is the default wherever 16-bit plays; the ST, STE and TT keep 8-bit
+  mono. An older Gateway's 400 is asked again with `s16s`. On the stock Falcon the speed rig
+  measures 12-bit as 0.8 measured its sound (playing turns 55-60 ms, Pause 40). A first build was
+  slower there (playing turns 155-175 ms): the refill pause held the sound with `snd_pause`, which
+  turns the DMA's ring round (98 KB at 16-bit stereo, about 100 ms of a stock Falcon's), at every
+  hold. The hold now only stops writing: the DMA plays what is in the ring, then the tick's
+  silence, which the sound's clock doesn't count, so the clock stands by itself.
 - **Built (0.4):**
   - **The Gateway:** `snd=s8m|s8s|s16s|u8m@RATE` (6000-50066 Hz). yt-dlp is asked for the picture
     and the sound (`bv*+ba`); the sound comes from its own stream (`requested_formats`) or the

@@ -17,6 +17,22 @@ Ports dialog, the same ARP. What it does faster:
     own on the card, so they are written while a big frame goes out;
   - on a 68030 the data cache is off only while the card is touched.
 
+What AERANEC 1.08 (driver 01.08, NETTEST 9) changes
+  - On a TT or Falcon on a half-duplex switch port, a send waits while
+    frames come in, and until 01.07 the driver held the card all that
+    time: the 200 Hz timer couldn't take frames off it, and a card of
+    four frames filled, and each frame lost cost TCP a wait of about
+    250 ms. 01.08 takes the card's frames into its queue while a send
+    waits. In the
+    emulator (a card of four frames, a half-duplex port) it took about
+    170 frames a download that way, sent with a third of the waiting,
+    and ran at the same speed; the emulator lost no frames with either
+    driver, so a real machine decides whether 01.08 cures it.
+  - NETTEST 9 keeps the screen short, a line a run cut to the screen's
+    width, and writes the detail in NETTEST.LOG alone.
+  - Until 01.08 is shown to cure it: a card of four frames on a
+    half-duplex port, Receive Window 2920.
+
 What aeranec-9 (driver 01.07) changes
   - On a TT or Falcon, 01.06 took the card's frames after TOS's 200 Hz
     handler, and a tick that came while the last one's work still
@@ -53,8 +69,8 @@ What aeranec-7 (driver 01.06) changes
     collisions), and leaves an overrun's 2 ms wait for the card to stop
     to the next call.
   - It records the longest stretch it kept interrupts held off, and
-    where, and NETTEST prints it after each part: "the longest time with
-    interrupts held off: N us" (cntrl 'AH').
+    where, and NETTEST writes it in NETTEST.LOG after each part: "the
+    longest time with interrupts held off: N us" (cntrl 'AH').
   - Measured in the emulator (an EtherNEC on a stock Falcon and an 8 MHz
     ST, STinG 1.26, a tick at 997 Hz on Timer A as EPlay has it, TCP in
     and out, the switch in full and in half duplex with its deferrals
@@ -197,7 +213,7 @@ Which Receive Window
   5840 four. More in flight is faster, most of all over the internet,
   where each answer takes tens of milliseconds to come back. But it all
   arrives at once, and the card must hold it until the driver takes it
-  off. NETTEST says how much the card holds: "the card's receive ring
+  off. NETTEST.LOG says how much the card holds: "the card's receive ring
   25 pages (4 full frames)" on most cards (8 KB), 9 full frames where the
   card has 16 KB. A frame that doesn't fit is lost, and each loss stops
   TCP for a quarter of a second.
@@ -217,11 +233,17 @@ Which Receive Window
   frames off it 200 times a second), so an ST is the one most likely to
   need it. 8760 and more had frames sent again on every machine tried.
 
-  How to tell: run NETTEST and read each run's lines. "0 missed" and
-  "overruns 0" with a longest wait under 100 ms: the window is right.
-  Missed frames or overruns, with waits of 250 ms or more: the card was
-  full; take the window a step down (5840 to 4380, 4380 to 2920), reboot
-  and run NETTEST again.
+  How to tell: run NETTEST and read part 5's runs (or the web test's).
+  Each run is one line; it names missed frames or overruns only when
+  there were any. None, with a longest wait under 100 ms: the window is
+  right. Missed frames or overruns, with waits of 250 ms or more: the
+  card was full; take the window a step down (5840 to 4380, 4380 to
+  2920), reboot and run NETTEST again. NETTEST.LOG has every count.
+
+  NETTEST 9 (9 Dec 2026) keeps the screen short: a line a run, cut to
+  the screen's width (40 columns in ST low), and what went wrong on it.
+  The driver's counts, the card's registers and the Pi's side are in
+  NETTEST.LOG alone.
 
   Measured in the emulator (an 8 MHz ST and a stock Falcon, the card at
   full speed, each setting changed alone): a Receive Window of 4380

@@ -108,6 +108,12 @@ static long a_ceiling;			/* a step's cost too much in this video (autofit.h) */
 static int a_go;			/* the change to make, the next turn */
 static unsigned long a_t, a_busy, a_var, a_shown, a_late;
 static long a_under;			/* the sound's underruns at the start */
+static unsigned long a_refill;		/* the holds for the network at the start */
+static unsigned long a_wait0;		/* Auto waiting for the Gateway's lead to be here: since */
+static unsigned long a_again;		/* a "stays": measured again from (tos_ms), 0 now */
+static unsigned long clock_ms(unsigned long now);
+static long asked_sig = -1;		/* Settings as the stream was asked with (settings_sig) */
+static long settings_sig(void);
 
 static long ahead_ms = 2000;		/* the video the Gateway sends ahead of its clock (videogate's ahead=) */
 /* the sound's own place in memory, ahead of the frames': the next packet
@@ -135,6 +141,16 @@ static char file_name[80];		/* its name, for the log and the title */
 static unsigned char head_pkt[8 + AVS_HEAD_MIN + AVS_TITLE_MAX + 2], pal_pkt[8 + 4 + 64 * 3];
 static long head_len, pal_len;		/* the stream's head and palette as they came: a file saved starts with them */
 static int seeking;			/* a jump in memory: frames applied unseen up to seek_to */
+/* the network fallen behind (decided 9 Dec 2026): the video kept ahead of
+   the clock under REFILL_LOW while the stream still comes, the clock and the
+   sound held until REFILL_HIGH is here (or all of it), so that the sound
+   never runs dry a few ms at a time, heard as crackle and buzz */
+#define REFILL_LOW 400
+#define REFILL_HIGH 2000
+static int refill;
+static unsigned long refill_at, refill_clock, n_refill;
+static long refill_under;		/* the sound's underruns at a hold's start (2: its silence one of them) */
+static int refill_say;			/* the info line to change, in a turn of its own: 1 held, 2 on */
 static unsigned long seek_to;
 #define NO_MEMORY "There isn't enough memory to play the video."
 static long budget;			/* the memory's share for the video kept (vidcache) */
@@ -145,6 +161,16 @@ static int direct;			/* the video playing is Direct's */
 static char dsrc[URL_MAX];		/* its file or address */
 static TC_FORM tcf;
 static int tc_ok;			/* the screen is true colour: tcf says its form */
+/* the Gateway's 16-bit picture (tc16, the Falcon's 5-6-5) on a screen of
+   another form: a graphics card's 15, 24 or 32 bits, or its 16 the other way
+   round (decided 9 Dec 2026). off keeps the stream's own form, as a jump, a
+   picture kept and a saved file want it; dpic the screen's, made from it
+   (common's tcpix.c) for each frame's changed groups, and whole where off
+   was changed whole (deep_dirty) */
+static int deep;
+static unsigned char *dpic;
+static long dpic_stride;
+static int deep_dirty;
 static TC_YUV *tyuv;
 static TC_YUV8 *t8;			/* a 256-colour screen's: the family's picture pens (tcyuv8) */
 static uint8_t *d_row;			/* (f6: a row's pens before tc8_planes makes them planes) */
@@ -195,6 +221,13 @@ static long bytes_line(void)
 			register const short *a0 __asm__("a0");
 			__asm__ volatile(".dc.w 0xa000" : "=r"(a0) : : "d0", "d1", "d2", "a1", "a2", "memory", "cc");
 			bpl = a0[-1];		/* BYTES_LIN */
+			/* (Line-A the screen the VDI draws on: its planes the same,
+			   its line wide enough for it. Not so under fVDI on a
+			   graphics card, whose Line-A is the ST's screen's: frames
+			   written by Logbase went to a screen not shown, 9 Dec
+			   2026; there through the VDI alone) */
+			if (a0[0] != planes || bpl < (long)scr_w * (planes == 15 ? 16 : planes) / 8)
+				bpl = 0;
 		}
 #endif
 	}
@@ -258,6 +291,12 @@ void player_init(void)
 		/* (the form from the VDI where it says it, else tcpix's Falcon) */
 		static short info[272];
 		tc_ok = tc_form(&tcf, planes, vq_scrninfo(vdi_h, info) ? info : 0);
+		if (tc_ok && !(planes == 16 && tcf.same && !tcf.intel)) {
+			deep = 1;	/* (tc16 asked for, widened here) */
+			fmt = AVS_TC16;
+			gbs = 32;
+			shift = 5;
+		}
 	}
 	cap = free_ / 4;
 	if (cap > RING_MAX)
@@ -370,6 +409,17 @@ static short pen_of(int hw)
 
 
 
+/* off made the screen's form whole, where it changed whole */
+static void deep_whole(void)
+{
+	long y;
+	if (!deep_dirty || !dpic || !off)
+		return;
+	for (y = 0; y < (long)head.h; y++)
+		tc_row(&tcf, (const uint16_t *)(off + y * off_stride), dpic + y * dpic_stride, (long)head.w);
+	deep_dirty = 0;
+}
+
 static void copy_rect(const GRECT *c)
 {
 	MFDB src, dst;
@@ -379,7 +429,11 @@ static void copy_rect(const GRECT *c)
 		return;
 	memset(&src, 0, sizeof(src));
 	memset(&dst, 0, sizeof(dst));
-	src.fd_addr = off;
+	if (deep && !direct) {
+		deep_whole();
+		src.fd_addr = dpic;
+	} else
+		src.fd_addr = off;
 	src.fd_w = (short)head.w;
 	src.fd_h = (short)head.h;
 	src.fd_wdwidth = (short)(head.w / 16);
@@ -644,10 +698,12 @@ static int start(int join)
 		return 1;	/* (the video plays on from memory meanwhile) */
 	}
 	play_size = rq_size, play_fps = rq_fps;
-	any_frame = ended = seeking = snd_tried = 0;
+	any_frame = ended = seeking = snd_tried = refill = 0;
 	n_shown = n_late = 0;
 	last_pts = at_ms;
+	asked_sig = settings_sig();	/* (what this stream was asked with) */
 	a_secs = a_go = joining = 0;	/* (Auto measures the new stream afresh) */
+	a_wait0 = a_again = 0;
 	vc_reset(budget, at_ms);	/* (a new stream: what was kept goes) */
 	play_pos = 0;
 	state = PS_WAITING;
@@ -724,6 +780,7 @@ void player_stop(void)
 
 static void stop_quiet(void)
 {
+	refill = 0;
 	close_sock();
 	vs_close();
 	dv_stop();
@@ -734,15 +791,43 @@ static void stop_quiet(void)
 	}
 }
 
+/* what Settings ask the Gateway for (the picture's size and rate, its
+   colours, the sound and its quality), as a number: the stream's own, kept
+   when it is asked for, against Settings now. Changed while the video was
+   paused or stopped (decided 9 Dec 2026): Play asks the Gateway again from
+   the place, with them, not the video kept in memory */
+
+static long settings_sig(void)
+{
+	return (((((long)prefs_size() * 8 + prefs_fps()) * 8 + prefs_colours()) * 2 + prefs_own_colours()) * 2 +
+		prefs_sound()) * 16 + vs_quality(prefs_quality());
+}
+
+static int settings_changed(void)
+{
+	return !direct && url[0] && asked_sig >= 0 && settings_sig() != asked_sig;
+}
+
 void player_pause(void)
 {
 	unsigned long now = tos_ms();
 	if (state == PS_PLAYING) {
+		if (refill) {
+			/* (held for the network: a pause from here, the clock where it was) */
+			if (refill == 1)
+				base += now - refill_at;
+			refill = 0;
+		}
 		state = PS_PAUSED;
 		paused_at = now;
 		a_secs = 0;		/* (Auto's seconds again from the start: a pause isn't the processor's) */
 		vs_pause();		/* (the sound given back meanwhile) */
 		status("Paused.");
+	} else if (state == PS_PAUSED && settings_changed()) {
+		evlog("Settings changed while paused: the Gateway asked again from %lu.%lu s", player_pos_ms() / 1000,
+		      player_pos_ms() % 1000 / 100);
+		player_play(url, player_pos_ms());
+		return;
 	} else if (state == PS_PAUSED) {
 		state = PS_PLAYING;
 		base += now - paused_at;
@@ -755,6 +840,9 @@ void player_pause(void)
 			vs_close();
 			status("Another program has the sound: the video plays on without it.");
 		}
+	} else if ((state == PS_IDLE || state == PS_ENDED) && settings_changed()) {
+		player_play(url, state == PS_ENDED ? 0 : player_pos_ms());	/* (Settings changed: asked again) */
+		return;
 	} else if ((state == PS_IDLE || state == PS_ENDED) && (url[0] || file_name[0]))
 		player_seek(state == PS_ENDED ? 0 : player_pos_ms());	/* (from memory where it is there) */
 	else if (state == PS_IDLE && prefs_last()[0])
@@ -767,6 +855,7 @@ void player_pause(void)
 static void blank_off(void)
 {
 	memset(off, fmt == AVS_C8 ? 192 : 0, (size_t)off_need);	/* (c8: pen 192, as f6's) */
+	deep_dirty = 1;
 	if (fmt == AVS_F6) {
 		long i;
 		for (i = 12; i < off_need; i += 16)
@@ -783,11 +872,13 @@ static int seek_kept(unsigned long ms)
 	const unsigned char *pic;
 	if (!have_head || !off || vc_find(ms, &pos, &at, &pic))
 		return 0;
-	if (pic)
+	if (pic) {
 		memcpy(off, pic, (size_t)off_need);
-	else
+		deep_dirty = 1;
+	} else
 		blank_off();
 	vs_close();		/* (the sound again from the first frame shown) */
+	refill = 0;
 	play_pos = pos;
 	vc_playing(pos);
 	seek_to = ms;
@@ -1079,6 +1170,15 @@ static int got_head(const AVS_PKT *p)
 		off_need = need, off_w = head.w, off_h = head.h;
 	}
 	off_stride = (long)(head.w / 16) * gbs;
+	if (deep && !same) {
+		free(dpic);
+		dpic_stride = (long)head.w * tcf.bytes;
+		dpic = malloc((size_t)(dpic_stride * head.h));
+		if (!dpic) {
+			fail("Not enough memory for the picture.");
+			return 0;
+		}
+	}
 	fresh = 1;
 	blank_off();		/* (the picture as the Gateway thinks the Atari has it) */
 	have_head = 1;
@@ -1119,6 +1219,96 @@ static void got_palette(const AVS_PKT *p)
 }
 
 /* a checked frame: into the picture off the screen, and into the screen */
+/* a frame's runs (vid_frame's, from src: u16 runs, then each u16 the
+   groups passed over, u16 its groups, the groups) walked: each row's piece
+   from off made the screen's form in dpic, and with scr, from dpic to the
+   screen too */
+static void deep_runs(const unsigned char *src, unsigned char *scr, long bpl)
+{
+	unsigned runs = (unsigned)(src[0] << 8 | src[1]), i;
+	const unsigned char *r = src + 2;
+	unsigned long pos = 0, upr = (unsigned long)head.w / 16;
+	long px = tcf.bytes * 16L;
+	for (i = 0; i < runs; i++) {
+		unsigned long cnt;
+		pos += (unsigned long)(r[0] << 8 | r[1]);
+		cnt = (unsigned long)(r[2] << 8 | r[3]);
+		r += 4 + cnt * 32;
+		while (cnt) {
+			unsigned long y = pos / upr, x = pos % upr, n = upr - x;
+			unsigned char *d = dpic + (long)y * dpic_stride + (long)x * px;
+			if (n > cnt)
+				n = cnt;
+			if (!scr)
+				tc_row(&tcf, (const uint16_t *)(off + (long)y * off_stride + (long)x * 32), d, (long)n * 16);
+			else
+				memcpy(scr + (long)y * bpl + (long)x * px, d, (size_t)((long)n * px));
+			pos += n;
+			cnt -= n;
+		}
+	}
+}
+
+/* through the VDI (no screen to write to: a graphics card under fVDI):
+   the band of rows a frame's runs touched redrawn, not the whole picture */
+static void redraw_runs(const unsigned char *src)
+{
+	unsigned runs = (unsigned)(src[0] << 8 | src[1]), i;
+	const unsigned char *r = src + 2;
+	unsigned long pos = 0, upr = (unsigned long)head.w / 16, y0 = ~0UL, y1 = 0;
+	GRECT b = pic;
+	for (i = 0; i < runs; i++) {
+		unsigned long cnt;
+		pos += (unsigned long)(r[0] << 8 | r[1]);
+		cnt = (unsigned long)(r[2] << 8 | r[3]);
+		r += 4 + cnt * (unsigned long)(fmt == AVS_F6 ? 12 : gbs);	/* (f6: 12 bytes a group in the stream) */
+		if (!cnt)
+			continue;
+		if (pos / upr < y0)
+			y0 = pos / upr;
+		pos += cnt;
+		if ((pos - 1) / upr > y1)
+			y1 = (pos - 1) / upr;
+	}
+	if (y0 > y1)
+		return;		/* (nothing changed) */
+	b.y = (short)(pic.y + (short)y0);
+	b.h = (short)(y1 - y0 + 1);
+	main_redraw(&b);
+}
+
+/* show()'s on a screen of another form than the stream's (deep) */
+static void show_deep(const unsigned char *src)
+{
+	short mx, my, mb, d;
+	if (fresh || deep_dirty) {
+		fresh = 0;
+		deep_dirty = 1;		/* (made whole by copy_rect) */
+		main_redraw(&pic);
+		return;
+	}
+	deep_runs(src, 0, 0);
+	if (bytes_line() && main_whole(&pic)) {
+		long bpl = bytes_line();
+		int hide, took;
+		graf_mkstate(&mx, &my, &mb, &d);
+		hide = mx >= pic.x - 16 && mx < pic.x + pic.w && my >= pic.y - 16 && my < pic.y + pic.h;
+		took = aes_count() != 1 || !(mb & 1);
+		if (took)
+			wind_update(BEG_UPDATE);
+		if (hide)
+			graf_mouse(M_OFF, 0);
+		deep_runs(src, Logbase() + (long)pic.y * bpl + (long)pic.x * tcf.bytes, bpl);
+		if (hide)
+			graf_mouse(M_ON, 0);
+		if (took)
+			wind_update(END_UPDATE);
+	} else if (!bytes_line())
+		redraw_runs(src);
+	else
+		main_redraw(&pic);
+}
+
 static void show(const AVS_PKT *p)
 {
 	const unsigned char *src = p->body + 4;
@@ -1127,6 +1317,10 @@ static void show(const AVS_PKT *p)
 		vid_frame6(src, off, off_stride, head.w / 16);
 	else
 		vid_frame(src, off, off_stride, head.w / 16, shift);
+	if (deep) {
+		show_deep(src);
+		return;
+	}
 	if (fresh) {
 		/* (a new stream's first frame: the whole picture, over what
 		   the screen kept from before the jump) */
@@ -1154,7 +1348,9 @@ static void show(const AVS_PKT *p)
 			graf_mouse(M_ON, 0);
 		if (took)
 			wind_update(END_UPDATE);
-	} else
+	} else if (!bytes_line())
+		redraw_runs(src);
+	else
 		main_redraw(&pic);
 }
 
@@ -1200,7 +1396,7 @@ static void auto_decide(unsigned long now)
 	in.shown = (long)(c_shown - a_shown);
 	in.late = (long)(c_late - a_late);
 	in.due = (long)(dt * (unsigned long)fps_x100[in.fps] / 100000UL);
-	in.underruns = vs_on() ? vs_underruns() - a_under : 0;
+	in.underruns = (vs_on() ? vs_underruns() - a_under : 0) + (long)(n_refill - a_refill);	/* (a hold for the network: one) */
 	in.fixed_size = prefs_size();
 	in.fixed_fps = prefs_fps();
 	in.ceiling = a_ceiling;
@@ -1220,14 +1416,34 @@ static void auto_decide(unsigned long now)
 	if (bs != in.size || bf != in.fps)
 		a_go = 1;	/* (the next turn: the join) */
 	else
-		a_settled = 1;	/* (the best for this video: no more steps) */
+		a_again = now + 30000;	/* (as it is now: measured again in half a minute, the network
+					   or the picture's cost may have changed; 0.8 settled the video) */
 }
 
 /* once a second while it plays: a measure each step, AUTO_SECS after AUTO_WARM */
 static void auto_second(unsigned long now)
 {
-	if (!a_on() || a_settled || joining || a_go || seeking || !any_frame || !play_size)
+	if (!a_on() || a_settled || joining || a_go || seeking || !any_frame || !play_size || refill)
 		return;
+	if (a_again && now < a_again)
+		return;
+	a_again = 0;
+	if (!a_secs) {
+		/* a measure begun only with the Gateway's lead here (three quarters
+		   of it): before, the network's reads catch up faster than the
+		   video plays and their time isn't the step's (0.8 measured 59% on
+		   a Falcon at 160 x 96, its picture's 20%); after 20 s without it
+		   (a network that never gets ahead) measured as it is */
+		unsigned long last = vc_last_ms(), c = clock_ms(now);
+		long ready = last == VC_NONE || last < c ? 0 : (long)(last - c);
+		if (ready < ahead_ms * 3 / 4 && sock >= 0) {
+			if (!a_wait0)
+				a_wait0 = now;
+			if (now - a_wait0 < 20000)
+				return;
+		}
+		a_wait0 = 0;
+	}
 	if (++a_secs == AUTO_WARM) {
 		a_t = now;
 		a_busy = c_busy;
@@ -1235,6 +1451,7 @@ static void auto_second(unsigned long now)
 		a_shown = c_shown;
 		a_late = c_late;
 		a_under = vs_on() ? vs_underruns() : 0;
+		a_refill = n_refill;
 	} else if (a_secs == AUTO_WARM + AUTO_SECS) {
 		a_secs = 0;
 		auto_decide(now);
@@ -1284,8 +1501,8 @@ static void snd_watch(void)
 {
 	static unsigned long ms, moved, seen;
 	unsigned long now = tos_ms(), v;
-	if (!vs_playing() || snd_tail) {
-		seen = 0;
+	if (!vs_playing() || snd_tail || refill) {
+		seen = 0;	/* (held for the network: its place stands by design) */
 		return;
 	}
 	v = vs_ms();
@@ -1463,6 +1680,7 @@ static int replay(void)
 			vid_frame6(p.body + 4, off, off_stride, head.w / 16);
 		else
 			vid_frame(p.body + 4, off, off_stride, head.w / 16, shift);
+		deep_dirty = 1;		/* (deep: made the screen's whole when shown) */
 		play_pos += n;
 		vc_playing(play_pos);
 		if (tos_ms() - turn_t0 >= TURN_MS)
@@ -1531,11 +1749,11 @@ static int sound_prepare(unsigned long ms)
 		if (n <= 0 || avs_next(b, (unsigned long)n, (unsigned long)n, &p) != n)
 			break;
 		if (p.type == 'A' && !avs_sound(&p, &head, &t, &d, &dn)) {
-			long frames = dn / vs_bytes_frame();
+			long frames = vs_frames_of(dn);
 			unsigned long end = t + (unsigned long)(frames * 1000 / vs_rate());
 			if (t <= ms && ms < end) {
 				snd_pos = pos;
-				snd_off = (long)((ms - t) * (unsigned long)vs_rate() / 1000) * vs_bytes_frame();
+				snd_off = vs_bytes_of((long)((ms - t) * (unsigned long)vs_rate() / 1000));
 				break;
 			}
 			if (t > ms) {
@@ -1569,7 +1787,42 @@ static void sound_go(unsigned long ms)
 /* the video's clock: the sound's place while it plays, else the 200 Hz one */
 static unsigned long clock_ms(unsigned long now)
 {
+	if (refill == 1)
+		return refill_clock;
 	return vs_playing() && !snd_tail ? vs_ms() : now - base;
+}
+
+/* the clock and the sound held while the network catches up */
+static void refill_start(unsigned long now)
+{
+	refill_clock = clock_ms(now);
+	/* with sound: no more written meanwhile, the DMA plays what is there
+	   and then the tick's silence, which the sound's clock doesn't count
+	   (common's snd_quiet): the clock stands by itself (2). Not vs_pause:
+	   snd_pause turns the ring round, 98 KB at 16-bit stereo, 100 ms of a
+	   stock Falcon's at each hold (9 Dec 2026). Without it the 200 Hz
+	   clock held where it was (1) */
+	refill = vs_playing() && !snd_tail ? 2 : 1;
+	refill_under = vs_underruns();
+	refill_at = now;
+	n_refill++;
+	evlog("the network behind: the video held at %lu.%lu s until %d s of it is here", refill_clock / 1000,
+	      refill_clock % 1000 / 100, REFILL_HIGH / 1000);
+	refill_say = 1;		/* (the info line the next turn: the AES drawing it, 55 ms on an 8 MHz ST,
+				   a turn of its own as the second's; in this one it made Falcon-4's turns 170 ms) */
+}
+
+static void refill_end(unsigned long now)
+{
+	if (!refill)
+		return;
+	if (refill == 1)
+		base += now - refill_at;
+	else if (vs_on())
+		a_under += vs_underruns() - refill_under;	/* (Auto counts the hold once: n_refill) */
+	refill = 0;
+	evlog("the video on after %lu ms", now - refill_at);
+	refill_say = 2;
 }
 
 /* the frames kept, as far as their time has come */
@@ -1643,6 +1896,7 @@ static int packets(int did)
 			play_size = rq_size, play_fps = rq_fps;
 			joining = 0;
 			a_secs = 0;	/* (Auto measures the new step) */
+			a_wait0 = a_again = 0;
 			evlog("Auto: joined at %lu.%lu s, %d x %d, %s a second", join_at / 1000, join_at % 1000 / 100,
 			      af_w[play_size], af_h[play_size], af_fps_words[play_fps]);
 			status_playing();
@@ -1723,6 +1977,14 @@ static void refused(void)
 	why[k] = 0;
 	if (!strncmp(why, "videogate: ", 11))
 		memmove(why, why + 11, strlen(why + 11) + 1);
+	if (k && strstr(why, "snd:") && vs_compact_refused()) {
+		/* a Gateway older than 12-bit and Compact sound (snd=p12m, m8m): the
+		   same asked again with 16-bit stereo, from the same place */
+		evlog("the Gateway is older than 12-bit and Compact sound: asked again with 16-bit stereo");
+		close_sock();
+		start(joining);
+		return;
+	}
 	if (why[0] >= 'a' && why[0] <= 'z')
 		why[0] = (char)(why[0] - 32);
 	evlog("the Gateway's reason: %s", k ? why : "(none given)");
@@ -2258,6 +2520,13 @@ void player_step(void)
 		join();		/* (Auto's step: the new stream joined without a gap) */
 		return;
 	}
+	if (refill_say) {
+		/* (the hold for the network said on the info line, a turn of its own) */
+		if (state == PS_PLAYING)
+			refill_say == 1 ? status("The Gateway is fetching the video...") : status_playing();
+		refill_say = 0;
+		return;
+	}
 	if (state == PS_PLAYING && now - last_second >= 1000) {
 		last_second = now;
 		second();
@@ -2284,10 +2553,21 @@ void player_step(void)
 		c_var += tos_ms() - t;
 	}
 	vs_poll();
-	if (vs_on() && state == PS_PLAYING) {
+	if (vs_on() && state == PS_PLAYING && refill != 2) {
 		unsigned long t = tos_ms();
 		feed_sound();
 		c_busy += tos_ms() - t;
+	}
+	/* the network fallen behind: held until it has caught up */
+	if (state == PS_PLAYING && any_frame && !seeking && !joining) {
+		unsigned long last = vc_last_ms(), c = clock_ms(tos_ms());
+		long ready = last == VC_NONE || last < c ? 0 : (long)(last - c);
+		if (sock < 0)
+			refill_end(tos_ms());	/* (all of it here) */
+		else if (!refill && ready < REFILL_LOW)
+			refill_start(tos_ms());
+		else if (refill && ready >= REFILL_HIGH)
+			refill_end(tos_ms());
 	}
 	if (state == PS_WAITING || state == PS_PLAYING)
 		busy |= packets(busy);
@@ -2301,7 +2581,7 @@ void player_step(void)
 	if ((state == PS_PLAYING || state == PS_WAITING) && !seeking && play_pos >= vc_end() && rd == wr) {
 		if (sock >= 0 || fh >= 0) {
 			/* nothing more come and the frame's time past: the clock waits for the Gateway */
-			if (state == PS_PLAYING && (!vs_playing() || snd_tail) && now - base > last_pts + 500)
+			if (state == PS_PLAYING && !refill && (!vs_playing() || snd_tail) && now - base > last_pts + 500)
 				base = now - last_pts - 500;	/* (with sound its silence holds the clock) */
 		} else if (!ended) {
 			vs_close();

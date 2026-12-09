@@ -43,7 +43,7 @@ static struct {
 	short sound, quality;		/* Sound: on; its Quality (vsound.h's VQ_*) */
 	short volume;			/* the strip's volume, 0 to SND_VOL_MAX */
 	short asize, afps;		/* what Auto found fits (AUTO=size,fps): 0 nothing measured yet */
-} o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 1, VQ_8M12, SND_VOL_MAX, 0, 0 };
+} o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 1, -1, SND_VOL_MAX, 0, 0 };
 
 /* the library (File > Library..., vlib.c): its platform (0 none, 1
    Jellyfin: ml_adapter's number), the account (EPlay's keys: LIBRARY,
@@ -113,7 +113,10 @@ void prefs_read(void)
 	o.sysfsel = (short)num("SYSFSEL", 0, 1, 0);
 	o.sound = (short)num("SOUND", 0, 1, 1);
 	o.direct = (short)num("ROUTE", 0, 1, 0);
-	o.quality = (short)num("QUALITY", 0, VQ_N - 1, VQ_8M12);
+	/* (SOUNDQUALITY in the list's order since 0.9, 12-bit first; 0.8's
+	   QUALITY not read: its default, 8-bit mono, was saved with every INF,
+	   and a Falcon now starts on 12-bit mono. None: the machine's default) */
+	o.quality = (short)num("SOUNDQUALITY", 0, VQ_N - 1, -1);
 	o.volume = (short)num("VOLUME", 0, SND_VOL_MAX, SND_VOL_MAX);
 	if (get("AUTO", v, 16) && strchr(v, ',')) {
 		int a = atoi(v), f = atoi(strchr(v, ',') + 1);
@@ -195,9 +198,11 @@ static const char *note(const char *key)
 		return "; Sound: 1 on, 0 off";
 	if (!strcmp(key, "ROUTE"))
 		return "; Play through: 0 the Gateway, 1 Direct (an MP4's address decoded on this Atari)";
-	if (!strcmp(key, "QUALITY"))
-		return "; The sound's quality: 0 8-bit mono 12.5 kHz, 1 8-bit mono 25 kHz, 2 8-bit stereo 12.5 kHz,\r\n"
-		       "; 3 8-bit stereo 25 kHz, 4 16-bit stereo 12.5 kHz, 5 16-bit stereo 25 kHz, 6 16-bit stereo 49 kHz";
+	if (!strcmp(key, "SOUNDQUALITY"))
+		return "; The sound's quality: 0 12-bit mono 12.5 kHz, 1 12-bit mono 25 kHz, 2 12-bit stereo 25 kHz,\r\n"
+		       "; 3 Compact mono 12.5 kHz, 4 8-bit mono 12.5 kHz, 5 8-bit mono 25 kHz, 6 8-bit stereo 12.5 kHz,\r\n"
+		       "; 7 8-bit stereo 25 kHz, 8 16-bit stereo 12.5 kHz, 9 16-bit stereo 25 kHz, 10 16-bit stereo 49 kHz\r\n"
+		       "; (12-bit and Compact: played as 16-bit); none: 12-bit mono where 16-bit plays, else 8-bit mono";
 	if (!strcmp(key, "LIBRARY"))
 		return "; The library (File > Library...): 0 none, 1 Jellyfin; its server, user and key below";
 	if (!strcmp(key, "LIBWINDOW"))
@@ -279,7 +284,8 @@ void prefs_flush(void)
 	PUTN("SYSFSEL", o.sysfsel);
 	PUTN("SOUND", o.sound);
 	PUTN("ROUTE", o.direct);
-	PUTN("QUALITY", o.quality);
+	if (o.quality >= 0)
+		PUTN("SOUNDQUALITY", o.quality);
 	PUTN("VOLUME", o.volume);
 	if (o.asize) {
 		snprintf(v, sizeof(v), "%d,%d", o.asize, o.afps);
@@ -551,7 +557,7 @@ static void page_library(SETTINGS *s, short x, short y, void *user)
 	set_long(s, (short)(x + 10), set_y(s, 4), d_lpass, 20, (short)(sizeof(d_lpass) - 1), '*');
 	set_button(s, (short)(x + 10), set_y(s, 5), 10, "Sign in", lib_signin_b, 0);
 	set_text(s, (short)(x + 22), set_y(s, 5), d_lstate);
-	set_text(s, x, set_y(s, 7), "Jellyfin on the Gateway's own Pi.");	/* (the owner's words to come) */
+	set_text(s, x, set_y(s, 7), "Jellyfin beside the AERA Gateway.");
 }
 
 static void page_gateway(SETTINGS *s, short x, short y, void *user)
