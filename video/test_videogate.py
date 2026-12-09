@@ -675,7 +675,7 @@ def main():
     g = Gate(work, ["--jellyfin-port", str(jport)])
     try:
         s, _, b = g.get("/info?" + q(jf=JF_EP, key=JF_KEY))
-        check(s == 502 and b"Jellyfin isn't answering on the Pi." in b, "Jellyfin not running: 502, said so (%r)" % b.strip())
+        check(s == 502 and b"Jellyfin isn't answering on the Gateway." in b, "Jellyfin not running: 502, said so (%r)" % b.strip())
     finally:
         g.stop()
     # a Gateway too slow for the video (its ffmpeg giving the frames at half their rate): the frames
@@ -692,8 +692,8 @@ def main():
         s, _, b = g.get("/play?" + q(url=url, fmt="tc16", w=320, h=200, fps=2500))
         time.sleep(0.5)
         glog = [l for l in open(os.path.join(work, "gate.log")).read().splitlines() if "watched a video" in l]
-        check(s == 200 and glog and "left out late" in glog[-1] and "waiting on ffmpeg (the Pi's load" in glog[-1],
-              "a slow Pi: the log says frames were left out, waiting on ffmpeg (%s)" % (glog[-1:] or "no line"))
+        check(s == 200 and glog and "left out late" in glog[-1] and "waiting on ffmpeg (the Gateway's load" in glog[-1],
+              "a slow Gateway: the log says frames were left out, waiting on ffmpeg (%s)" % (glog[-1:] or "no line"))
     finally:
         g.stop()
     # only the Atari named by --allow

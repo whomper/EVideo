@@ -557,7 +557,7 @@ static void page_library(SETTINGS *s, short x, short y, void *user)
 	set_long(s, (short)(x + 10), set_y(s, 4), d_lpass, 20, (short)(sizeof(d_lpass) - 1), '*');
 	set_button(s, (short)(x + 10), set_y(s, 5), 10, "Sign in", lib_signin_b, 0);
 	set_text(s, (short)(x + 22), set_y(s, 5), d_lstate);
-	set_text(s, x, set_y(s, 7), "Jellyfin on the Gateway's own Pi.");	/* (the owner's words to come) */
+	set_text(s, x, set_y(s, 7), "Jellyfin beside the AERA Gateway.");
 }
 
 static void page_gateway(SETTINGS *s, short x, short y, void *user)

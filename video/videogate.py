@@ -79,7 +79,7 @@ beside this file). The Atari only copies. The protocol is EVideo's
     it, 404 no such page or video, 502 the site or yt-dlp failed, 503
     too many at once). Jellyfin's: 403 "Jellyfin refused the key", 404
     "no such video in Jellyfin", 415 "not a video" (a song, a folder),
-    502 "Jellyfin isn't answering on the Pi.".
+    502 "Jellyfin isn't answering on the Gateway.".
 
 Pacing (DESIGN.md 3.4): the first two seconds (ahead) as fast as the
 link takes them, then in real time. aeravid codes each frame against what
@@ -476,7 +476,7 @@ def jf_get(path, key):
             raise Refused(404, "no such video in Jellyfin")
         raise Refused(502, "Jellyfin answered %d" % e.code)
     except (urllib.error.URLError, OSError):
-        raise Refused(502, "Jellyfin isn't answering on the Pi.")
+        raise Refused(502, "Jellyfin isn't answering on the Gateway.")
     try:
         v = json.loads(data)
     except ValueError:
@@ -1051,7 +1051,7 @@ class Handler(BaseHTTPRequestHandler):
                 load = " %.1f" % os.getloadavg()[0]
             except OSError:
                 load = ""
-            return "%s, %d frames of %d; %d left out late, %d s waiting on ffmpeg (the Pi's load%s), %d s on aeravid " \
+            return "%s, %d frames of %d; %d left out late, %d s waiting on ffmpeg (the Gateway's load%s), %d s on aeravid " \
                    "and the Atari" % (why, shown, i, late, waited[0], load, waited[1])
         return "%s, %d frames of %d" % (why, shown, i)
 
