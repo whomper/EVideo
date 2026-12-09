@@ -510,7 +510,7 @@ static void page_sound(SETTINGS *s, short x, short y, void *user)
 /* Library (EPlay's page, decided 28 Nov 2026, without its MP3 rate): the
    platform, the server, the user, the password (for Sign in only: never
    kept); Sign in works on a copy, taken on OK. The browser finds the
-   videos on the Gateway's own Pi (videogate reaches Jellyfin there) */
+   videos beside the AERA Gateway (videogate reaches Jellyfin there) */
 static short d_lplat;
 static ML_ACCOUNT d_lacct;
 static char d_lpass[64], d_lstate[24];

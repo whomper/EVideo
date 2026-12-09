@@ -5,7 +5,7 @@
 aeravid, a stand-in yt-dlp (a script that answers as yt-dlp -J does) and
 the video on a small web server here; the stream read as EVideo reads it.
 Jellyfin's source against a stand-in Jellyfin on the loopback (the real
-one is the Pi's own, not this test's).
+one is the Gateway's own, not this test's).
 
     python3 video/test_videogate.py [AERAVID]       (make test builds aeravid)
 
@@ -604,7 +604,7 @@ def main():
         check(s == 403 and b"home network" in b, "without --allow-local, a home address: 403 (%r)" % b.strip())
     finally:
         g.stop()
-    # Jellyfin on the loopback (no --allow-local: it is the Pi's own, not the home network)
+    # Jellyfin on the loopback (no --allow-local: it is the Gateway's own, not the home network)
     jport = free_port()
     jh = lambda *a, **k: StandInJellyfin(*a, directory=www, **k)  # noqa: E731
     jsrv = http.server.ThreadingHTTPServer(("127.0.0.1", jport), jh)
@@ -678,8 +678,8 @@ def main():
         check(s == 502 and b"Jellyfin isn't answering on the Pi." in b, "Jellyfin not running: 502, said so (%r)" % b.strip())
     finally:
         g.stop()
-    # a Pi too slow for the video (its ffmpeg giving the frames at half their rate): the frames
-    # left out late, and the log saying the time went on ffmpeg, with the Pi's load
+    # a Gateway too slow for the video (its ffmpeg giving the frames at half their rate): the frames
+    # left out late, and the log saying the time went on ffmpeg, with the machine's load
     slow = os.path.join(work, "slow-ffmpeg")
     with open(slow, "w") as f:
         f.write("#!%s\nimport subprocess, sys, time\n"

@@ -580,7 +580,7 @@ static int start(int join)
 	{
 		char id[ML_ID];
 		/* a library video by its id and the account's key (videogate's
-		   jf=: the Gateway reaches Jellyfin on its own Pi); else the
+		   jf=: the Gateway reaches Jellyfin on its own machine); else the
 		   address */
 		if (lib_line(url, id))
 			n = snprintf(req, sizeof(req), "GET /play?jf=%s&key=%s", id, lib_key_of());
