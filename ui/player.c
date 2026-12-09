@@ -159,6 +159,16 @@ static int direct;			/* the video playing is Direct's */
 static char dsrc[URL_MAX];		/* its file or address */
 static TC_FORM tcf;
 static int tc_ok;			/* the screen is true colour: tcf says its form */
+/* the Gateway's 16-bit picture (tc16, the Falcon's 5-6-5) on a screen of
+   another form: a graphics card's 15, 24 or 32 bits, or its 16 the other way
+   round (decided 9 Dec 2026). off keeps the stream's own form, as a jump, a
+   picture kept and a saved file want it; dpic the screen's, made from it
+   (common's tcpix.c) for each frame's changed groups, and whole where off
+   was changed whole (deep_dirty) */
+static int deep;
+static unsigned char *dpic;
+static long dpic_stride;
+static int deep_dirty;
 static TC_YUV *tyuv;
 static TC_YUV8 *t8;			/* a 256-colour screen's: the family's picture pens (tcyuv8) */
 static uint8_t *d_row;			/* (f6: a row's pens before tc8_planes makes them planes) */
@@ -209,6 +219,13 @@ static long bytes_line(void)
 			register const short *a0 __asm__("a0");
 			__asm__ volatile(".dc.w 0xa000" : "=r"(a0) : : "d0", "d1", "d2", "a1", "a2", "memory", "cc");
 			bpl = a0[-1];		/* BYTES_LIN */
+			/* (Line-A the screen the VDI draws on: its planes the same,
+			   its line wide enough for it. Not so under fVDI on a
+			   graphics card, whose Line-A is the ST's screen's: frames
+			   written by Logbase went to a screen not shown, 9 Dec
+			   2026; there through the VDI alone) */
+			if (a0[0] != planes || bpl < (long)scr_w * (planes == 15 ? 16 : planes) / 8)
+				bpl = 0;
 		}
 #endif
 	}
@@ -272,6 +289,12 @@ void player_init(void)
 		/* (the form from the VDI where it says it, else tcpix's Falcon) */
 		static short info[272];
 		tc_ok = tc_form(&tcf, planes, vq_scrninfo(vdi_h, info) ? info : 0);
+		if (tc_ok && !(planes == 16 && tcf.same && !tcf.intel)) {
+			deep = 1;	/* (tc16 asked for, widened here) */
+			fmt = AVS_TC16;
+			gbs = 32;
+			shift = 5;
+		}
 	}
 	cap = free_ / 4;
 	if (cap > RING_MAX)
@@ -384,6 +407,17 @@ static short pen_of(int hw)
 
 
 
+/* off made the screen's form whole, where it changed whole */
+static void deep_whole(void)
+{
+	long y;
+	if (!deep_dirty || !dpic || !off)
+		return;
+	for (y = 0; y < (long)head.h; y++)
+		tc_row(&tcf, (const uint16_t *)(off + y * off_stride), dpic + y * dpic_stride, (long)head.w);
+	deep_dirty = 0;
+}
+
 static void copy_rect(const GRECT *c)
 {
 	MFDB src, dst;
@@ -393,7 +427,11 @@ static void copy_rect(const GRECT *c)
 		return;
 	memset(&src, 0, sizeof(src));
 	memset(&dst, 0, sizeof(dst));
-	src.fd_addr = off;
+	if (deep && !direct) {
+		deep_whole();
+		src.fd_addr = dpic;
+	} else
+		src.fd_addr = off;
 	src.fd_w = (short)head.w;
 	src.fd_h = (short)head.h;
 	src.fd_wdwidth = (short)(head.w / 16);
@@ -814,6 +852,7 @@ void player_pause(void)
 static void blank_off(void)
 {
 	memset(off, fmt == AVS_C8 ? 192 : 0, (size_t)off_need);	/* (c8: pen 192, as f6's) */
+	deep_dirty = 1;
 	if (fmt == AVS_F6) {
 		long i;
 		for (i = 12; i < off_need; i += 16)
@@ -830,9 +869,10 @@ static int seek_kept(unsigned long ms)
 	const unsigned char *pic;
 	if (!have_head || !off || vc_find(ms, &pos, &at, &pic))
 		return 0;
-	if (pic)
+	if (pic) {
 		memcpy(off, pic, (size_t)off_need);
-	else
+		deep_dirty = 1;
+	} else
 		blank_off();
 	vs_close();		/* (the sound again from the first frame shown) */
 	refill = 0;
@@ -1127,6 +1167,15 @@ static int got_head(const AVS_PKT *p)
 		off_need = need, off_w = head.w, off_h = head.h;
 	}
 	off_stride = (long)(head.w / 16) * gbs;
+	if (deep && !same) {
+		free(dpic);
+		dpic_stride = (long)head.w * tcf.bytes;
+		dpic = malloc((size_t)(dpic_stride * head.h));
+		if (!dpic) {
+			fail("Not enough memory for the picture.");
+			return 0;
+		}
+	}
 	fresh = 1;
 	blank_off();		/* (the picture as the Gateway thinks the Atari has it) */
 	have_head = 1;
@@ -1167,6 +1216,96 @@ static void got_palette(const AVS_PKT *p)
 }
 
 /* a checked frame: into the picture off the screen, and into the screen */
+/* a frame's runs (vid_frame's, from src: u16 runs, then each u16 the
+   groups passed over, u16 its groups, the groups) walked: each row's piece
+   from off made the screen's form in dpic, and with scr, from dpic to the
+   screen too */
+static void deep_runs(const unsigned char *src, unsigned char *scr, long bpl)
+{
+	unsigned runs = (unsigned)(src[0] << 8 | src[1]), i;
+	const unsigned char *r = src + 2;
+	unsigned long pos = 0, upr = (unsigned long)head.w / 16;
+	long px = tcf.bytes * 16L;
+	for (i = 0; i < runs; i++) {
+		unsigned long cnt;
+		pos += (unsigned long)(r[0] << 8 | r[1]);
+		cnt = (unsigned long)(r[2] << 8 | r[3]);
+		r += 4 + cnt * 32;
+		while (cnt) {
+			unsigned long y = pos / upr, x = pos % upr, n = upr - x;
+			unsigned char *d = dpic + (long)y * dpic_stride + (long)x * px;
+			if (n > cnt)
+				n = cnt;
+			if (!scr)
+				tc_row(&tcf, (const uint16_t *)(off + (long)y * off_stride + (long)x * 32), d, (long)n * 16);
+			else
+				memcpy(scr + (long)y * bpl + (long)x * px, d, (size_t)((long)n * px));
+			pos += n;
+			cnt -= n;
+		}
+	}
+}
+
+/* through the VDI (no screen to write to: a graphics card under fVDI):
+   the band of rows a frame's runs touched redrawn, not the whole picture */
+static void redraw_runs(const unsigned char *src)
+{
+	unsigned runs = (unsigned)(src[0] << 8 | src[1]), i;
+	const unsigned char *r = src + 2;
+	unsigned long pos = 0, upr = (unsigned long)head.w / 16, y0 = ~0UL, y1 = 0;
+	GRECT b = pic;
+	for (i = 0; i < runs; i++) {
+		unsigned long cnt;
+		pos += (unsigned long)(r[0] << 8 | r[1]);
+		cnt = (unsigned long)(r[2] << 8 | r[3]);
+		r += 4 + cnt * (unsigned long)(fmt == AVS_F6 ? 12 : gbs);	/* (f6: 12 bytes a group in the stream) */
+		if (!cnt)
+			continue;
+		if (pos / upr < y0)
+			y0 = pos / upr;
+		pos += cnt;
+		if ((pos - 1) / upr > y1)
+			y1 = (pos - 1) / upr;
+	}
+	if (y0 > y1)
+		return;		/* (nothing changed) */
+	b.y = (short)(pic.y + (short)y0);
+	b.h = (short)(y1 - y0 + 1);
+	main_redraw(&b);
+}
+
+/* show()'s on a screen of another form than the stream's (deep) */
+static void show_deep(const unsigned char *src)
+{
+	short mx, my, mb, d;
+	if (fresh || deep_dirty) {
+		fresh = 0;
+		deep_dirty = 1;		/* (made whole by copy_rect) */
+		main_redraw(&pic);
+		return;
+	}
+	deep_runs(src, 0, 0);
+	if (bytes_line() && main_whole(&pic)) {
+		long bpl = bytes_line();
+		int hide, took;
+		graf_mkstate(&mx, &my, &mb, &d);
+		hide = mx >= pic.x - 16 && mx < pic.x + pic.w && my >= pic.y - 16 && my < pic.y + pic.h;
+		took = aes_count() != 1 || !(mb & 1);
+		if (took)
+			wind_update(BEG_UPDATE);
+		if (hide)
+			graf_mouse(M_OFF, 0);
+		deep_runs(src, Logbase() + (long)pic.y * bpl + (long)pic.x * tcf.bytes, bpl);
+		if (hide)
+			graf_mouse(M_ON, 0);
+		if (took)
+			wind_update(END_UPDATE);
+	} else if (!bytes_line())
+		redraw_runs(src);
+	else
+		main_redraw(&pic);
+}
+
 static void show(const AVS_PKT *p)
 {
 	const unsigned char *src = p->body + 4;
@@ -1175,6 +1314,10 @@ static void show(const AVS_PKT *p)
 		vid_frame6(src, off, off_stride, head.w / 16);
 	else
 		vid_frame(src, off, off_stride, head.w / 16, shift);
+	if (deep) {
+		show_deep(src);
+		return;
+	}
 	if (fresh) {
 		/* (a new stream's first frame: the whole picture, over what
 		   the screen kept from before the jump) */
@@ -1202,7 +1345,9 @@ static void show(const AVS_PKT *p)
 			graf_mouse(M_ON, 0);
 		if (took)
 			wind_update(END_UPDATE);
-	} else
+	} else if (!bytes_line())
+		redraw_runs(src);
+	else
 		main_redraw(&pic);
 }
 
@@ -1532,6 +1677,7 @@ static int replay(void)
 			vid_frame6(p.body + 4, off, off_stride, head.w / 16);
 		else
 			vid_frame(p.body + 4, off, off_stride, head.w / 16, shift);
+		deep_dirty = 1;		/* (deep: made the screen's whole when shown) */
 		play_pos += n;
 		vc_playing(play_pos);
 		if (tos_ms() - turn_t0 >= TURN_MS)
