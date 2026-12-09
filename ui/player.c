@@ -119,6 +119,7 @@ static long ahead_ms = 2000;		/* the video the Gateway sends ahead of its clock 
 /* the sound's own place in memory, ahead of the frames': the next packet
    to look at, and the bytes of an 'A' packet already in the ring */
 static long snd_pos, snd_off;
+static unsigned long rx_snd_ms;	/* the last sound packet come, its time (VC_NONE: none) */
 static int snd_tail;			/* all of the sound written: the 200 Hz clock to the end */
 static int snd_tried;			/* the sound's ring opened (or not) for this start or jump */
 static int snd_dead;			/* the DMA's place stood with sound written: not opened again */
@@ -705,6 +706,7 @@ static int start(int join)
 	a_secs = a_go = joining = 0;	/* (Auto measures the new stream afresh) */
 	a_wait0 = a_again = 0;
 	vc_reset(budget, at_ms);	/* (a new stream: what was kept goes) */
+	rx_snd_ms = VC_NONE;
 	play_pos = 0;
 	state = PS_WAITING;
 	status("The Gateway is fetching the video...");
@@ -1630,6 +1632,7 @@ static void take(void)
 					fail(NO_MEMORY);
 				break;
 			}
+			rx_snd_ms = ms;
 		} else if (p.type == 'E') {
 			if ((r = vc_put(ring + rd, k, VC_NONE)) != 0) {
 				if (r < -1)
@@ -2561,7 +2564,14 @@ void player_step(void)
 	/* the network fallen behind: held until it has caught up */
 	if (state == PS_PLAYING && any_frame && !seeking && !joining) {
 		unsigned long last = vc_last_ms(), c = clock_ms(tos_ms());
-		long ready = last == VC_NONE || last < c ? 0 : (long)(last - c);
+		long ready;
+		/* with sound, what is come of it counts too: the Gateway never leaves
+		   it out but leaves out the frames late on a link that takes little
+		   more than the sound, and the hold waited for frames that never
+		   came (9 Dec 2026: 21 s, until paused) */
+		if (vs_on() && rx_snd_ms != VC_NONE && (last == VC_NONE || rx_snd_ms > last))
+			last = rx_snd_ms;
+		ready = last == VC_NONE || last < c ? 0 : (long)(last - c);
 		if (sock < 0)
 			refill_end(tos_ms());	/* (all of it here) */
 		else if (!refill && ready < REFILL_LOW)

@@ -161,10 +161,10 @@ const char *vs_request(void)
 		return "";
 	q = vs_quality(prefs_quality());
 	if (compact(q) && no_compact) {
-		/* (an older Gateway: 16-bit stereo at the rate here) */
-		q = q == VQ_12M12 || q == VQ_C1M12 ? VQ_16S12 : VQ_16S25;
-		if (!q_rate[q])
-			q = vs_quality(-1) == q ? q : VQ_8M12;
+		/* (an older Gateway: 16-bit stereo at 12.5 kHz, 49 KB/s; at
+		   25 kHz its 98 KB/s took more than a Falcon's link carries,
+		   and the picture's frames were all left out, 9 Dec 2026) */
+		q = q_rate[VQ_16S12] ? VQ_16S12 : VQ_8M12;
 	}
 	snprintf(req, sizeof(req), "&snd=%s@%ld", qual[q].name, q_rate[q]);
 	return req;
