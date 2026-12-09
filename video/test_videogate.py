@@ -516,7 +516,22 @@ def main():
         s, pk, whole, hd, aps, data = sound(both, "s8m@12517", at=2)
         check(s == 200 and abs(len(data) - 2 * 12517) <= 12517 // 12 and struct.unpack(">L", aps[0][2][:4])[0] == 0,
               "at=2: the sound's last 2 s, its times from 0 (%d bytes)" % len(data))
-        for bad in ("s8m", "s8m@1000", "s8m@99999", "s32@12517", "S8M@12517"):
+        # G.711 u-law (m8m, m8s): a byte a sample, the Atari expanding it to 16 bits; the tone at
+        # its level (0.8: about 26000), its silence 0xFF
+        def ulaw(c):
+            u = ~c & 0xFF
+            t = (((u & 0x0F) << 3) + 0x84) << ((u & 0x70) >> 4)
+            return 0x84 - t if u & 0x80 else t - 0x84
+        s, pk, whole, hd, aps, data = sound(both, "m8m@12517")
+        sig = [ulaw(c) for c in data[12517:14517]]
+        check(s == 200 and hd[5:7] == (16, 12517) and abs(len(data) - 4 * 12517) <= 12517 // 12 and
+              contiguous(aps, 12517, 1) and 24000 < max(sig) < 28000 and -28000 < min(sig) < -24000,
+              "m8m: u-law mono, the tone at 16-bit's level (%d to %d), a byte a sample" % (min(sig), max(sig)))
+        s, pk, whole, hd, aps, data = sound(url, "m8s@12517")
+        check(s == 200 and hd[5] == 32 and abs(len(data) - 4 * 12517 * 2) <= 12517 * 2 // 12 and
+              data and all(c == 0xFF for c in data),
+              "m8s: a video without sound, u-law's silence (0xFF), %d bytes" % len(data))
+        for bad in ("s8m", "s8m@1000", "s8m@99999", "s32@12517", "S8M@12517", "m8x@12517", "m8m"):
             s, _, b = g.get("/play?" + q(url=both, fmt="st4", w=160, h=96, fps=1250, snd=bad))
             check(s == 400 and b"snd:" in b, "400 for snd=%s" % bad)
     finally:

@@ -33,8 +33,10 @@ beside this file). The Atari only copies. The protocol is EVideo's
         fps   frames a second x 100, 200-2500 (1250: 12.5)
         snd   none, or the sound as the Atari's DMA plays it: s8m (signed
               8-bit mono), s8s (signed 8-bit stereo), s16s (16-bit
-              big-endian stereo) or u8m (unsigned 8-bit mono), with
-              @RATE (Hz, 6000-50066): s8m@12517
+              big-endian stereo), u8m (unsigned 8-bit mono), or m8m and
+              m8s (G.711 u-law, mono and stereo: a byte a sample with
+              16-bit's range, which the Atari expands; an older service
+              refuses them with 400), with @RATE (Hz, 6000-50066): s8m@12517
         at    where to start, in seconds (0; to the thousandth: 12.345)
         kbs   the most KB a second the Atari wants (8-4000; 0 no limit)
         ahead the seconds sent ahead of the picture's time, after the
@@ -52,7 +54,8 @@ beside this file). The Atari only copies. The protocol is EVideo's
          u8 type, u8 flags, u16 0, u32 length (always even), the body:
            H  u16 version 1, u16 format (1 mono, 2 st2, 4 st4, 6 f6,
               8 f8, 16 tc16, 108 c8), u16 w, u16 h, u16 fps x 100,
-              u16 sound (0 none, 1 s8m, 2 s8s, 4 s16s, 8 u8m), u32 its
+              u16 sound (0 none, 1 s8m, 2 s8s, 4 s16s, 8 u8m, 16 m8m,
+              32 m8s), u32 its
               rate (Hz; 0 none), u32 duration ms (0 unknown or
               live), u16 title's length, the title (Latin-1, ? for what
               it lacks; with tenc=utf8 UTF-8, the flags' bit 0 set), a 0
@@ -140,6 +143,9 @@ LATE = 0.25                         # a frame later than this behind real time i
 HELD = 1.0                          # a send held this long: the Atari stopped reading (the clock waits)
 # snd's forms: the head's number, ffmpeg's format, channels, the bytes a frame, silence's byte
 SOUNDS = {"s8m": (1, "s8", 1, 1, 0), "s8s": (2, "s8", 2, 2, 0), "s16s": (4, "s16be", 2, 4, 0),
+          # G.711 u-law (FFmpeg's mulaw), a byte a sample: 16-bit stereo's range at a quarter of its bytes
+          # mono, the Atari expanding it into its 16-bit ring (silence is 0xFF)
+          "m8m": (16, "mulaw", 1, 1, 0xFF), "m8s": (32, "mulaw", 2, 2, 0xFF),
           "u8m": (8, "u8", 1, 1, 0x80)}
 PAUSE_MAX = 600                     # seconds an Atari may stop reading
 TITLE_MAX = 120
@@ -707,9 +713,9 @@ class Handler(BaseHTTPRequestHandler):
         snd = None
         v = q.get("snd", "none")
         if v != "none":
-            m = re.fullmatch(r"(s8m|s8s|s16s|u8m)@(\d{4,5})", v)
+            m = re.fullmatch(r"(s8m|s8s|s16s|u8m|m8m|m8s)@(\d{4,5})", v)
             if not m or not 6000 <= int(m.group(2)) <= 50066:
-                raise Refused(400, "snd: none, or s8m, s8s, s16s or u8m @ a rate of 6000-50066 Hz")
+                raise Refused(400, "snd: none, or s8m, s8s, s16s, u8m, m8m or m8s @ a rate of 6000-50066 Hz")
             snd = (m.group(1), int(m.group(2)))
         tenc = q.get("tenc", "latin1")
         if tenc not in ("latin1", "utf8"):
