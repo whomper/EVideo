@@ -7,6 +7,8 @@
 #ifndef PREFS_H
 #define PREFS_H
 
+#include "urlhist.h"
+
 /* Picture, as Settings names them (decided 6 Dec 2026) */
 enum { SIZE_AUTO, SIZE_160, SIZE_240, SIZE_320, SIZE_640 };
 enum { COL_SCREEN, COL_GREY, COL_BW };
@@ -23,7 +25,8 @@ int prefs_own_colours(void);	/* the video's own colours on 16 and 4 (D2) */
 const char *prefs_gate(void);	/* the Gateway's address, "" none */
 unsigned short prefs_port(void);
 const char *prefs_last(void);	/* the last address played */
-void prefs_set_last(const char *url);
+void prefs_set_last(const char *url);	/* and to the front of the last addresses */
+const URLHIST *prefs_recent(void);	/* the last addresses opened, the newest first */
 int prefs_log(void);
 int prefs_sysfsel(void);
 int prefs_sound(void);		/* Settings' Sound: on */

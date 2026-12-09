@@ -4,7 +4,9 @@
  * urldlg.c - File > Open URL...: one field for a video's address
  * (common's long field: it holds 399 characters and shows 50, the
  * guidelines' 5.4), the last address in it. Built in code as EPlay's
- * Open URL, which it follows: the title band, Cancel then Open.
+ * Open URL, which it follows: the title band, Cancel then Open, and the
+ * last ten videos opened, each a line to choose (common's urlrows.c):
+ * chosen, it plays at once.
  */
 #include <string.h>
 #include <stdio.h>
@@ -13,8 +15,10 @@
 #include "field.h"
 #include "prefs.h"
 #include "urldlg.h"
+#include "urlrows.h"
 
-#define NOBJ 8
+#define NOBJ 20
+#define RECENT 10
 #define SHOW 50			/* the field's width */
 
 static OBJECT tree[NOBJ];
@@ -44,12 +48,18 @@ static short add(short parent, short type, short flags, short state, long spec, 
 
 int url_dialog(char *out, int omax)
 {
-	static const char aword[] = "Address:";
+	static const char aword[] = "Address:", lword[] = "The last videos:", none[] = "None yet";
+	static char lines[RECENT][SHOW + 1];
+	static UH_ROWS rows;
+	const URLHIST *rec = prefs_recent();
+	int i, nrec = uh_count(rec);
 	static TEDINFO t, t_band;
 	static char text[URL_MAX], tmpl[SHOW + 1], valid[SHOW + 1];
 	static LFIELD lf;
-	short field, open, cancel, r, band;
-	const short h = 6;
+	short field, open, cancel, r, band, h;
+	if (nrec > RECENT)
+		nrec = RECENT;
+	h = (short)(9 + (nrec ? nrec : 1));	/* (as tall as the videos it has, as EPlay's) */
 	memset(tree, 0, sizeof(tree));
 	nobj = 1;
 	tree[0].ob_next = -1;
@@ -83,6 +93,8 @@ int url_dialog(char *out, int omax)
 	t.te_txtlen = SHOW + 1;
 	t.te_tmplen = SHOW + 1;
 	field = add(0, G_FBOXTEXT, EDITABLE, 0, (long)&t, 11, 2, SHOW, 1);
+	add(0, G_STRING, 0, 0, (long)lword, 2, 4, (short)strlen(lword), 1);
+	uh_rows(&rows, rec, add, 4, 5, SHOW, &lines[0][0], none);
 	cancel = add(0, G_BUTTON, SELECTABLE | EXIT, 0, (long)"Cancel", (short)(SHOW + 13 - 23), (short)(h - 2), 10, 1);
 	open = add(0, G_BUTTON, SELECTABLE | EXIT | DEFAULT, 0, (long)"Open", (short)(SHOW + 13 - 12), (short)(h - 2), 10, 1);
 	tree[nobj - 1].ob_flags |= LASTOB;
@@ -92,6 +104,10 @@ int url_dialog(char *out, int omax)
 	dlg_band(band);
 	r = dlg_modal(tree, field, cancel);
 	lf_forget(tree);
+	if ((i = uh_chosen(&rows, r)) >= 0) {
+		snprintf(out, (size_t)omax, "%s", uh_get(rec, i));
+		return 1;
+	}
 	if (r != open)
 		return 0;
 	{

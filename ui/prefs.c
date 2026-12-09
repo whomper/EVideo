@@ -27,9 +27,11 @@
 #include "vlib.h"
 #include "medialib.h"
 #include "snd.h"
+#include "urlhist.h"
 
 #define INF_MAX 8192
 #define PREFS_URL_MAX 400
+#define URL_RECENT 10		/* the last addresses opened (EPlay's ten) */
 
 static struct {
 	short size, colours, fps, own, log, direct;
@@ -57,6 +59,8 @@ static char path[200];
 static char *inf;		/* the file as read: written back with its lines changed */
 static long inf_len;
 static int dirty;
+static char recent_buf[URL_RECENT][PREFS_URL_MAX];
+static URLHIST recent;	/* (common's urlhist: URL1, the newest, to URL10) */
 
 /* ---- the file ---- */
 
@@ -101,6 +105,7 @@ void prefs_read(void)
 	const char *dir = app_dir();
 	char v[PREFS_URL_MAX];
 	snprintf(path, sizeof(path), "%sevideo.inf", dir);
+	uh_init(&recent, &recent_buf[0][0], URL_RECENT, PREFS_URL_MAX);
 	inf = pf_load(path, &inf_len);
 	if (!inf)
 		return;
@@ -151,6 +156,15 @@ void prefs_read(void)
 		strcpy(o.port, v);
 	if (get("ADDRESS", v, sizeof(o.last)))
 		strcpy(o.last, v);
+	{
+		int i;
+		for (i = 0; i < URL_RECENT; i++) {
+			char k[8];
+			snprintf(k, sizeof(k), "URL%d", i + 1);
+			if (get(k, v, sizeof(v)))
+				uh_set(&recent, i, v);
+		}
+	}
 	if (get("WINDOW", v, 32) && strchr(v, ',')) {
 		o.wx = (short)atoi(v);
 		o.wy = (short)atoi(strchr(v, ',') + 1);
@@ -186,6 +200,8 @@ static const char *note(const char *key)
 		return "; With 16 or 4 colours, the video's own while its window is on top: 1 yes, 0 no";
 	if (!strcmp(key, "ADDRESS"))
 		return "; The last video's address";
+	if (!strcmp(key, "URL1"))
+		return "; Open URL: the last videos opened, the newest first (URL1 to URL10)";
 	if (!strcmp(key, "WINDOW"))
 		return "; The window's place: x,y";
 	if (!strcmp(key, "LOG"))
@@ -306,6 +322,14 @@ void prefs_flush(void)
 	if (o.folder[0])
 		put(&t, &n, "FOLDER", o.folder);
 	put(&t, &n, "ADDRESS", o.last);
+	{
+		int i;
+		for (i = 0; i < uh_count(&recent); i++) {
+			char k[8];
+			snprintf(k, sizeof(k), "URL%d", i + 1);
+			put(&t, &n, k, uh_get(&recent, i));
+		}
+	}
 	if (o.have_window) {
 		snprintf(v, sizeof(v), "%d,%d", o.wx, o.wy);
 		put(&t, &n, "WINDOW", v);
@@ -403,7 +427,11 @@ void prefs_set_last(const char *url)
 		snprintf(o.last, sizeof(o.last), "%s", url);
 		dirty = 1;
 	}
+	if (uh_used(&recent, url))
+		dirty = 1;
 }
+
+const URLHIST *prefs_recent(void) { return &recent; }
 
 void prefs_set_log(int on)
 {

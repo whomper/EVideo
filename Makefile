@@ -43,9 +43,9 @@ LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/ata
 OWN     := main draw prefs urldlg strip player about evlog vfile perfwin vsound vlib direct
 OWNA    := plat_tos
 OWNS    := avs vidcache autofit
-CSRC    := util futil conn charset bidi dirlist medialib libjf json http scrfmt inflate pic png jpegdc ovl resamp g711
+CSRC    := util futil conn charset bidi dirlist medialib libjf json http scrfmt inflate pic png jpegdc ovl resamp g711 urlhist
 CATARI  := libc tos gem crash net_tos sting vidcopy_cf bigbuf snd feed term sndvol tls_ovl dirread
-CUI     := mbar alert dialog field clip text settings dlgbuild popup click busy picpens eye av aboutbox aboutline help transport cpucheck filepick fsel loadwin libwin libgem tcpix tcyuv tcyuv8
+CUI     := mbar alert dialog field clip text settings dlgbuild popup click busy picpens eye av aboutbox aboutline help transport cpucheck filepick fsel loadwin libwin libgem tcpix tcyuv tcyuv8 urlrows
 SNDOBJ  := $(O)/feed_s.o $(O)/sndxb.o $(O)/feedxb.o
 # FB=1 (make fb, through mkfirebee): the FireBee's sound, the XBIOS's calls
 # alone (sndfb.c as the whole of it, SND_XB_ONLY) and the tick from GEM's
