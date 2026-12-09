@@ -50,6 +50,10 @@ typedef struct {
 	short w, h;			/* the picture */
 	int colours;			/* 2, 4, 16, 64; 0 true colour */
 	long rate;			/* bytes come a second */
+	long rate_most;			/* the most a second this stream (0 none yet) */
+	long read_gap;			/* the longest time between two reads of the network, ms (-1 none):
+					   STinG takes its window (5840 bytes) and waits for a read, so
+					   the network gives at most the window each gap */
 	int file, whole;		/* from a file; all of it come */
 } PLOAD;
 void player_load(PLOAD *l);

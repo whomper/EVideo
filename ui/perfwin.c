@@ -11,7 +11,8 @@
  *                   scale the Gateway's lead, or the rest of a video all here)
  *   Kept            the time kept in memory to jump in, of the video's
  *                   length; the memory it takes (not in the small view)
- *   the footer      the picture's size and colours, the network's rate
+ *   the footer      the picture's size and colours, the network's rate,
+ *                   the most this video, the longest gap between reads
  * The engine gives the rigs "EVIDEO load window ..." and "EVIDEO load
  * height ..."; the look here "EVIDEO load cpu ...".
  */
@@ -67,7 +68,7 @@ static void size_of(char *s, int n, long b)
 
 static void draw_part(int n)
 {
-	char a[40], b[40], c[16];
+	char a[80], b[40], c[16];
 	long most;
 	if (n == 0) {
 		lw_meter(0, l.cpu, 0, 0);
@@ -151,6 +152,11 @@ bars:
 			snprintf(a + n, sizeof(a) - (size_t)n, "from a file");
 		else if (l.whole)
 			snprintf(a + n, sizeof(a) - (size_t)n, "all in memory");
+		else if (l.read_gap > 0)
+			/* (the reads' gap beside the rate: STinG gives its window, 5840
+			   bytes, each read at most, so 60 ms apart is 95 KB/s at most) */
+			snprintf(a + n, sizeof(a) - (size_t)n, "%ld KB/s, most %ld; reads %ld ms apart", (l.rate + 512) / 1024,
+				 (l.rate_most + 512) / 1024, l.read_gap);
 		else
 			snprintf(a + n, sizeof(a) - (size_t)n, "%ld KB/s", (l.rate + 512) / 1024);
 	}
@@ -162,9 +168,9 @@ static void look(void)
 	looked = 1;
 	player_load(&l);
 	if (nf_on) {
-		char d[120];
-		snprintf(d, sizeof(d), "EVIDEO load cpu %d frames %ld late %ld ready %ld kept %ld bytes %ld rate %ld\n", l.cpu,
-			 l.shown10, l.late, l.ready_ms, l.kept_ms, l.kept_bytes, l.rate);
+		char d[140];
+		snprintf(d, sizeof(d), "EVIDEO load cpu %d frames %ld late %ld ready %ld kept %ld bytes %ld rate %ld gap %ld\n",
+			 l.cpu, l.shown10, l.late, l.ready_ms, l.kept_ms, l.kept_bytes, l.rate, l.read_gap);
 		nf_debug(d);		/* (the rigs') */
 	}
 	draw_part(0);

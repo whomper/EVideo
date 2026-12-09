@@ -97,6 +97,8 @@ static long n_shown, n_late;		/* (the rigs: frames shown, and shown later than a
    isn't counted: while the stream comes the turns follow each other with
    no wait, and the processor would read as always full) */
 static unsigned long c_shown, c_late, c_bytes, c_busy;
+static unsigned long rd_last, rd_gap;	/* the last read of the network, the longest gap since the last look */
+static long rate_most;			/* the most come a second, this stream */
 static unsigned long c_var;		/* of c_busy, the part that grows with the picture: frames, reads, taking */
 /* Auto (auto_decide): its size and rate now (SIZE's and FPS's numbers) and what it measures */
 static int a_size, a_fps;
@@ -706,6 +708,8 @@ static int start(int join)
 	a_secs = a_go = joining = 0;	/* (Auto measures the new stream afresh) */
 	a_wait0 = a_again = 0;
 	vc_reset(budget, at_ms);	/* (a new stream: what was kept goes) */
+	rate_most = 0;
+	rd_last = rd_gap = 0;
 	rx_snd_ms = VC_NONE;
 	play_pos = 0;
 	state = PS_WAITING;
@@ -822,6 +826,7 @@ void player_pause(void)
 		}
 		state = PS_PAUSED;
 		paused_at = now;
+		rd_last = 0;		/* (no reads paused: the gap from the next) */
 		a_secs = 0;		/* (Auto's seconds again from the start: a pause isn't the processor's) */
 		vs_pause();		/* (the sound given back meanwhile) */
 		status("Paused.");
@@ -1997,13 +2002,50 @@ static void refused(void)
 /* the turn's reads: while the slowest lately still fits in the turn, one
    at least in a turn that did nothing else (busy 0), and never left out of
    two turns running. 1: the stream is over (player_step returns) */
+/* one read of the network into the ring: what STinG (or MiNTnet) has,
+   its gap since the last kept for the Performance window */
+static long net_once(void)
+{
+	unsigned long t = tos_ms(), g = rd_last ? t - rd_last : 0;
+	long n;
+	if (g > rd_gap)
+		rd_gap = g;
+	n = net_read(sock, ring + wr, cap - wr);
+	rd_last = tos_ms();
+	return n;
+}
+
+/* a read between a turn's parts (after a frame drawn): STinG gives at most
+   its receive window (5840 bytes) and waits for the program to take it, so
+   the network's rate is that window over the time between reads; a turn's
+   one read at its end held a Falcon to 33-50 KB/s, the link taking 240
+   (9 Dec 2026). Nothing when one was read in the last READ_GAP ms, or where
+   a read costs more than READ_CHEAP ms: a stack that does its work in the
+   call (the rigs' FAKESTNG, through a serial line) doubled an 8 MHz ST's
+   turns with it; STinG's own copies what its interrupt took */
+#define READ_GAP 15
+#define READ_CHEAP 5
+static void pump(void)
+{
+	long n;
+	if (sock < 0 || wr >= cap || state == PS_PAUSED || read_ms > READ_CHEAP ||
+	    (rd_last && tos_ms() - rd_last < READ_GAP))
+		return;
+	n = net_once();
+	if (n > 0)
+		wr += n, c_bytes += (unsigned long)n;
+	/* (an end or an error: the turn's own read sees it) */
+}
+
 static int reading(unsigned long now, int busy)
 {
 	int reads = 0;
 	while (wr < cap) {
 		unsigned long t = tos_ms();
 		long n;
-		if ((busy || reads) && t - now + read_ms >= TURN_MS) {
+		/* (a cheap read, the turn's first always: a turn without one held
+		   STinG's window, 9 Dec 2026; the others while the turn has room) */
+		if ((busy || reads) && !(!reads && read_ms <= READ_CHEAP) && t - now + read_ms >= TURN_MS) {
 			if (!reads)
 				skipped = 1;	/* (the next turn reads first) */
 			break;
@@ -2018,7 +2060,7 @@ static int reading(unsigned long now, int busy)
 			if (n == 0)
 				n = -1;
 		} else
-			n = net_read(sock, ring + wr, cap - wr);
+			n = net_once();
 		t = tos_ms() - t;
 		/* (the reads' time: the slowest lately, a slow one remembered for
 		   a while) */
@@ -2554,12 +2596,14 @@ void player_step(void)
 		take();
 		c_busy += tos_ms() - t;
 		c_var += tos_ms() - t;
+		pump();		/* (STinG's window taken between the frame and the rest) */
 	}
 	vs_poll();
 	if (vs_on() && state == PS_PLAYING && refill != 2) {
 		unsigned long t = tos_ms();
 		feed_sound();
 		c_busy += tos_ms() - t;
+		pump();
 	}
 	/* the network fallen behind: held until it has caught up */
 	if (state == PS_PLAYING && any_frame && !seeking && !joining) {
@@ -2641,7 +2685,7 @@ void player_load(PLOAD *l)
 	unsigned long now = tos_ms(), dt = now - ld_at;
 	memset(l, 0, sizeof(*l));
 	l->cpu = -1;
-	l->shown10 = l->ready_ms = l->kept_ms = -1;
+	l->shown10 = l->ready_ms = l->kept_ms = l->read_gap = -1;
 	if (state != PS_PLAYING && state != PS_PAUSED && state != PS_WAITING)
 		return;
 	l->on = state == PS_PAUSED ? 2 : 1;
@@ -2678,6 +2722,11 @@ void player_load(PLOAD *l)
 	l->shown10 = state == PS_PLAYING ? (long)((c_shown - ld_shown) * 10000UL / dt) : -1;
 	l->late = (long)(c_late - ld_late);
 	l->rate = (long)((c_bytes - ld_bytes) * 1000UL / dt);
+	if (l->rate > rate_most && state != PS_PAUSED)
+		rate_most = l->rate;
+	l->rate_most = rate_most;
+	l->read_gap = state == PS_PLAYING || state == PS_WAITING ? (long)rd_gap : -1;
+	rd_gap = 0;
 	ld_at = now;
 	ld_busy = c_busy, ld_shown = c_shown, ld_late = c_late, ld_bytes = c_bytes;
 }
