@@ -1,0 +1,375 @@
+From 52daddff962feeea78205183d023b37ef413da2c Mon Sep 17 00:00:00 2001
+From: AERA | Erez Yaary <yaary@me.com>
+Date: Wed, 9 Dec 2026 18:24:17 +0000
+Subject: [PATCH] urlhist.c, urlrows.c: the last addresses opened, EPlay's, for
+ the family
+
+EPlay's last stations (its prefs.c urls[] and settings_url_used, its
+urldlg.c's rows) and EVideo's last videos, one copy (decided 9 Dec 2026):
+
+- src/urlhist.c: the list in the program's memory, n entries of size
+  bytes, the newest first; an address opened again moves to the front,
+  once, the oldest falls off. No INF: each program reads its keys into
+  it (uh_set) and writes them back (uh_get), EPlay URL1..URL10 as now.
+  uh_forget takes one out.
+- ui/urlrows.c: the list as rows of an Open URL dialog, built with the
+  program's own object maker while it builds the tree: a line each,
+  SELECTABLE | EXIT, cut with "..." past the rows' width, a disabled
+  "None yet" where empty; uh_chosen says which the dialog ended on.
+- tests/urlhist: the front, the move up, the end falling off, the gaps
+  an INF can leave, the lengths at the edge, forgetting, under ASan: 11
+  checks, 0 failed. The 68000 build has no warnings.
+
+EVideo uses both (its Open URL, URL1..URL10 in evideo.inf); a Hatari
+shot of its dialog matches EPlay 1.74's. EPlay's switch is a patch of its
+own for EPlay's session.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SZeNoDgEdiAAvsfsmMXqtX
+---
+ src/urlhist.c                | 85 ++++++++++++++++++++++++++++++++++++
+ src/urlhist.h                | 39 +++++++++++++++++
+ tests/urlhist/Makefile       | 14 ++++++
+ tests/urlhist/test_urlhist.c | 68 +++++++++++++++++++++++++++++
+ ui/urlrows.c                 | 47 ++++++++++++++++++++
+ ui/urlrows.h                 | 40 +++++++++++++++++
+ 6 files changed, 293 insertions(+)
+ create mode 100644 src/urlhist.c
+ create mode 100644 src/urlhist.h
+ create mode 100644 tests/urlhist/Makefile
+ create mode 100644 tests/urlhist/test_urlhist.c
+ create mode 100644 ui/urlrows.c
+ create mode 100644 ui/urlrows.h
+
+diff --git a/src/urlhist.c b/src/urlhist.c
+new file mode 100644
+index 0000000..8c5084c
+--- /dev/null
++++ b/src/urlhist.c
+@@ -0,0 +1,85 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * urlhist.c - the last addresses opened (urlhist.h): EPlay's last stations
++ * (its prefs.c, settings_url_used), shared with EVideo's last videos.
++ */
++#include <string.h>
++#include "urlhist.h"
++
++#define AT(h, i) ((h)->buf + (long)(i) * (h)->size)
++
++/* the entries that hold an address moved up over the empty ones, in order */
++static void close_gaps(URLHIST *h)
++{
++	int i, to = 0;
++	for (i = 0; i < h->n; i++)
++		if (AT(h, i)[0]) {
++			if (i != to)
++				memcpy(AT(h, to), AT(h, i), (size_t)h->size);
++			to++;
++		}
++	for (; to < h->n; to++)
++		AT(h, to)[0] = 0;
++}
++
++void uh_init(URLHIST *h, char *buf, int n, int size)
++{
++	h->buf = buf;
++	h->n = n;
++	h->size = size;
++	memset(buf, 0, (size_t)n * (size_t)size);
++}
++
++void uh_set(URLHIST *h, int i, const char *url)
++{
++	if (i < 0 || i >= h->n)
++		return;
++	if (!url || strlen(url) >= (size_t)h->size)
++		url = "";
++	strcpy(AT(h, i), url);
++}
++
++const char *uh_get(const URLHIST *h, int i)
++{
++	return i >= 0 && i < h->n ? AT(h, i) : "";
++}
++
++int uh_count(const URLHIST *h)
++{
++	int i, c = 0;
++	close_gaps((URLHIST *)h);
++	for (i = 0; i < h->n; i++)
++		c += AT(h, i)[0] != 0;
++	return c;
++}
++
++int uh_used(URLHIST *h, const char *url)
++{
++	int i, at;
++	size_t l = url ? strlen(url) : 0;
++	if (!l || l >= (size_t)h->size || h->n < 1)
++		return 0;
++	close_gaps(h);
++	if (!strcmp(AT(h, 0), url))
++		return 0;
++	at = h->n - 1;		/* (not there: the last falls off) */
++	for (i = 1; i < h->n; i++)
++		if (!strcmp(AT(h, i), url)) {
++			at = i;
++			break;
++		}
++	memmove(AT(h, 1), AT(h, 0), (size_t)at * (size_t)h->size);
++	strcpy(AT(h, 0), url);
++	return 1;
++}
++
++int uh_forget(URLHIST *h, int i)
++{
++	close_gaps(h);
++	if (i < 0 || i >= h->n || !AT(h, i)[0])
++		return 0;
++	AT(h, i)[0] = 0;
++	close_gaps(h);
++	return 1;
++}
+diff --git a/src/urlhist.h b/src/urlhist.h
+new file mode 100644
+index 0000000..03d6ff3
+--- /dev/null
++++ b/src/urlhist.h
+@@ -0,0 +1,39 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * urlhist.h - the last addresses opened (EPlay's last stations, EVideo's
++ * last videos): a list of n entries of size bytes each, in the program's
++ * own memory, the newest first. An address opened again moves to the
++ * front, once; the oldest falls off the end. No INF here: each program
++ * reads its entries into it (uh_set) and writes them (uh_get) under its
++ * own keys.
++ *
++ *     static char mine[10][256];
++ *     static URLHIST h;
++ *     uh_init(&h, &mine[0][0], 10, 256);
++ *     uh_set(&h, i, value_read);           (each key read, in order)
++ *     if (uh_used(&h, url)) dirty = 1;     (an address opened)
++ */
++#ifndef URLHIST_H
++#define URLHIST_H
++
++typedef struct {
++	char *buf;		/* n entries of size bytes, "" where empty */
++	int n, size;
++} URLHIST;
++
++void uh_init(URLHIST *h, char *buf, int n, int size);
++/* entry i as read from the program's INF ("" or too long: empty); the
++   gaps closed afterwards by uh_used or uh_count's order */
++void uh_set(URLHIST *h, int i, const char *url);
++/* entry i, "" past the last */
++const char *uh_get(const URLHIST *h, int i);
++/* the entries that hold an address (they come first) */
++int uh_count(const URLHIST *h);
++/* url to the front (moved up if it was there): 1 when the list changed,
++   0 when it was first already, too long or empty */
++int uh_used(URLHIST *h, const char *url);
++/* entry i taken out, the rest moved up: 1 when there was one */
++int uh_forget(URLHIST *h, int i);
++
++#endif
+diff --git a/tests/urlhist/Makefile b/tests/urlhist/Makefile
+new file mode 100644
+index 0000000..cfcda91
+--- /dev/null
++++ b/tests/urlhist/Makefile
+@@ -0,0 +1,14 @@
++# SPDX-License-Identifier: GPL-2.0-or-later
++# Copyright (C) 2026 AERA | Erez Yaary
++# src/urlhist.c, the last addresses opened, on the build machine, with
++# AddressSanitizer: make test
++CFLAGS := -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I../../src
++build/test_urlhist: test_urlhist.c ../../src/urlhist.c ../../src/urlhist.h | build
++	cc $(CFLAGS) -o $@ test_urlhist.c ../../src/urlhist.c
++build:
++	mkdir -p $@
++test: build/test_urlhist
++	./build/test_urlhist
++clean:
++	rm -rf build
++.PHONY: test clean
+diff --git a/tests/urlhist/test_urlhist.c b/tests/urlhist/test_urlhist.c
+new file mode 100644
+index 0000000..8ab8d76
+--- /dev/null
++++ b/tests/urlhist/test_urlhist.c
+@@ -0,0 +1,68 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * test_urlhist.c - src/urlhist.c on the build machine, with
++ * AddressSanitizer: the front, the move up, the end falling off, the gaps
++ * an INF can leave, the lengths at the edge, forgetting (make test)
++ */
++#include <stdio.h>
++#include <string.h>
++#include "urlhist.h"
++
++static int failed, checks;
++
++static void check(int ok, const char *what)
++{
++	checks++;
++	if (!ok)
++		failed++;
++	printf("%s %s\n", ok ? "ok  " : "FAIL", what);
++}
++
++/* the list as "a,b,c" */
++static const char *list(const URLHIST *h)
++{
++	static char s[512];
++	int i;
++	s[0] = 0;
++	for (i = 0; i < h->n && uh_get(h, i)[0]; i++) {
++		if (i)
++			strcat(s, ",");
++		strcat(s, uh_get(h, i));
++	}
++	return s;
++}
++
++int main(void)
++{
++	static char buf[4][8];
++	char edge[16];
++	URLHIST h;
++	uh_init(&h, &buf[0][0], 4, 8);
++	check(uh_count(&h) == 0 && !strcmp(list(&h), "") && !strcmp(uh_get(&h, 9), ""), "empty at the start");
++	check(uh_used(&h, "a") && uh_used(&h, "b") && uh_used(&h, "c") && !strcmp(list(&h), "c,b,a"),
++	      "the newest first");
++	check(!uh_used(&h, "c") && !strcmp(list(&h), "c,b,a"), "the first opened again: no change, 0");
++	check(uh_used(&h, "a") && !strcmp(list(&h), "a,c,b"), "one further down: moved to the front, once");
++	check(uh_used(&h, "d") && uh_used(&h, "e") && !strcmp(list(&h), "e,d,a,c") && uh_count(&h) == 4,
++	      "full: the oldest falls off the end");
++	check(uh_used(&h, "c") && !strcmp(list(&h), "c,e,d,a"), "the last moved to the front, nothing lost");
++	memset(edge, 'x', 7);
++	edge[7] = 0;
++	check(uh_used(&h, edge) && !strcmp(uh_get(&h, 0), edge), "an address of size-1 characters kept");
++	edge[6] = 0;
++	strcat(edge, "yz");
++	check(!uh_used(&h, edge) && !uh_used(&h, "") && !uh_used(&h, NULL) && uh_count(&h) == 4,
++	      "too long, empty or none: not taken, 0");
++	uh_init(&h, &buf[0][0], 4, 8);
++	uh_set(&h, 0, "p");
++	uh_set(&h, 2, "q");
++	uh_set(&h, 3, "waytoolong");
++	uh_set(&h, 7, "r");
++	check(uh_count(&h) == 2 && !strcmp(list(&h), "p,q"), "read with a gap and a long one: p,q, in order");
++	check(uh_used(&h, "q") && !strcmp(list(&h), "q,p"), "and used after: the gap closed first");
++	check(uh_used(&h, "s") && uh_forget(&h, 1) && !strcmp(list(&h), "s,p") && !uh_forget(&h, 3),
++	      "one forgotten, the rest moved up; an empty one: 0");
++	printf("urlhist: %s, %d of %d checks\n", failed ? "FAILED" : "all passed", checks - failed, checks);
++	return failed != 0;
++}
+diff --git a/ui/urlrows.c b/ui/urlrows.c
+new file mode 100644
+index 0000000..4198407
+--- /dev/null
++++ b/ui/urlrows.c
+@@ -0,0 +1,47 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * urlrows.c - the last addresses as rows of an Open URL dialog (urlrows.h):
++ * EPlay's urldlg.c's rows, shared with EVideo's.
++ */
++#include <string.h>
++#include "gem.h"
++#include "urlrows.h"
++
++short uh_rows(UH_ROWS *r, const URLHIST *h, UH_ADD add, short x, short y, short show, char *lines, const char *none)
++{
++	int i, n = uh_count(h);
++	if (n > UH_ROWS_MAX)
++		n = UH_ROWS_MAX;
++	r->n = (short)n;
++	for (i = 0; i < UH_ROWS_MAX; i++)
++		r->row[i] = -1;
++	for (i = 0; i < n; i++) {
++		const char *u = uh_get(h, i);
++		char *l = lines + (long)i * (show + 1);
++		size_t len = strlen(u);
++		if (len > (size_t)show) {
++			memcpy(l, u, (size_t)show - 3);
++			memcpy(l + show - 3, "...", 4);	/* (cut: the whole address is kept) */
++		} else
++			memcpy(l, u, len + 1);
++		/* (the row 4 wider than the words: the highlight reaches past them, as EPlay's) */
++		r->row[i] = add(0, G_STRING, SELECTABLE | EXIT, 0, (long)l, x, (short)(y + i), (short)(show + 4), 1);
++	}
++	if (!n) {
++		add(0, G_STRING, 0, DISABLED, (long)none, x, y, (short)strlen(none), 1);
++		return 1;
++	}
++	return (short)n;
++}
++
++int uh_chosen(const UH_ROWS *r, short obj)
++{
++	int i;
++	if (obj < 0)
++		return -1;
++	for (i = 0; i < r->n; i++)
++		if (r->row[i] == obj)
++			return i;
++	return -1;
++}
+diff --git a/ui/urlrows.h b/ui/urlrows.h
+new file mode 100644
+index 0000000..53a7641
+--- /dev/null
++++ b/ui/urlrows.h
+@@ -0,0 +1,40 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * urlrows.h - the last addresses (urlhist.h) as rows of an Open URL dialog
++ * (EPlay's File > Open URL..., 8 Nov 2026): a line each, the newest first,
++ * chosen with a click, which opens it at once; one longer than the rows
++ * are wide cut with "..." (the whole address is kept). The dialog is the
++ * program's: it adds the rows with its own object maker while it builds
++ * the tree, and asks which row its dialog ended on.
++ *
++ *     static UH_ROWS rows;
++ *     static char lines[10][51];
++ *     y = uh_rows(&rows, &h, add, 4, 5, 50, &lines[0][0], "None yet");
++ *     ... r = dlg_modal(tree, field, cancel);
++ *     if ((i = uh_chosen(&rows, r)) >= 0) open uh_get(&h, i)
++ */
++#ifndef URLROWS_H
++#define URLROWS_H
++
++#include "urlhist.h"
++
++#define UH_ROWS_MAX 16
++
++typedef short (*UH_ADD)(short parent, short type, short flags, short state, long spec, short x, short y, short w,
++			short h);
++
++typedef struct {
++	short row[UH_ROWS_MAX];	/* each entry's object, -1 where none */
++	short n;
++} UH_ROWS;
++
++/* the rows of h under the tree's root (0), at x, from y, show characters
++   wide; lines: room for h->n lines of show + 1 bytes, kept while the dialog
++   is up; none: the disabled line where there are none yet. The rows given
++   (1 where there are none) */
++short uh_rows(UH_ROWS *r, const URLHIST *h, UH_ADD add, short x, short y, short show, char *lines, const char *none);
++/* the entry the dialog ended on (dlg_modal's object), -1 for any other */
++int uh_chosen(const UH_ROWS *r, short obj);
++
++#endif
+-- 
+2.43.0
+
