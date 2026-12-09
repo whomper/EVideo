@@ -734,6 +734,15 @@ def main():
     finally:
         g.stop()
         ssrv.shutdown()
+    # the options videogate gives ffmpeg's inputs: only ones ffmpeg 4.3 has (Raspberry Pi OS bullseye's;
+    # its http.c and avio.c at n4.3.6): one it doesn't know stops every video (9 Dec 2026)
+    ff43 = {"headers", "skip_loop_filter", "flags2", "skip_frame", "ss", "i", "rw_timeout", "reconnect",
+            "reconnect_at_eof", "reconnect_streamed", "reconnect_delay_max", "protocol_whitelist", "http_proxy",
+            "hide_banner", "loglevel", "nostdin", "map", "sn", "dn", "threads", "vf", "f", "pix_fmt", "vn",
+            "ac", "ar", "t", "v", "version"}
+    import re
+    used = set(re.findall(r'"-([a-z_0-9]+)"', open(os.path.join(HERE, "videogate.py")).read()))
+    check(used <= ff43, "ffmpeg's options all ffmpeg 4.3's (%s)" % (", ".join(sorted(used - ff43)) or "none else"))
     # only the Atari named by --allow
     g = Gate(work, ["--allow", "192.168.1.77"])
     try:

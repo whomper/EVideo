@@ -836,8 +836,9 @@ class Handler(BaseHTTPRequestHandler):
             # a read that gets nothing for STALL_S is an error, and ffmpeg asks again from the byte it
             # had reached: a video site's server that stops sending mid-file (YouTube's, 9 Dec 2026: a
             # long video's stream stood still, ffmpeg waited 732 s with the Gateway idle) costs a pause
-            o += ["-rw_timeout", str(STALL_S * 1000000), "-reconnect", "1", "-reconnect_on_network_error", "1",
-                  "-reconnect_delay_max", "4"]
+            # (only options ffmpeg 4.3 has, Raspberry Pi OS bullseye's: an option it doesn't know stops
+            # every video; -reconnect alone asks again after a read's error, the timeout's included)
+            o += ["-rw_timeout", str(STALL_S * 1000000), "-reconnect", "1", "-reconnect_delay_max", "4"]
             if video:
                 # the decoding cheaper, unseen at the Atari's sizes: no deblocking, the decoder's fast
                 # path, and where at most half the frames are kept, the non-reference ones not decoded
