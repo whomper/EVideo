@@ -12,9 +12,10 @@
 
 /* Settings' Quality, as the Gateway is asked for it (videogate's snd=) */
 /* Settings' Quality, as the Gateway is asked for it (videogate's snd=), the
-   pop-up's order: Compact (G.711 u-law, a byte a sample, played as 16-bit
-   stereo: 16-bit's range at 8-bit's bytes) first, where 16-bit plays */
-enum { VQ_C1M12, VQ_C1M25, VQ_C1S25, VQ_8M12, VQ_8M25, VQ_8S12, VQ_8S25, VQ_16S12, VQ_16S25, VQ_16S49, VQ_N };
+   pop-up's order: 12-bit (two samples in three bytes) and Compact (G.711
+   u-law, a byte a sample) first, both played as 16-bit stereo where 16-bit
+   plays (decided 9 Dec 2026) */
+enum { VQ_12M12, VQ_12M25, VQ_12S25, VQ_C1M12, VQ_8M12, VQ_8M25, VQ_8S12, VQ_8S25, VQ_16S12, VQ_16S25, VQ_16S49, VQ_N };
 
 void vs_setup(void);		/* once at the start: what the machine plays */
 void vs_exit(void);		/* at the end: everything given back */
@@ -22,11 +23,12 @@ int vs_machine(void);		/* 1: this Atari has sound EVideo plays */
 const char *vs_label(int q);	/* the Quality pop-up's words ("8-bit mono, 12.5 kHz") */
 int vs_offered(int q);		/* 1: this machine plays q */
 /* q, or this machine's default where q isn't offered (-1: none chosen):
-   Compact mono, 12.5 kHz where 16-bit plays (a Falcon, the FireBee, decided
+   12-bit mono, 12.5 kHz where 16-bit plays (a Falcon, the FireBee, decided
    9 Dec 2026), else 8-bit mono, else the first offered */
 int vs_quality(int q);
-/* an older Gateway refused Compact (400 on snd=m8m): asked for 16-bit
-   stereo at the same rate from now on; 1 when that changes the request */
+/* an older Gateway refused 12-bit or Compact (400 on snd=p12m, m8m): asked
+   for 16-bit stereo at the same rate from now on; 1 when that changes the
+   request */
 int vs_compact_refused(void);
 int vs_compact_asked(void);	/* 1: the request asks for Compact */
 /* the request's part (videogate's snd=, with its &), "" for none: Sound
@@ -45,7 +47,10 @@ int vs_on(void);		/* 1: the sound is the clock */
 int vs_playing(void);		/* the DMA started */
 /* bytes of an 'A' packet's sound into the ring: how many it took */
 long vs_write(const unsigned char *d, long n);
-long vs_bytes_frame(void);	/* the sound's bytes a frame */
+/* an 'A' packet's bytes as the sound's frames, and back: whole units (12-bit
+   mono's three bytes hold two frames) */
+long vs_frames_of(long bytes);
+long vs_bytes_of(long frames);
 long vs_rate(void);
 void vs_play(void);		/* the DMA started, the clock from from_ms */
 unsigned long vs_ms(void);	/* the video's time the sound has reached */

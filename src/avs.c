@@ -103,9 +103,15 @@ int avs_sound_bytes(int sound)
 	switch (sound) {
 	case AVS_S8M: case AVS_U8M: case AVS_M8M: return 1;
 	case AVS_S8S: case AVS_M8S: return 2;
+	case AVS_P12M: case AVS_P12S: return 3;
 	case AVS_S16S: return 4;
 	}
 	return 0;
+}
+
+int avs_sound_frames(int sound)
+{
+	return sound == AVS_P12M ? 2 : 1;
 }
 
 int avs_sound(const AVS_PKT *p, const AVS_HEAD *h, unsigned long *ms, const unsigned char **d, long *n)

@@ -1600,11 +1600,11 @@ static int sound_prepare(unsigned long ms)
 		if (n <= 0 || avs_next(b, (unsigned long)n, (unsigned long)n, &p) != n)
 			break;
 		if (p.type == 'A' && !avs_sound(&p, &head, &t, &d, &dn)) {
-			long frames = dn / vs_bytes_frame();
+			long frames = vs_frames_of(dn);
 			unsigned long end = t + (unsigned long)(frames * 1000 / vs_rate());
 			if (t <= ms && ms < end) {
 				snd_pos = pos;
-				snd_off = (long)((ms - t) * (unsigned long)vs_rate() / 1000) * vs_bytes_frame();
+				snd_off = vs_bytes_of((long)((ms - t) * (unsigned long)vs_rate() / 1000));
 				break;
 			}
 			if (t > ms) {
@@ -1824,9 +1824,9 @@ static void refused(void)
 	if (!strncmp(why, "videogate: ", 11))
 		memmove(why, why + 11, strlen(why + 11) + 1);
 	if (k && strstr(why, "snd:") && vs_compact_refused()) {
-		/* a Gateway older than Compact sound (u-law: snd=m8m, m8s): the
+		/* a Gateway older than 12-bit and Compact sound (snd=p12m, m8m): the
 		   same asked again with 16-bit stereo, from the same place */
-		evlog("the Gateway is older than Compact sound: asked again with 16-bit stereo");
+		evlog("the Gateway is older than 12-bit and Compact sound: asked again with 16-bit stereo");
 		close_sock();
 		start(joining);
 		return;

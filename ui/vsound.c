@@ -30,10 +30,11 @@ static const struct {
 	long nominal;		/* the rate asked for: the machine's nearest */
 	const char *what, *name;	/* the pop-up's words, videogate's snd= */
 } qual[VQ_N] = {
-	/* (Compact: u-law in, 16-bit stereo to the DMA) */
+	/* (12-bit and Compact: unpacked or expanded here into 16-bit stereo for the DMA) */
+	{ SND_S16_STEREO, 12500, "12-bit mono", "p12m" },
+	{ SND_S16_STEREO, 25000, "12-bit mono", "p12m" },
+	{ SND_S16_STEREO, 25000, "12-bit stereo", "p12s" },
 	{ SND_S16_STEREO, 12500, "Compact mono", "m8m" },
-	{ SND_S16_STEREO, 25000, "Compact mono", "m8m" },
-	{ SND_S16_STEREO, 25000, "Compact stereo", "m8s" },
 	{ SND_S8_MONO, 12500, "8-bit mono", "s8m" },
 	{ SND_S8_MONO, 25000, "8-bit mono", "s8m" },
 	{ SND_S8_STEREO, 12500, "8-bit stereo", "s8s" },
@@ -51,8 +52,9 @@ static char req[32];
 static int on;				/* the ring open, the sound taken */
 static volatile int playing;		/* the DMA started (the tick's) */
 static long rate, bpf, lead;
-static long inb;			/* the stream's bytes a frame (Compact's 1 or 2; else bpf) */
+static long ub, uf;			/* the stream's unit: its bytes and its frames (12-bit mono 3, 2) */
 static int mu;				/* Compact: its channels (1, 2), expanded to 16-bit stereo; 0 not */
+static int p12;				/* 12-bit: its channels (1, 2), unpacked to 16-bit stereo; 0 not */
 static unsigned long from;		/* the video's time at the ring's first frame */
 static long silent0;			/* snd_silent at the DMA's start */
 static int said_busy;
@@ -98,8 +100,8 @@ void vs_setup(void)
 	machine = q_rate[VQ_8M12] || q_rate[VQ_8S12] || q_rate[VQ_16S12];
 }
 
-/* Compact: one of its qualities */
-static int compact(int q) { return q >= VQ_C1M12 && q <= VQ_C1S25; }
+/* 12-bit or Compact: a form an older Gateway doesn't send */
+static int compact(int q) { return q >= VQ_12M12 && q <= VQ_C1M12; }
 
 int vs_machine(void) { return machine; }
 
@@ -128,8 +130,8 @@ int vs_quality(int q)
 	int i;
 	if (vs_offered(q))
 		return q;
-	if (q_rate[VQ_C1M12])
-		return VQ_C1M12;
+	if (q_rate[VQ_12M12])
+		return VQ_12M12;
 	if (q_rate[VQ_8M12])
 		return VQ_8M12;
 	for (i = 0; i < VQ_N; i++)
@@ -160,7 +162,7 @@ const char *vs_request(void)
 	q = vs_quality(prefs_quality());
 	if (compact(q) && no_compact) {
 		/* (an older Gateway: 16-bit stereo at the rate here) */
-		q = q == VQ_C1M12 ? VQ_16S12 : VQ_16S25;
+		q = q == VQ_12M12 || q == VQ_C1M12 ? VQ_16S12 : VQ_16S25;
 		if (!q_rate[q])
 			q = vs_quality(-1) == q ? q : VQ_8M12;
 	}
@@ -200,8 +202,9 @@ int vs_open(int kind, long r, unsigned long from_ms)
 	if (!machine || !kind)
 		return 0;
 	mu = kind == AVS_M8M ? 1 : kind == AVS_M8S ? 2 : 0;
-	if (mu)
-		kind = SND_S16_STEREO;	/* (u-law expanded here into the DMA's 16-bit stereo) */
+	p12 = kind == AVS_P12M ? 1 : kind == AVS_P12S ? 2 : 0;
+	if (mu || p12)
+		kind = SND_S16_STEREO;	/* (expanded or unpacked here into the DMA's 16-bit stereo) */
 	if (!(snd_formats() & kind)) {
 		status("This Atari doesn't play this sound: the video plays without it.");
 		return 0;
@@ -215,7 +218,8 @@ int vs_open(int kind, long r, unsigned long from_ms)
 	said_busy = 0;
 	form = kind;
 	bpf = kind == SND_S16_STEREO ? 4 : kind == SND_S8_STEREO ? 2 : 1;
-	inb = mu ? mu : bpf;
+	ub = p12 ? 3 : mu ? mu : bpf;
+	uf = p12 == 1 ? 2 : 1;
 	/* two seconds' ring (128 KB at the most: ST RAM), a tenth of a second
 	   the least written ahead before silence */
 	frames = r * 2;
@@ -256,7 +260,8 @@ void vs_exit(void)
 
 int vs_on(void) { return on; }
 int vs_playing(void) { return on && playing; }
-long vs_bytes_frame(void) { return inb; }
+long vs_frames_of(long bytes) { return ub ? bytes / ub * uf : 0; }
+long vs_bytes_of(long frames) { return frames / uf * ub; }
 long vs_rate(void) { return rate; }
 long vs_underruns(void) { return on ? snd_underruns : 0; }
 
@@ -265,7 +270,7 @@ long vs_write(const unsigned char *d, long n)
 	long took = 0;
 	if (!on)
 		return 0;
-	while (n >= inb) {
+	while (n >= ub) {
 		long room = snd_room(), k;
 		/* (where the volume goes on the samples, half a second ahead at
 		   most: a new volume heard within it, not after the whole ring) */
@@ -280,8 +285,9 @@ long vs_write(const unsigned char *d, long n)
 		p = snd_raw_ptr(&k);
 		if (k > room)
 			k = room;
-		if (k > n / inb)
-			k = n / inb;
+		if (k > n / ub * uf)
+			k = n / ub * uf;
+		k -= k % uf;		/* (whole units: 12-bit mono's pairs) */
 		if (k <= 0)
 			break;
 		if (mu == 1) {
@@ -295,13 +301,30 @@ long vs_write(const unsigned char *d, long n)
 			long i;
 			for (i = 0; i < 2 * k; i++)
 				o[i] = g711_ulaw[d[i]];
+		} else if (p12) {
+			/* (12-bit: three bytes, two samples, the first's 12 bits then the
+			   second's; each to a 16-bit word, shifts and masks alone) */
+			short *o = (short *)p;
+			const unsigned char *b = d;
+			long i;
+			for (i = 0; i < (p12 == 1 ? k : k * 2); i += 2, b += 3) {
+				short a = (short)(b[0] << 8 | (b[1] & 0xf0));
+				short c = (short)((b[1] & 0x0f) << 12 | b[2] << 4);
+				if (p12 == 1) {
+					o[2 * i] = o[2 * i + 1] = a;	/* (mono: each to both sides) */
+					o[2 * i + 2] = o[2 * i + 3] = c;
+				} else {
+					o[i] = a;
+					o[i + 1] = c;
+				}
+			}
 		} else
 			memcpy(p, d, (size_t)(k * bpf));
 		snd_scale(p, k * bpf, form, gain);
 		snd_wrote(k);
-		d += k * inb;
-		n -= k * inb;
-		took += k * inb;
+		d += k / uf * ub;
+		n -= k / uf * ub;
+		took += k / uf * ub;
 	}
 	return took;
 }

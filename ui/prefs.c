@@ -113,9 +113,9 @@ void prefs_read(void)
 	o.sysfsel = (short)num("SYSFSEL", 0, 1, 0);
 	o.sound = (short)num("SOUND", 0, 1, 1);
 	o.direct = (short)num("ROUTE", 0, 1, 0);
-	/* (SOUNDQUALITY in the list's order since 0.9, Compact first; 0.8's
+	/* (SOUNDQUALITY in the list's order since 0.9, 12-bit first; 0.8's
 	   QUALITY not read: its default, 8-bit mono, was saved with every INF,
-	   and a Falcon now starts on Compact. None: the machine's default) */
+	   and a Falcon now starts on 12-bit mono. None: the machine's default) */
 	o.quality = (short)num("SOUNDQUALITY", 0, VQ_N - 1, -1);
 	o.volume = (short)num("VOLUME", 0, SND_VOL_MAX, SND_VOL_MAX);
 	if (get("AUTO", v, 16) && strchr(v, ',')) {
@@ -199,10 +199,10 @@ static const char *note(const char *key)
 	if (!strcmp(key, "ROUTE"))
 		return "; Play through: 0 the Gateway, 1 Direct (an MP4's address decoded on this Atari)";
 	if (!strcmp(key, "SOUNDQUALITY"))
-		return "; The sound's quality: 0 Compact mono 12.5 kHz, 1 Compact mono 25 kHz, 2 Compact stereo 25 kHz,\r\n"
-		       "; 3 8-bit mono 12.5 kHz, 4 8-bit mono 25 kHz, 5 8-bit stereo 12.5 kHz, 6 8-bit stereo 25 kHz,\r\n"
-		       "; 7 16-bit stereo 12.5 kHz, 8 16-bit stereo 25 kHz, 9 16-bit stereo 49 kHz (Compact: 16-bit's range in a\r\n"
-		       "; byte a sample); none: Compact mono where 16-bit plays, else 8-bit mono";
+		return "; The sound's quality: 0 12-bit mono 12.5 kHz, 1 12-bit mono 25 kHz, 2 12-bit stereo 25 kHz,\r\n"
+		       "; 3 Compact mono 12.5 kHz, 4 8-bit mono 12.5 kHz, 5 8-bit mono 25 kHz, 6 8-bit stereo 12.5 kHz,\r\n"
+		       "; 7 8-bit stereo 25 kHz, 8 16-bit stereo 12.5 kHz, 9 16-bit stereo 25 kHz, 10 16-bit stereo 49 kHz\r\n"
+		       "; (12-bit and Compact: played as 16-bit); none: 12-bit mono where 16-bit plays, else 8-bit mono";
 	if (!strcmp(key, "LIBRARY"))
 		return "; The library (File > Library...): 0 none, 1 Jellyfin; its server, user and key below";
 	if (!strcmp(key, "LIBWINDOW"))
