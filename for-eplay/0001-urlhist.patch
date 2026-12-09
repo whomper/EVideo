@@ -1,0 +1,202 @@
+From ca274c5e9fde05f10cbe88074e717ad5474b25ae Mon Sep 17 00:00:00 2001
+From: AERA | Erez Yaary <yaary@me.com>
+Date: Wed, 9 Dec 2026 18:27:16 +0000
+Subject: [PATCH] Open URL's last stations through common's urlhist.c and
+ urlrows.c
+
+The list (prefs.c's urls[], settings_url_used) and its rows in Open URL
+(urldlg.c) moved to common/ (AERA-Atari patch "urlhist.c, urlrows.c",
+decided 9 Dec 2026), shared with EVideo's last videos. Nothing EPlay
+shows or keeps changes: urls[] is still the list's memory, URL1..URL10
+and URLTYPED in eplay.inf as before. settings_urls() is now
+settings_urlhist(), the list for the rows.
+
+Needs common/ synced with urlhist.c, urlhist.h, urlrows.c and urlrows.h
+(tools/sync-common.sh); the Makefile adds urlhist to CSRC, urlrows to CUI.
+
+Checked: make with no warnings (eplay, eplayst, eplayfb); Open URL with
+three stations in eplay.inf on Falcon-4 in Hatari, a shot before (1.74)
+and after: the same, pixel for pixel.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SZeNoDgEdiAAvsfsmMXqtX
+---
+ Makefile    |  4 ++--
+ ui/prefs.c  | 20 +++++---------------
+ ui/prefs.h  |  3 ++-
+ ui/urldlg.c | 37 +++++++++++++------------------------
+ 4 files changed, 22 insertions(+), 42 deletions(-)
+
+diff --git a/Makefile b/Makefile
+index 0cc8572..377f8b3 100644
+--- a/Makefile
++++ b/Makefile
+@@ -63,10 +63,10 @@ OWN     := main bar art sart draw about play cmp3 prefs libhost perfwin snd sndd
+            stream plat_tos
+ # (util, conn, net_tos, sting: phase 7's streams; ovl and tls_ovl: https on a
+ # Direct connection through TLS.OVL, beside the program with CACERT.PEM)
+-CSRC    := bidi charset pic png inflate jpegdc dirlist util futil conn ovl scrfmt http medialib
++CSRC    := bidi charset pic png inflate jpegdc dirlist util futil conn ovl scrfmt http medialib urlhist
+ CTP     := tjpgd
+ CATARI  := libc tos gem crash dspjpeg net_tos sting tls_ovl dirread
+-CUI     := mbar iconify fsel fontsel aboutbox aboutline alert dialog av cpucheck text offdraw click dd popup help filepick badge transport busy field clip settings dlgbuild tooltip libgem picpens loadwin
++CUI     := mbar iconify fsel fontsel aboutbox aboutline alert dialog av cpucheck text offdraw click dd popup help filepick badge transport busy field clip settings dlgbuild tooltip libgem picpens loadwin urlrows
+ ifeq ($(CPU),68000)
+ # the STE: no DSP, so its programs and their tables not carried (dspstub.c
+ # answers for them, as on a Falcon whose DSP is missing)
+diff --git a/ui/prefs.c b/ui/prefs.c
+index 3cf6ba8..2c01099 100644
+--- a/ui/prefs.c
++++ b/ui/prefs.c
+@@ -82,6 +82,7 @@ static const char *const mid_labels[NMIDI] = { "Synth", "MIDI port" };
+ static char gate[64];
+ static long gateport = 8580;	/* (the radio service's port: Erez, 8 Nov 2026) */
+ static char urls[URL_RECENT][URL_MAX];
++static URLHIST urlhist = { &urls[0][0], URL_RECENT, URL_MAX };	/* (common's urlhist: urls[] its entries) */
+ static char url_typed[URL_MAX];	/* Open URL's field as last typed (URLTYPED=) */
+ static char find[96];			/* Find station's last search (FIND=) */
+ static int urls_dirty, gate_dirty;
+@@ -1132,9 +1133,9 @@ long settings_gateport(void)
+ 	return gateport;
+ }
+ 
+-char (*settings_urls(void))[URL_MAX]
++const URLHIST *settings_urlhist(void)
+ {
+-	return urls;
++	return &urlhist;
+ }
+ 
+ /* Find station's last search: "genre,country,language,sort,words" */
+@@ -1168,19 +1169,8 @@ void settings_set_url_typed(const char *t)
+ /* url to the top of the last stations (once: moved up if it was there) */
+ void settings_url_used(const char *url)
+ {
+-	int i, at = URL_RECENT - 1;
+-	if (strlen(url) >= URL_MAX)
+-		return;
+-	for (i = 0; i < URL_RECENT; i++)
+-		if (!strcmp(urls[i], url)) {
+-			at = i;
+-			break;
+-		}
+-	if (at == 0 && !strcmp(urls[0], url))
+-		return;
+-	memmove(urls[1], urls[0], (size_t)at * URL_MAX);
+-	snprintf(urls[0], URL_MAX, "%s", url);
+-	urls_dirty = 1;
++	if (uh_used(&urlhist, url))
++		urls_dirty = 1;
+ }
+ 
+ /* the library's platform (0 none) and account: settings_lib_changed once
+diff --git a/ui/prefs.h b/ui/prefs.h
+index 7be71a2..1b650d1 100644
+--- a/ui/prefs.h
++++ b/ui/prefs.h
+@@ -94,6 +94,7 @@ void settings_set_mini(int on);
+ /* the Add files dialog's folder and its last folders (ADDDIR=, FOLDER1=
+    to FOLDER10= in the INF), saved by settings_flush once changed */
+ #include "filepick.h"
++#include "urlhist.h"
+ char *settings_add_dir(void);
+ char (*settings_recent(void))[FP_PATH];
+ void settings_recent_changed(void);
+@@ -107,7 +108,7 @@ int settings_gateway(void);
+ void settings_set_gateway(int on);
+ const char *settings_gate(void);
+ long settings_gateport(void);
+-char (*settings_urls(void))[URL_MAX];
++const URLHIST *settings_urlhist(void);	/* Open URL's last stations, the newest first */
+ void settings_url_used(const char *url);
+ const char *settings_url_typed(void);
+ void settings_set_url_typed(const char *t);
+diff --git a/ui/urldlg.c b/ui/urldlg.c
+index 0daa5e6..75d493a 100644
+--- a/ui/urldlg.c
++++ b/ui/urldlg.c
+@@ -4,7 +4,8 @@
+  * urldlg.c - File > Open URL... (urldlg.h; Erez, 8 Nov 2026): one field for
+  * a station's address (common's long field: it holds 255 characters and
+  * shows 50, the guidelines' 5.4), and the last ten stations opened, each a
+- * line to choose: chosen, it opens at once. Built in code, as Settings.
++ * line to choose: chosen, it opens at once (common's urlhist.c and
++ * urlrows.c, shared with EVideo). Built in code, as Settings.
+  */
+ #include <string.h>
+ #include <stdio.h>
+@@ -14,6 +15,7 @@
+ #include "prefs.h"
+ #include "stream.h"
+ #include "urldlg.h"
++#include "urlrows.h"
+ 
+ #define NOBJ 20
+ #define SHOW 50			/* the field's and the lines' width */
+@@ -49,10 +51,11 @@ int url_dialog(char *out, int omax)
+ 	static TEDINFO t;
+ 	static char text[URL_MAX], tmpl[SHOW + 1], valid[SHOW + 1], lines[URL_RECENT][SHOW + 1];
+ 	static LFIELD lf;
+-	char (*urls)[URL_MAX] = settings_urls();
++	static UH_ROWS rows;
++	const URLHIST *rec = settings_urlhist();
+ 	static TEDINFO t_band;
+-	short field, open, cancel, row[URL_RECENT], r, band;
+-	int i, nurl = 0, h;
++	short field, open, cancel, r, band;
++	int i, nurl, h;
+ 	memset(tree, 0, sizeof(tree));
+ 	nobj = 1;
+ 	tree[0].ob_next = -1;
+@@ -61,11 +64,9 @@ int url_dialog(char *out, int omax)
+ 	tree[0].ob_state = OUTLINED;
+ 	tree[0].ob_spec = 0x00021100L;
+ 	tree[0].ob_width = SHOW + 13;
+-	for (i = 0; i < URL_RECENT; i++)
+-		nurl += urls[i][0] != 0;
++	nurl = uh_count(rec);
+ 	h = 9 + (nurl ? nurl : 1);	/* (as tall as the stations it has) */
+ 	tree[0].ob_height = (short)h;
+-	nurl = 0;
+ 	/* the title band (D22): hidden in a dialog window, whose title names it */
+ 	memset(&t_band, 0, sizeof(t_band));
+ 	t_band.te_ptext = (char *)"Open URL";
+@@ -92,18 +93,7 @@ int url_dialog(char *out, int omax)
+ 	t.te_tmplen = SHOW + 1;
+ 	field = add(0, G_FBOXTEXT, EDITABLE, 0, (long)&t, 11, 2, SHOW, 1);
+ 	add(0, G_STRING, 0, 0, (long)lword, 2, 4, (short)strlen(lword), 1);
+-	for (i = 0; i < URL_RECENT; i++) {
+-		row[i] = -1;
+-		if (!urls[i][0])
+-			continue;
+-		snprintf(lines[i], sizeof(lines[i]), "%s", urls[i]);
+-		if (strlen(urls[i]) > SHOW)
+-			memcpy(lines[i] + SHOW - 3, "...", 3);	/* (cut: the whole address is kept) */
+-		row[i] = add(0, G_STRING, SELECTABLE | EXIT, 0, (long)lines[i], 4, (short)(5 + nurl), SHOW + 4, 1);
+-		nurl++;
+-	}
+-	if (!nurl)
+-		add(0, G_STRING, 0, DISABLED, (long)none, 4, 5, (short)strlen(none), 1);
++	uh_rows(&rows, rec, add, 4, 5, SHOW, &lines[0][0], none);
+ 	/* Cancel then Open, 10 wide (C1, D26) */
+ 	cancel = add(0, G_BUTTON, SELECTABLE | EXIT, 0, (long)"Cancel", (short)(SHOW + 13 - 23), (short)(h - 2), 10, 1);
+ 	open = add(0, G_BUTTON, SELECTABLE | EXIT | DEFAULT, 0, (long)"Open", (short)(SHOW + 13 - 12), (short)(h - 2), 10, 1);
+@@ -114,11 +104,10 @@ int url_dialog(char *out, int omax)
+ 	dlg_band(band);
+ 	r = dlg_modal(tree, field, cancel);
+ 	lf_forget(tree);
+-	for (i = 0; i < URL_RECENT; i++)
+-		if (row[i] >= 0 && r == row[i]) {
+-			snprintf(out, (size_t)omax, "%s", urls[i]);
+-			return 1;
+-		}
++	if ((i = uh_chosen(&rows, r)) >= 0) {
++		snprintf(out, (size_t)omax, "%s", uh_get(rec, i));
++		return 1;
++	}
+ 	if (r != open)
+ 		return 0;
+ 	{
+-- 
+2.43.0
+
