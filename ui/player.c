@@ -149,6 +149,8 @@ static int seeking;			/* a jump in memory: frames applied unseen up to seek_to *
 #define REFILL_HIGH 2000
 static int refill;
 static unsigned long refill_at, refill_clock, n_refill;
+static long refill_under;		/* the sound's underruns at a hold's start (2: its silence one of them) */
+static int refill_say;			/* the info line to change, in a turn of its own: 1 held, 2 on */
 static unsigned long seek_to;
 #define NO_MEMORY "There isn't enough memory to play the video."
 static long budget;			/* the memory's share for the video kept (vidcache) */
@@ -812,7 +814,8 @@ void player_pause(void)
 	if (state == PS_PLAYING) {
 		if (refill) {
 			/* (held for the network: a pause from here, the clock where it was) */
-			base += now - refill_at;
+			if (refill == 1)
+				base += now - refill_at;
 			refill = 0;
 		}
 		state = PS_PAUSED;
@@ -1784,7 +1787,7 @@ static void sound_go(unsigned long ms)
 /* the video's clock: the sound's place while it plays, else the 200 Hz one */
 static unsigned long clock_ms(unsigned long now)
 {
-	if (refill)
+	if (refill == 1)
 		return refill_clock;
 	return vs_playing() && !snd_tail ? vs_ms() : now - base;
 }
@@ -1793,28 +1796,33 @@ static unsigned long clock_ms(unsigned long now)
 static void refill_start(unsigned long now)
 {
 	refill_clock = clock_ms(now);
-	refill = 1;
+	/* with sound: no more written meanwhile, the DMA plays what is there
+	   and then the tick's silence, which the sound's clock doesn't count
+	   (common's snd_quiet): the clock stands by itself (2). Not vs_pause:
+	   snd_pause turns the ring round, 98 KB at 16-bit stereo, 100 ms of a
+	   stock Falcon's at each hold (9 Dec 2026). Without it the 200 Hz
+	   clock held where it was (1) */
+	refill = vs_playing() && !snd_tail ? 2 : 1;
+	refill_under = vs_underruns();
 	refill_at = now;
 	n_refill++;
-	vs_pause();
 	evlog("the network behind: the video held at %lu.%lu s until %d s of it is here", refill_clock / 1000,
 	      refill_clock % 1000 / 100, REFILL_HIGH / 1000);
-	status("The Gateway is fetching the video...");
+	refill_say = 1;		/* (the info line the next turn: the AES drawing it, 55 ms on an 8 MHz ST,
+				   a turn of its own as the second's; in this one it made Falcon-4's turns 170 ms) */
 }
 
 static void refill_end(unsigned long now)
 {
 	if (!refill)
 		return;
+	if (refill == 1)
+		base += now - refill_at;
+	else if (vs_on())
+		a_under += vs_underruns() - refill_under;	/* (Auto counts the hold once: n_refill) */
 	refill = 0;
-	base += now - refill_at;
-	if (!vs_resume()) {
-		if (!snd_tail)
-			base = now - vs_ms();
-		vs_close();
-	}
 	evlog("the video on after %lu ms", now - refill_at);
-	status_playing();
+	refill_say = 2;
 }
 
 /* the frames kept, as far as their time has come */
@@ -2512,6 +2520,13 @@ void player_step(void)
 		join();		/* (Auto's step: the new stream joined without a gap) */
 		return;
 	}
+	if (refill_say) {
+		/* (the hold for the network said on the info line, a turn of its own) */
+		if (state == PS_PLAYING)
+			refill_say == 1 ? status("The Gateway is fetching the video...") : status_playing();
+		refill_say = 0;
+		return;
+	}
 	if (state == PS_PLAYING && now - last_second >= 1000) {
 		last_second = now;
 		second();
@@ -2538,7 +2553,7 @@ void player_step(void)
 		c_var += tos_ms() - t;
 	}
 	vs_poll();
-	if (vs_on() && state == PS_PLAYING) {
+	if (vs_on() && state == PS_PLAYING && refill != 2) {
 		unsigned long t = tos_ms();
 		feed_sound();
 		c_busy += tos_ms() - t;
