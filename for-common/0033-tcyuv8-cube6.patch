@@ -1,0 +1,163 @@
+From fca9dd4c789e81a9fb10f96841d67fabd901f756 Mon Sep 17 00:00:00 2001
+From: AERA | Erez Yaary <yaary@me.com>
+Date: Thu, 10 Dec 2026 07:20:38 +0000
+Subject: [PATCH] tcyuv8: tc8_init6, a video in the screen's registers 16-231,
+ a cube of 6
+
+EVideo's 256 colours (decided 10 Dec 2026: a video in all its colours,
+from the Gateway and from a local file alike): the Gateway's picture
+holds the registers 16-254 while EVideo is on top, GEM's 0-15 and 255
+left as they are; Direct's decoded pictures now hold 16-231, a cube of
+6 levels a colour (216), in place of the 64 picture pens.
+
+tc8_init6 fills TC_YUV8's tables so that tc8_row's own sum, 255 - the
+three parts in a byte, gives 16 + red x 36 + green x 6 + blue: each part
+base - level x place, the bases 80 + 80 + 79. tc8_row and tc8_planes are
+unchanged, so is their speed. tc8_rgb6[216] the colours (register 16 +
+i), levels of 200.
+
+tests/tcyuv8: 13 checks (4 new: the table, every pen 16-231 within a
+level of BT.601, the 4x4 dither's mean within half a level, black 16 and
+white 231). In EVideo (Hatari, a 68060 Falcon at 256 colours, a local
+MP4): the picture in 216 colours, the registers read back as they were
+after the quit, 80 pictures shown of 250 as with the 64 pens.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SZeNoDgEdiAAvsfsmMXqtX
+---
+ tests/tcyuv8/test_tcyuv8.c | 58 ++++++++++++++++++++++++++++++++++++++
+ ui/tcyuv8.c                | 23 +++++++++++++++
+ ui/tcyuv8.h                | 13 ++++++++-
+ 3 files changed, 93 insertions(+), 1 deletion(-)
+
+diff --git a/tests/tcyuv8/test_tcyuv8.c b/tests/tcyuv8/test_tcyuv8.c
+index e983c20..53fad6e 100644
+--- a/tests/tcyuv8/test_tcyuv8.c
++++ b/tests/tcyuv8/test_tcyuv8.c
+@@ -136,6 +136,64 @@ int main(void)
+ 			ok = 0;
+ 	}
+ 	check(ok, "tc8_planes: 8 interleaved planes that read back as the pens");
++	/* the cube of 6 (tc8_init6): registers 16-231, within a level (51) of
++	   BT.601, a flat colour's dither within half a level, black 16 and
++	   white 231, the table's 216 colours each another */
++	{
++		int distinct = 1;
++		for (i = 0; i < 216 && distinct; i++)
++			for (j = 0; j < i; j++)
++				if (!memcmp(tc8_rgb6[i], tc8_rgb6[j], sizeof tc8_rgb6[i]))
++					distinct = 0;
++		check(distinct && !tc8_rgb6[0][0] && tc8_rgb6[215][2] == 1000 && tc8_rgb6[7][1] == 200,
++		      "the cube of 6: 216 colours each another, [0] black, [215] white, levels of 200");
++	}
++	tc8_init6(&t);
++	ok = 1;
++	srand(9);
++	for (line = 0; line < 64; line++) {
++		for (i = 0; i < 256; i++)
++			y[i] = (uint8_t) (16 + rand() % 220);
++		for (i = 0; i < 128; i++)
++			u[i] = (uint8_t) (16 + rand() % 225), v[i] = (uint8_t) (16 + rand() % 225);
++		tc8_row(&t, line, y, u, v, pens, 256);
++		for (i = 0; i < 256; i++) {
++			if (pens[i] < 16 || pens[i] > 231)
++				ok = 0;
++			for (c = 0; c < 3 && pens[i] >= 16 && pens[i] <= 231; c++) {
++				double got = tc8_rgb6[pens[i] - 16][c] * 255.0 / 1000, want = ref(c, y[i], u[i >> 1], v[i >> 1]);
++				if (got < want - 51.5 || got > want + 51.5)
++					ok = 0;
++			}
++		}
++	}
++	check(ok, "the cube of 6: every pen 16 to 231, each colour within a level of BT.601");
++	ok = 1;
++	for (j = 0; j < 60; j++) {
++		int yy = 16 + (j * 53) % 220, uu = 60 + (j * 31) % 130, vv = 60 + (j * 17) % 130;
++		double sum[3] = { 0, 0, 0 };
++		memset(y, yy, sizeof y);
++		memset(u, uu, sizeof u);
++		memset(v, vv, sizeof v);
++		for (line = 0; line < 4; line++) {
++			tc8_row(&t, line, y, u, v, pens, 4);
++			for (i = 0; i < 4; i++)
++				for (c = 0; c < 3; c++)
++					sum[c] += tc8_rgb6[pens[i] - 16][c] * 255.0 / 1000;
++		}
++		for (c = 0; c < 3; c++)
++			if (sum[c] / 16 < ref(c, yy, uu, vv) - 26 || sum[c] / 16 > ref(c, yy, uu, vv) + 26)
++				ok = 0;
++	}
++	check(ok, "the cube of 6: 60 flat colours, the 4x4 dither's mean within half a level");
++	memset(u, 128, sizeof u);
++	memset(v, 128, sizeof v);
++	memset(y, 16, sizeof y);
++	tc8_row(&t, 1, y, u, v, pens, 16);
++	ok = pens[0] == 16 && pens[15] == 16;
++	memset(y, 235, sizeof y);
++	tc8_row(&t, 2, y, u, v, pens, 16);
++	check(ok && pens[3] == 231 && pens[9] == 231, "the cube of 6: black register 16, white 231");
+ 	printf("tcyuv8: %d checks, %d failed\n", checks, fails);
+ 	return fails != 0;
+ }
+diff --git a/ui/tcyuv8.c b/ui/tcyuv8.c
+index 4aafee2..984010e 100644
+--- a/ui/tcyuv8.c
++++ b/ui/tcyuv8.c
+@@ -32,6 +32,29 @@ void tc8_init(TC_YUV8 *t)
+ 				t->lv[k][c][v] = (uint8_t) (((v * 3 + bayer[k] * 16 + 8) >> 8) * place[c]);
+ }
+ 
++/* the cube of 6: [i] register 16 + i, i = red x 36 + green x 6 + blue */
++#define L6(x) ((x) * 200)
++#define S6(i) { L6((i) / 36), L6((i) / 6 % 6), L6((i) % 6) }
++#define S6x6(i) S6(i), S6(i + 1), S6(i + 2), S6(i + 3), S6(i + 4), S6(i + 5)
++#define S6x36(i) S6x6(i), S6x6(i + 6), S6x6(i + 12), S6x6(i + 18), S6x6(i + 24), S6x6(i + 30)
++const short tc8_rgb6[216][3] = { S6x36(0), S6x36(36), S6x36(72), S6x36(108), S6x36(144), S6x36(180) };
++
++void tc8_init6(TC_YUV8 *t)
++{
++	/* (tc8_row's pen is 255 - the three parts, a byte: each part here
++	   base - level x place, a byte, the bases 80 + 80 + 79 = 239, so the
++	   pen is 16 + red x 36 + green x 6 + blue; the level (v x 5 + the
++	   dither's threshold) >> 8, 0 to 5, 255 staying 5) */
++	int k, c, v;
++	static const int place[3] = { 36, 6, 1 }, base[3] = { 80, 80, 79 };
++	memset(t, 0, sizeof *t);
++	tc_yuv_sums(&t->s);
++	for (k = 0; k < 16; k++)
++		for (c = 0; c < 3; c++)
++			for (v = 0; v < 256; v++)
++				t->lv[k][c][v] = (uint8_t) (base[c] - ((v * 5 + bayer[k] * 16 + 8) >> 8) * place[c]);
++}
++
+ void tc8_row(const TC_YUV8 *t, int line, const uint8_t *y, const uint8_t *u, const uint8_t *v, uint8_t *dst, long n)
+ {
+ 	const TC_YUV *s = &t->s;
+diff --git a/ui/tcyuv8.h b/ui/tcyuv8.h
+index 79e5279..cacc2a6 100644
+--- a/ui/tcyuv8.h
++++ b/ui/tcyuv8.h
+@@ -32,8 +32,19 @@ typedef struct {
+ 
+ void tc8_init(TC_YUV8 *t);
+ 
++/* the same, for a picture holding the screen's registers 16 to 231 (its
++   colours set by the hardware's index while the program is on top,
++   GEM's 0-15 and 255 left as they are: EVideo's 256 colours, decided 10
++   Dec 2026): a cube of 6 levels a colour, 216 colours, tc8_row's pen 16
++   + red's level x 36 + green's x 6 + blue's. tc8_row and tc8_planes
++   unchanged (its tables' parts wrap a byte to it) */
++void tc8_init6(TC_YUV8 *t);
++/* the cube of 6's colours, VDI's 0-1000: [i] is register 16 + i; its
++   levels 0, 200, 400, 600, 800, 1000; [0] black, [215] white */
++extern const short tc8_rgb6[216][3];
++
+ /* n pixels of a picture's row (line: its number from the top, the
+-   dither's row) made pens (192 to 255) at dst, a byte each; y, u and v as
++   dither's row) made pens (192 to 255; tc8_init6's 16 to 231) at dst, a byte each; y, u and v as
+    tc_yuv_row's */
+ void tc8_row(const TC_YUV8 *t, int line, const uint8_t *y, const uint8_t *u, const uint8_t *v, uint8_t *dst, long n);
+ 
+-- 
+2.43.0
+
