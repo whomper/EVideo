@@ -10,7 +10,8 @@
 #include "urlhist.h"
 
 /* Picture, as Settings names them (decided 6 Dec 2026) */
-enum { SIZE_AUTO, SIZE_160, SIZE_240, SIZE_320, SIZE_640 };
+/* (in their order here; the INF keeps 640x400 its 4 and 480x300 5, decided 10 Dec 2026: prefs.c's inf_size) */
+enum { SIZE_AUTO, SIZE_160, SIZE_240, SIZE_320, SIZE_480, SIZE_640 };
 enum { COL_SCREEN, COL_GREY, COL_BW };
 enum { FPS_AUTO, FPS_625, FPS_10, FPS_125, FPS_25 };
 

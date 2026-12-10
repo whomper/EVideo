@@ -32,8 +32,8 @@ static AF_IN base(int s, int f, long cpu, long var)
 	in.cpu = cpu;
 	in.var = var;
 	in.shown = in.due = 75;
-	for (i = 1; i <= 4; i++)
-		in.fits[i] = i < 4;	/* (640x400 not on a 640x480 desk with the window's borders) */
+	for (i = 1; i < AF_SIZES; i++)
+		in.fits[i] = i < 5;	/* (640x400 not on a 640x480 desk with the window's borders; 480x300 does) */
 	return in;
 }
 
@@ -82,7 +82,12 @@ int main(void)
 	in = base(1, 1, 9900, 9000);
 	check(is(&in, 1, 1), "too much at the least: stays at the least");
 	in = base(3, 4, 3000, 1000);
-	check(is(&in, 3, 4), "320x200 at 25, room left but nothing above it on this screen: stays");
+	check(is(&in, 4, 4), "320x200 at 25, room left: up to 480x300 (decided 10 Dec 2026), the step between");
+	in = base(4, 4, 3000, 1000);
+	check(is(&in, 4, 4), "480x300 at 25, room left but nothing above it on this screen: stays");
+	in = base(4, 3, 9000, 6000);
+	in.late = 20;
+	check(is(&in, 4, 2), "480x300 at 12.5, frames late: down to 10 a second, the smaller cut");
 	/* the owner's Falcon with its DFB1X: 320x200 at 25 played at 60 % (7 Dec 2026); a climb from
 	   160x96 at 12.5, its processor as measured scaled, ends there in four steps or fewer */
 	s = 1, f = 3;

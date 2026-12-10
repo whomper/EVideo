@@ -170,7 +170,7 @@ default button.
 
 **Picture:**
 
-- **Size:** the picture's size on the screen: Auto, 160 x 96, 240 x 144, 320 x 200, or 640 x 400
+- **Size:** the picture's size on the screen: Auto, 160 x 96, 240 x 144, 320 x 200, 480 x 300, or 640 x 400
   where the screen has the room. The picture keeps the video's shape inside it. Auto measures and
   climbs (as above). A larger picture
   needs more of the network and of the processor: if a size you choose can't keep up (the sound

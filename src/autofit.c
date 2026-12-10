@@ -5,7 +5,7 @@
  */
 #include "autofit.h"
 
-const short af_w[5] = { 0, 160, 240, 320, 640 }, af_h[5] = { 0, 96, 144, 200, 400 };
+const short af_w[AF_SIZES] = { 0, 160, 240, 320, 480, 640 }, af_h[AF_SIZES] = { 0, 96, 144, 200, 300, 400 };
 const char *const af_fps_words[5] = { "", "6.25", "10", "12.5", "25" };
 
 long af_cost(int s, int f)
@@ -17,7 +17,7 @@ long af_cost(int s, int f)
 /* s and f a step Auto may take: open in Settings, on the screen, under the ceiling */
 static int open_(const AF_IN *in, int s, int f)
 {
-	if (s < 1 || s > 4 || f < 1 || f > 4 || !in->fits[s])
+	if (s < 1 || s >= AF_SIZES || f < 1 || f > 4 || !in->fits[s])
 		return 0;
 	if ((in->fixed_size && s != in->fixed_size) || (in->fixed_fps && f != in->fixed_fps))
 		return 0;

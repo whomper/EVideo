@@ -1432,7 +1432,7 @@ static void auto_decide(unsigned long now)
 	in.fixed_size = prefs_size();
 	in.fixed_fps = prefs_fps();
 	in.ceiling = a_ceiling;
-	for (s = 0; s <= 4; s++)
+	for (s = 0; s < AF_SIZES; s++)
 		in.fits[s] = s && a_fits(s);
 	over = af_step(&in, &bs, &bf, &ceil);
 	a_ceiling = ceil;

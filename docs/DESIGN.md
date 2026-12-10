@@ -233,7 +233,7 @@ Decided 5 Dec 2026: the user sets the picture's size, colours, frame rate and so
 common's `settings.c` engine (guidelines 6.1); the page names, words and defaults are **open** (D1), with
 the mock-ups. Proposed:
 
-- **Picture:** Size (a pop-up: Auto, 160x96, 240x144, 320x200, 640x400 where the screen has it); Colours
+- **Picture:** Size (a pop-up: Auto, 160x96, 240x144, 320x200, 480x300 (decided 10 Dec 2026), 640x400 where the screen has it); Colours
   (The screen's / Grey / Black and white); Frame rate (Auto, 6.25, 10, 12.5, 25).
   "Auto" picks the largest size and rate that fit what the video measured as it played (below, Auto).
 - **Sound:** Sound (Off / On); Quality (a pop-up of what the machine plays: 8-bit mono 12.5 kHz up to 16-bit

@@ -100,6 +100,14 @@ static int num(const char *key, int lo, int hi, int def)
 	return n < lo || n > hi ? def : n;
 }
 
+/* SIZE= and AUTO='s size: 640x400 4 as before 480x300 came (decided 10 Dec
+   2026), 480x300 5; here in their order (SIZE_480 4, SIZE_640 5). Its own
+   inverse */
+static int inf_size(int s)
+{
+	return s == 4 ? 5 : s == 5 ? 4 : s;
+}
+
 void prefs_read(void)
 {
 	const char *dir = app_dir();
@@ -110,7 +118,7 @@ void prefs_read(void)
 	if (!inf)
 		return;
 	nf_on = num("NATFEATS", 0, 1, 0);	/* (the rigs' alone: guidelines 1.2) */
-	o.size = (short)num("SIZE", 0, 4, SIZE_AUTO);
+	o.size = (short)inf_size(num("SIZE", 0, 5, SIZE_AUTO));
 	o.colours = (short)num("COLOURS", 0, 2, COL_SCREEN);
 	o.fps = (short)num("FPS", 0, 4, FPS_AUTO);
 	o.own = (short)num("OWNCOLOURS", 0, 1, 1);
@@ -125,8 +133,8 @@ void prefs_read(void)
 	o.volume = (short)num("VOLUME", 0, SND_VOL_MAX, SND_VOL_MAX);
 	if (get("AUTO", v, 16) && strchr(v, ',')) {
 		int a = atoi(v), f = atoi(strchr(v, ',') + 1);
-		if (a >= 1 && a <= 4 && f >= 1 && f <= 4)
-			o.asize = (short)a, o.afps = (short)f;
+		if (a >= 1 && a <= 5 && f >= 1 && f <= 4)
+			o.asize = (short)inf_size(a), o.afps = (short)f;
 	}
 	lib_plat = (short)num("LIBRARY", 0, 1, 0);
 	get("LIBSERVER", lib_acct.server, sizeof(lib_acct.server));
@@ -191,7 +199,7 @@ static const char *note(const char *key)
 	if (!strcmp(key, "GATEPORT"))
 		return "; The Gateway's video service's port: 8780";
 	if (!strcmp(key, "SIZE"))
-		return "; The picture's size: 0 Auto, 1 160x96, 2 240x144, 3 320x200, 4 640x400";
+		return "; The picture's size: 0 Auto, 1 160x96, 2 240x144, 3 320x200, 5 480x300, 4 640x400";
 	if (!strcmp(key, "COLOURS"))
 		return "; Colours: 0 the screen's, 1 grey, 2 black and white";
 	if (!strcmp(key, "FPS"))
@@ -292,7 +300,7 @@ void prefs_flush(void)
 	put(&t, &n, "GATE", o.gate);
 	put(&t, &n, "GATEPORT", o.port);
 #define PUTN(k, x) do { snprintf(v, sizeof(v), "%d", (int)(x)); put(&t, &n, k, v); } while (0)
-	PUTN("SIZE", o.size);
+	PUTN("SIZE", inf_size(o.size));
 	PUTN("COLOURS", o.colours);
 	PUTN("FPS", o.fps);
 	PUTN("OWNCOLOURS", o.own);
@@ -304,7 +312,7 @@ void prefs_flush(void)
 		PUTN("SOUNDQUALITY", o.quality);
 	PUTN("VOLUME", o.volume);
 	if (o.asize) {
-		snprintf(v, sizeof(v), "%d,%d", o.asize, o.afps);
+		snprintf(v, sizeof(v), "%d,%d", inf_size(o.asize), o.afps);
 		put(&t, &n, "AUTO", v);
 	}
 	PUTN("LIBRARY", lib_plat);
@@ -487,7 +495,7 @@ void prefs_set_loadwindow_line(int on)
 
 /* ---- the dialog ---- */
 
-static const char *const size_l[] = { "Auto", "160 x 96", "240 x 144", "320 x 200", "640 x 400" };
+static const char *const size_l[] = { "Auto", "160 x 96", "240 x 144", "320 x 200", "480 x 300", "640 x 400" };
 static const char *const col_l[] = { "The screen's", "Grey", "Black and white" };
 static const char *const fps_l[] = { "Auto", "6.25", "10", "12.5", "25" };
 static const char *const route_l[] = { "Gateway", "Direct" };
@@ -498,9 +506,11 @@ static void page_picture(SETTINGS *s, short x, short y, void *user)
 	short p;
 	(void)y, (void)user;
 	set_text(s, x, set_y(s, 0), "Size:");
-	p = set_popup(s, (short)(x + 18), set_y(s, 0), 13, size_l, 5, &o.size);
-	if (scr_h < 400)
+	p = set_popup(s, (short)(x + 18), set_y(s, 0), 13, size_l, 6, &o.size);
+	if (scr_h < 400) {
+		set_popup_enable(s, p, SIZE_480, 0);
 		set_popup_enable(s, p, SIZE_640, 0);
+	}
 	set_text(s, x, set_y(s, 1), "Colours:");
 	set_popup(s, (short)(x + 18), set_y(s, 1), 17, col_l, 3, &o.colours);
 	set_text(s, x, set_y(s, 2), "Frames a second:");
