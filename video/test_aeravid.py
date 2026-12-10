@@ -112,13 +112,13 @@ def main():
             check(same, "%s %dx%d: %d frames as videnc.py's, byte for byte%s" % (
                 fmt, w, h, len(want), "" if same else " (first differing frame %s)" % first_bad))
     # aeravid's own palette, and the formats videnc.py lacks: what it sends decodes to its own reduction
-    for fmt in ("st2", "st4", "f6", "c8"):
+    for fmt in ("st2", "st4", "f6", "f8", "c8"):
         w, h = 160, 96
         clip = videnc.frames(src, 0, 2, 12.5, w, h)
         pk = run(fmt, clip, 0)
         check(pk[0][0] == "P", "%s: the palette first" % fmt)
         first, n = struct.unpack(">HH", pk[0][2][:4])
-        check(first == (192 if fmt in ("f6", "c8") else 0) and n == {"st2": 4, "st4": 16, "f6": 64, "c8": 64}[fmt],
+        check(first == {"f6": 192, "c8": 192, "f8": 16}.get(fmt, 0) and n == {"st2": 4, "st4": 16, "f6": 64, "f8": 239, "c8": 64}[fmt],
               "%s: the palette's pens %d, %d of them" % (fmt, first, n))
         pal = np.frombuffer(pk[0][2][4:], np.uint8).reshape(n, 3)
         bits = 4 if fmt in ("st2", "st4") else 6
@@ -134,6 +134,12 @@ def main():
         if fmt == "c8":
             v = np.frombuffer(scr, np.uint8).reshape(h, w)
             ok = v.min() >= 192
+        elif fmt == "f8":
+            # (registers 16-254 the picture's, 0-15 and 255 GEM's: never on the screen)
+            v = pixels(scr, fmt, w, h)
+            ok = v.min() >= 16 and v.max() <= 254
+            check(ok, "f8: only registers 16 to 254 on the screen (%d to %d), GEM's left alone" % (v.min(), v.max()))
+            v = v - 16
         else:
             v = pixels(scr, fmt, w, h)
             ok = v.max() < n

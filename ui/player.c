@@ -52,6 +52,7 @@
 #include "tcyuv.h"
 #include "tcyuv8.h"
 #include "resamp.h"
+#include "hwpal.h"
 
 #define Logbase() ((unsigned char *)trap14_w(3))
 #define RING_MIN (96L << 10)
@@ -178,7 +179,7 @@ static TC_YUV *tyuv;
 static TC_YUV8 *t8;			/* a 256-colour screen's: the family's picture pens (tcyuv8) */
 static uint8_t *d_row;			/* (f6: a row's pens before tc8_planes makes them planes) */
 static int d_bpp;			/* the picture kept off the screen: its bytes a pixel (8 bits: 1) */
-#define DV_SCREEN (tc_ok || PENS8)	/* a screen Direct plays on: true colour, or 256 colours */
+#define DV_SCREEN (tc_ok || PENS8 || fmt == AVS_F8)	/* a screen Direct plays on: true colour, or 256 colours */
 static VDEC_INFO dinfo;
 static int d_pic;			/* a picture in off, waiting for its time */
 static unsigned long d_pic_ms;
@@ -200,9 +201,15 @@ static void dv_step(void);
 static void dv_stop(void);
 
 static short pal_n, pal_first, pal_rgb[256][3];	/* the stream's palette (VDI's 0-1000) */
-#define PENS8 (fmt == AVS_F6 || fmt == AVS_C8)	/* the family's picture pens, 192-255 */
+/* the family's picture pens, 192-255: f6, c8, and Direct on any 256-colour screen */
+#define PENS8 (fmt == AVS_F6 || fmt == AVS_C8 || (fmt == AVS_F8 && direct))
+/* the whole palette the Gateway's picture's (f8, decided 10 Dec 2026: the video in all 256
+   colours, not the 64 picture pens): the hardware's registers while EVideo is on top */
+#define FULL8 (fmt == AVS_F8 && !direct)
 static int pal_held;
 static short saved16[16][3];
+static long saved256[256], set256[256];	/* (0x00RRGGBB: the registers as they were, the video's) */
+static short held256, held_first;			/* the registers saved (the palette may change before they go back) */
 
 /* ---- the screen ---- */
 
@@ -278,7 +285,10 @@ void player_init(void)
 	case 1: fmt = AVS_MONO; gbs = 2; shift = 1; break;
 	case 2: fmt = AVS_ST2; gbs = 4; shift = 2; break;
 	case 4: fmt = AVS_ST4; gbs = 8; shift = 3; break;
-	case 8: fmt = AVS_F6; gbs = 16; shift = 4; break;	/* (c8 below: a card's packed pixels) */
+	/* (8: the Falcon's or the TT's planes, f8 with the whole palette where its
+	   registers are the XBIOS's; else f6 in the picture pens. c8 below: a
+	   card's packed pixels) */
+	case 8: fmt = hwpal_kind() ? AVS_F8 : AVS_F6; gbs = 16; shift = 4; break;
 	case 16: fmt = AVS_TC16; gbs = 32; shift = 5; break;
 	default: fmt = 0; break;
 	}
@@ -458,8 +468,8 @@ static short dark_pen(void)
 {
 	int i, best = 0;
 	long bv = 1L << 30;
-	if (!pal_held || PENS8)
-		return 1;
+	if (!pal_held || PENS8 || FULL8)
+		return 1;	/* (f8: VDI pen 1 the register 255, the palette's black) */
 	for (i = 0; i < pal_n && i < 16; i++) {
 		long v = (long)pal_rgb[i][0] + pal_rgb[i][1] + pal_rgb[i][2];
 		if (v < bv)
@@ -503,8 +513,17 @@ void player_topped(int on)
 {
 	int i, was = pal_held;
 	if (on && pal_n && !pal_held) {
-		if (PENS8) {
-			pal_held = picpens_take(vdi_h, pal_n, (const short (*)[3])pal_rgb);
+		if (FULL8) {
+			for (i = 0; i < pal_n; i++)
+				set256[i] = (long)(pal_rgb[i][0] * 255L / 1000) << 16 | (long)(pal_rgb[i][1] * 255L / 1000) << 8 |
+					    pal_rgb[i][2] * 255L / 1000;
+			/* (from the palette's first: 16 from a Gateway that leaves
+			   0-15 and 255 to GEM, 0 from one before it) */
+			held256 = pal_n;
+			held_first = pal_first;
+			pal_held = hwpal_get(held_first, held256, saved256) && hwpal_set(held_first, held256, set256) ? 2 : 0;
+		} else if (PENS8) {
+			pal_held = picpens_take(vdi_h, pal_n, (const short (*)[3])pal_rgb) ? 3 : 0;
 		} else if ((fmt == AVS_ST4 || fmt == AVS_ST2) && prefs_own_colours()) {
 			for (i = 0; i < pal_n && i < 16; i++) {
 				vq_color(vdi_h, pen_of(i), saved16[i]);
@@ -513,7 +532,9 @@ void player_topped(int on)
 			pal_held = 1;
 		}
 	} else if (!on && pal_held) {
-		if (PENS8)
+		if (pal_held == 2)	/* (as it was taken: Direct may have started since) */
+			hwpal_set(held_first, held256, saved256);
+		else if (pal_held == 3)
 			picpens_give(vdi_h);
 		else
 			for (i = 0; i < pal_n && i < 16; i++)
@@ -597,6 +618,7 @@ static const char *fmt_name(void)
 	case AVS_ST2: return "st2";
 	case AVS_ST4: return "st4";
 	case AVS_F6: return "f6";
+	case AVS_F8: return "f8";
 	case AVS_C8: return "c8";
 	case AVS_TC16: return "tc16";
 	}
@@ -1212,7 +1234,9 @@ static void got_palette(const AVS_PKT *p)
 	else
 		memcpy(pal_pkt, p->body - 8, (size_t)pal_len);
 	pal_first = (short)first;
-	pal_n = (short)(count > 64 ? 64 : count);
+	if (FULL8 && first + count > 256)
+		count = 256 - first;
+	pal_n = (short)(count > (FULL8 ? 256 : 64) ? (FULL8 ? 256 : 64) : count);
 	for (i = 0; i < pal_n; i++) {
 		pal_rgb[i][0] = (short)((rgb[i * 3] * 1000L + 127) / 255);
 		pal_rgb[i][1] = (short)((rgb[i * 3 + 1] * 1000L + 127) / 255);
@@ -2669,6 +2693,12 @@ void player_load_watch(int on)
 	ld_at = 0;
 }
 
+/* the Gateway's pictures in f8, every register but GEM's 16 (strip.c's pens) */
+int player_full8(void)
+{
+	return fmt == AVS_F8;
+}
+
 static int colours(void)
 {
 	switch (fmt) {
@@ -2676,6 +2706,7 @@ static int colours(void)
 	case AVS_ST2: return 4;
 	case AVS_ST4: return 16;
 	case AVS_F6: return 64;
+	case AVS_F8: return direct ? 64 : 256;
 	case AVS_C8: return 64;
 	}
 	return 0;		/* (true colour) */

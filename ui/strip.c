@@ -40,6 +40,10 @@ short strip_min_width(void)
 	return (short)(40 * cw);
 }
 
+#ifndef TPC_SYS
+#define TPC_SYS 0	/* (common before its TPC_SYS: the strip's pens searched as before) */
+#endif
+
 void strip_init(void)
 {
 	/* the masks are blitted: ST RAM */
@@ -47,7 +51,8 @@ void strip_init(void)
 	if ((long)p <= 0)
 		p = pool_fallback;
 	tp_init(p, POOL_WORDS, 0);
-	tp_colours((planes <= 4 ? TPC_MONO : 0) | TPC_PIC);
+	/* (TPC_SYS: the Gateway's f8 holds every register but GEM's 16 while on top) */
+	tp_colours((planes <= 4 ? TPC_MONO : 0) | TPC_PIC | (player_full8() ? TPC_SYS : 0));
 }
 
 void strip_exit(void)

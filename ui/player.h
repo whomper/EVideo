@@ -57,6 +57,7 @@ typedef struct {
 	int file, whole;		/* from a file; all of it come */
 } PLOAD;
 void player_load(PLOAD *l);
+int player_full8(void);		/* f8: the registers past GEM's 16 pens the picture's while on top */
 void player_load_watch(int on);
 
 /* main.c */

@@ -41,7 +41,7 @@ LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/ata
            -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments
 
 OWN     := main draw prefs urldlg strip player about evlog vfile perfwin vsound vlib direct
-OWNA    := plat_tos
+OWNA    := plat_tos hwpal
 OWNS    := avs vidcache autofit
 CSRC    := util futil conn charset bidi dirlist medialib libjf json http scrfmt inflate pic png jpegdc ovl resamp g711 urlhist
 CATARI  := libc tos gem crash net_tos sting vidcopy_cf bigbuf snd feed term sndvol tls_ovl dirread
