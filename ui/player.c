@@ -2647,6 +2647,14 @@ void player_step(void)
 			refill_start(tos_ms());
 		else if (refill && ready >= REFILL_HIGH)
 			refill_end(tos_ms());
+		else if (refill && wr >= cap) {
+			/* (the memory full before REFILL_HIGH came: as much as can be
+			   here is. A 4 MB Falcon under NVDI keeps 387 KB, less than 2 s
+			   of 480x300 in 256 colours, and the hold waited for ever, 10
+			   Dec 2026) */
+			evlog("the memory full with %ld ms of it here: on", ready);
+			refill_end(tos_ms());
+		}
 	}
 	if (state == PS_WAITING || state == PS_PLAYING)
 		busy |= packets(busy);
