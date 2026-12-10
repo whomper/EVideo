@@ -322,6 +322,10 @@ FireBee's, V4SA's) are unmeasured; their rate decides what the Gateway route giv
   `aeravid` and by vidbench's videnc.py, the screen's sum compared as vidbench does; every bad count and
   length refused; ASan; a fuzz target and its `found/` replayed. videogate's tests with a stand-in yt-dlp
   and real ffmpeg (as test_radiogate.py), the HTTP errors, aeragate's rules.
+- A real Falcon (TOS 4.04, NVDI, an accelerated 68030): each release before and after it is out, and in
+  daily use there. The emulated machines add the ones nobody here owns (guidelines 1.6).
+- The corpus (docs/CORPUS.md): real films as the Gateway and Direct serve them, beside the test card
+  (guidelines 1.7).
 - Hatari rigs (`common/tools/machines.py`): the player against a stand-in videogate on `ST:mono`,
   `ST-1:mono`, `STE`, `Falcon-4:16`, `Falcon-4:256` (f6, NVDI), `Falcon:65536`, `TT:ttmed`, the FireBee
   stand-in; the window obscured and uncovered mid-play (the redraw path); the sound's lock held by a stand-in

@@ -77,10 +77,12 @@ Hatari and ARAnyM rigs · `docs/` the design, the guide and pictures.
 
 ## Tests
 
-`make test` runs the stream's reader under AddressSanitizer, the encoder against AERA-Atari's
-reference byte for byte, and the video service with a stand-in yt-dlp. The Hatari rigs play a test
-card through the real service (`tests/hatari/play.py`) and an MP4 Direct (`direct.py`), and time
-each action on the stock ST and Falcon (`speed.py`).
+EVideo is tested on a real Falcon and in daily use there, and on the family's emulated machines (the
+ST, STE, TT, a stock Falcon, a 68060 Falcon and the FireBee, in Hatari and ARAnyM). `make test` runs
+the stream's reader under AddressSanitizer, the encoder against AERA-Atari's reference byte for byte,
+and the video service with a stand-in yt-dlp. The rigs play a test card and real films (the corpus,
+[docs/CORPUS.md](docs/CORPUS.md)) through the real service (`tests/hatari/play.py`) and an MP4 Direct
+(`direct.py`), and time each action on the stock ST and Falcon (`speed.py`).
 
 ## Licence
 
