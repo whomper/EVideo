@@ -1,0 +1,72 @@
+From 460c60659745ddee57c6ced0d4e0f7541dc7cbe1 Mon Sep 17 00:00:00 2001
+From: AERA | Erez Yaary <yaary@me.com>
+Date: Thu, 10 Dec 2026 06:03:32 +0000
+Subject: [PATCH] transport.c: TPC_SYS, the strip's pens among GEM's 16 alone
+
+EVideo's Gateway picture on 256 colours is now f8, 239 colours in the
+registers 16-254 while its window is on top (decided 10 Dec 2026), and
+the strip searched pens 0-191 (TPC_PIC): its bar and track took the
+video's colours. tp_colours(TPC_SYS) searches pens 0-15 alone (the
+registers 0-14 and 255, which EVideo leaves to GEM), the standard
+palette's fixed pens passed over (they are past 15). Other callers
+unchanged.
+
+Checked in EVideo (Hatari, Falcon-4:256, a full-motion clip): the strip
+black with its cyan accent and white text, the desktop as it was; the
+speed rig on Falcon-4:256 as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SZeNoDgEdiAAvsfsmMXqtX
+---
+ ui/transport.c | 6 ++++--
+ ui/transport.h | 5 +++++
+ 2 files changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/ui/transport.c b/ui/transport.c
+index 72b933d..539d1a3 100644
+--- a/ui/transport.c
++++ b/ui/transport.c
+@@ -49,7 +49,7 @@ static const short theme[TP_PENS][3] = {
+ };
+ 
+ static short (*bar_pal)[3];	/* the screen's 256 pens, while they are searched */
+-static short n_pens = 256;	/* the pens searched: 192 with TPC_PIC */
++static short n_pens = 256;	/* the pens searched: 192 with TPC_PIC, 16 with TPC_SYS */
+ 
+ /* the nearest of the screen's 256 pens to a theme colour (pen_nearest's
+    weights), not one of the pens in not[0..nn-1] while another is near.
+@@ -132,12 +132,14 @@ void tp_colours(int flags)
+ {
+ 	int i;
+ 	tp_mono = planes < 2 || (flags & TPC_MONO);
+-	n_pens = flags & TPC_PIC ? 192 : 256;
++	n_pens = flags & TPC_SYS ? 16 : flags & TPC_PIC ? 192 : 256;
+ 	themed = planes > 8 && !tp_mono;
+ 	if (planes == 8 && !tp_mono) {
+ 		short not[3];
+ 		for (i = 0; i < NSTD && !std_holds(i); i++)
+ 			;
++		if (flags & TPC_SYS)
++			i = NSTD;	/* (the standard palette's pens are past 15: searched) */
+ 		if (i < NSTD) {
+ std:
+ 			p_bar = std_pal[i].pen[0];
+diff --git a/ui/transport.h b/ui/transport.h
+index bedb7b2..50df293 100644
+--- a/ui/transport.h
++++ b/ui/transport.h
+@@ -59,6 +59,11 @@ extern int tp_mono;		/* black and white: a mono screen, or TPC_MONO */
+    which a picture of the program's own takes while its window is on top
+    (EVideo's video): the nearest of pens 0-191 */
+ #define TPC_PIC 2
++/* TPC_SYS: on 256 colours GEM's 16 pens alone, 0-15 (which are the
++   registers 0-14 and 255): a picture of the program's own holds every
++   other register while its window is on top (EVideo's f8, its 239 colours
++   in registers 16-254) */
++#define TPC_SYS 4
+ void tp_colours(int flags);
+ void tp_colours_back(void);
+ 
+-- 
+2.43.0
+
