@@ -34,6 +34,12 @@
 #include "vfile.h"
 #include "perfwin.h"
 #include "vlib.h"
+#if __has_include("backrun.h")
+#include "backrun.h"		/* (common's --back= round trip, guidelines 4.6) */
+#else
+static int back_arg(const char *w) { return w && w[0] == '-' && w[1] == '-'; }
+static int back_quit(void) { return 0; }
+#endif
 
 short vdi_h, cw, ch, scr_w, scr_h, desk_x, desk_y, desk_w, desk_h, planes;
 short gl_wchar, gl_hchar, ap_id;
@@ -457,7 +463,12 @@ static void top_check(void)
 static void open_handed(const char *s)
 {
 	char a[URL_MAX];
-	if (!av_arg(s, a, sizeof(a)) || !a[0]) {
+	/* (the words in order: --back=PATH kept for the way back, EWeb's Play
+	   in EVideo, and any other option passed over; the first video played) */
+	a[0] = 0;
+	while ((s = av_arg(s, a, sizeof(a))) != 0 && back_arg(a))
+		a[0] = 0;
+	if (!s || !a[0]) {
 		if (wh > 0)
 			wind_set(wh, WF_TOP, wh, 0, 0, 0);
 		return;
@@ -677,6 +688,8 @@ int app_main(void)
 	mbar_free(&mb);
 	v_clsvwk(vdi_h);
 	nf_debug("EVIDEO done\n");
+	if (back_quit())
+		nf_debug("EVIDEO back\n");	/* (the program that started EVideo, again with --resume) */
 	appl_exit();
 	return 0;
 }
