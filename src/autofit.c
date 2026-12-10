@@ -27,8 +27,9 @@ static int open_(const AF_IN *in, int s, int f)
 int af_step(const AF_IN *in, int *size, int *fps, long *ceiling)
 {
 	long c0 = af_cost(in->size, in->fps), fix = in->cpu - in->var;
-	int over = in->late * 10 > in->shown || (in->due && in->shown * 10 < in->due * 9) || in->underruns > 0 ||
-		   in->cpu > 8500;
+	/* (too much: frames late or missing, the sound short; the processor
+	   busy alone isn't, decided 10 Dec 2026) */
+	int over = in->late * 10 > in->shown || (in->due && in->shown * 10 < in->due * 9) || in->underruns > 0;
 	int i, bs = in->size, bf = in->fps;
 	long bc = 0;
 	if (fix < 0)

@@ -426,8 +426,9 @@ the family's Settings dialog, changed; a throwaway copy, never released):
     call's cost, not the picture's), the frames shown against those due, those late, and the sound's
     underruns.
   - **A step** (src/autofit.c): up one size or one rate, the cheaper of the two that keeps the processor
-    at 70 % or under; down at once, the smaller cut, when it is too much (a tenth of the frames late or
-    not shown, the sound short even once, or over 85 %); never back up to a step that was too much in
+    at 95 % or under (the processor used to the full, decided 10 Dec 2026; 70 before); down at once, the
+    smaller cut, when it is too much (a tenth of the frames late or not shown, or the sound short even
+    once; the processor busy alone is not, decided 10 Dec 2026); never back up to a step that was too much in
     this video. With neither up nor down, it stays: the best for this video.
   - **The join:** the new size and rate are asked of the Gateway from the next frame's time on, while
     what is in memory plays on; the new stream's head and palette wait in memory and take over where

@@ -57,8 +57,12 @@ int main(void)
 	check(is(&in, 1, 4), "160x96 at 12.5, 9 %: up to the cheaper step, 25 a second");
 	in = base(2, 3, 4500, 2000);
 	check(is(&in, 3, 3), "240x144 at 12.5, 45 % (20 the picture's): up to 320x200 at 12.5 (62 %)");
+	in = base(3, 3, 7000, 3500);
+	check(is(&in, 3, 3), "320x200 at 12.5, 70 % (35 the picture's): 25 would be 105 %, 640x400 not on the screen: stays");
 	in = base(3, 3, 6000, 3000);
-	check(is(&in, 3, 3), "320x200 at 12.5, 60 % (30 the picture's): 25 would be 90 %, 640x400 not on the screen: stays");
+	check(is(&in, 3, 4), "320x200 at 12.5, 60 % (30 the picture's): up to 25 at 90 %, the processor used to the full");
+	in = base(3, 4, 9200, 6000);
+	check(is(&in, 3, 4) && !af_step(&in, &s, &f, &c), "92 % busy, the frames in time and the sound whole: not too much, stays");
 	in = base(2, 4, 5000, 2000);
 	in.underruns = 2;
 	over = af_step(&in, &s, &f, &c);

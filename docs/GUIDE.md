@@ -47,7 +47,7 @@ an ST. STinG looks at the network card that often, and a video needs every byte 
   in the library's rows.
 - **The picture's size and smoothness:** Settings choose them, or leave them to EVideo ("Auto"). Auto
   measures the video as it plays and climbs a step at a time, a larger picture or more frames a second,
-  while the processor stays at about 70 % or under, every frame comes on time and the sound stays
+  while the processor has room (it is used to the full), every frame comes on time and the sound stays
   whole; it steps back at once when it is too much. Each step joins without a pause: the video plays on
   from what has come while the next comes. The window's info line shows the size and rate playing.
   The next video starts at the step Auto reached.

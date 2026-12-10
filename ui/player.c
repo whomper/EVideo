@@ -1373,7 +1373,8 @@ static void show(const AVS_PKT *p)
    Gateway sends its first seconds as fast as the link takes them), is
    kept in the INF (AUTO=), and the video changes to it once, from where
    it is: a later video starts there. Too much (a tenth of the frames
-   late, or over 85 %): the largest smaller one that fits. */
+   late or not shown, or the sound short; not the processor busy alone,
+   decided 10 Dec 2026): the largest smaller one that fits. */
 
 static const short fps_x100[5] = { 0, 625, 1000, 1250, 2500 };
 

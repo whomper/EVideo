@@ -5,11 +5,13 @@
  * Dec 2026, docs/DESIGN.md 5): from what the size and rate playing now
  * were measured to take, one step. Up: one size larger or one rate higher,
  * the cheaper of the two that fits; it fits with the processor at AF_CPU %
- * or under, its part that grows with the picture (the frames drawn, the
+ * or under (95: the processor used to the full, decided 10 Dec 2026; 70
+ * before), its part that grows with the picture (the frames drawn, the
  * stream taken into memory) scaled by the pixels times the frames, the rest
  * (the network's calls, the sound fed, the strip) as it is. Down, at once,
- * when this is too much (a tenth of the frames late or not shown, the sound
- * short even once, or the processor over 85 %): one size smaller or one
+ * when this is too much (a tenth of the frames late or not shown, or the
+ * sound short even once; the processor busy alone is not, decided 10 Dec
+ * 2026: it was over 85 % before): one size smaller or one
  * rate lower, the smaller cut. Never back up to a step that was too much
  * in this video (the ceiling). Plain C, no TOS: player.c measures and
  * changes the stream without a gap, tests/host/test_autofit.c checks.
@@ -17,7 +19,7 @@
 #ifndef AUTOFIT_H
 #define AUTOFIT_H
 
-#define AF_CPU 70			/* % (decided 7 Dec 2026) */
+#define AF_CPU 95			/* % (decided 10 Dec 2026: the processor used to the full) */
 
 typedef struct {
 	int size, fps;			/* playing at: SIZE's and FPS's numbers, 1 to 4 */
