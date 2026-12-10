@@ -134,6 +134,9 @@ def log():
 try:
     r.start("C:\\evideo.prg", ready="EVIDEO ready", boot=180)
     print(r.describe())
+    pal = a.machine.endswith(":256")
+    if pal:
+        desk0 = r.shot("desk-before")
     if a.file:
         r.key("ctrl+o")
         check(wait_for("EVIDEO open dialog", 30), "File > Open...'s dialog")
@@ -167,6 +170,25 @@ try:
         check(n >= a.secs * 2, "%d pictures shown of %d (%d passed over late)" % (n, a.secs * a.fps, late))
     if not a.no_sound:
         check("sound" in l and " Hz" in l, "the sound opened")
+    if pal:
+        # 256 colours (decided 10 Dec 2026): the picture's registers 16-231 set while EVideo is on
+        # top, read back as they were once it isn't (EVideo reads them), the desktop's colours
+        # (GEM's pens 0-15) the same before and after
+        check(any("colours held" in x for x in lines()), "256 colours: the picture's registers set (held)")
+        r.key("ctrl+q")
+        check(wait_for("EVIDEO registers as they were", 30) and
+              not any("registers not as they were" in x for x in lines()),
+              "256 colours: at the end the registers read back as they were before")
+        wait_for("EVIDEO done", 30)
+        time.sleep(2)
+        desk1 = r.shot("desk-after")
+        from PIL import Image
+        # (after the quit only colours the screen had before the video: none of the picture's
+        # left in a register; what the window covered then, the desktop's icons, may show now)
+        c0 = set(c for _, c in Image.open(desk0).convert("RGB").getcolors(1 << 16))
+        c1 = set(c for _, c in Image.open(desk1).convert("RGB").getcolors(1 << 16))
+        check(c1 <= c0, "256 colours: after the quit the screen's colours all as before (%d of them; new: %s)" %
+              (len(c1), sorted(c1 - c0)[:4] or "none"))
     if a.https:
         m = re.search(r"TLS\.OVL \S+ loaded from (\S+?),", l)
         want = "tlsfb.ovl" if a.machine.startswith("FireBee") else \

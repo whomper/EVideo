@@ -201,11 +201,12 @@ static void dv_step(void);
 static void dv_stop(void);
 
 static short pal_n, pal_first, pal_rgb[256][3];	/* the stream's palette (VDI's 0-1000) */
-/* the family's picture pens, 192-255: f6, c8, and Direct on any 256-colour screen */
-#define PENS8 (fmt == AVS_F6 || fmt == AVS_C8 || (fmt == AVS_F8 && direct))
-/* the whole palette the Gateway's picture's (f8, decided 10 Dec 2026: the video in all 256
-   colours, not the 64 picture pens): the hardware's registers while EVideo is on top */
-#define FULL8 (fmt == AVS_F8 && !direct)
+/* the family's picture pens, 192-255: f6 and c8, the Gateway's and Direct's */
+#define PENS8 (fmt == AVS_F6 || fmt == AVS_C8)
+/* the registers 16-254 the picture's, the Gateway's (its 239 colours) and Direct's (a cube
+   of 216 in 16-231), the hardware's while EVideo is on top (f8, decided 10 Dec 2026: the
+   video in all its colours, from the Gateway and from a file alike) */
+#define FULL8 (fmt == AVS_F8)
 static int pal_held;
 static short saved16[16][3];
 static long saved256[256], set256[256];	/* (0x00RRGGBB: the registers as they were, the video's) */
@@ -532,8 +533,15 @@ void player_topped(int on)
 			pal_held = 1;
 		}
 	} else if (!on && pal_held) {
-		if (pal_held == 2)	/* (as it was taken: Direct may have started since) */
+		if (pal_held == 2) {	/* (as it was taken: Direct may have started since) */
 			hwpal_set(held_first, held256, saved256);
+			if (nf_on) {
+				/* (the rigs': the registers read back, as they were before) */
+				hwpal_get(held_first, held256, set256);
+				nf_debug(memcmp(set256, saved256, (size_t)held256 * sizeof(long)) ?
+					 "EVIDEO registers not as they were\n" : "EVIDEO registers as they were\n");
+			}
+		}
 		else if (pal_held == 3)
 			picpens_give(vdi_h);
 		else
@@ -2255,7 +2263,12 @@ static int dv_start(const char *src, unsigned long from)
 		if (!t8)
 			t8 = malloc(sizeof(*t8));
 		if (t8)
-			tc8_init(t8);
+		{
+			if (fmt == AVS_F8)
+				tc8_init6(t8);	/* (the cube of 216 in registers 16-231) */
+			else
+				tc8_init(t8);
+		}
 		d_bpp = 1;
 	}
 	if (tc_ok ? !tyuv : !t8) {
@@ -2288,7 +2301,7 @@ static int dv_start(const char *src, unsigned long from)
 	evlog("Direct: %d x %d, %ld.%02ld frames a second, %ld s; sound %s %ld Hz, %d channels, at %ld Hz; vdec %s, "
 	      "the screen %s", dinfo.w, dinfo.h, dinfo.fps_x100 / 100, dinfo.fps_x100 % 100, dinfo.length_ms / 1000,
 	      dinfo.sound ? "" : "none", dinfo.rate, dinfo.channels, d_rate, dv_version(), tc_ok ? tc_name(&tcf) : fmt == AVS_C8 ? "256 colours, a byte a pixel (c8)" :
-	      "256 colours, the Falcon's planes (f6)");
+	      fmt == AVS_F8 ? "256 colours, the Falcon's planes, 216 of them the picture's (f8)" : "256 colours, the Falcon's planes (f6)");
 	/* the head as the Gateway's would say it: the window's size, title, length */
 	memset(&head, 0, sizeof(head));
 	head.w = (dinfo.w + 15) & ~15;	/* (16s: the VDI's copy; the rest black) */
@@ -2328,14 +2341,28 @@ static int dv_start(const char *src, unsigned long from)
 			alert(1, "[3][EVideo: not enough memory|for the video.][ OK ]");
 			return 0;
 		}
-		memset(d_row, 255, (size_t)head.w);
-		if (!same)
+		memset(d_row, fmt == AVS_F8 ? 16 : 255, (size_t)head.w);	/* (black: the cube's) */
+		if (!same && fmt == AVS_F8) {
+			/* (black, register 16: plane 4 alone set, each group's fifth word) */
+			long g;
+			memset(off, 0, (size_t)need);
+			for (g = 0; g + 16 <= need; g += 16)
+				off[g + 8] = off[g + 9] = 0xff;
+		} else if (!same)
 			memset(off, fmt == AVS_C8 ? 255 : 0xff, (size_t)need);	/* (black: pen 255, every plane set) */
-		for (i = 0; i < 64; i++)
-			for (c = 0; c < 3; c++)
-				pal_rgb[i][c] = tc8_rgb[i][c];
-		pal_n = 64;
-		pal_first = 0;
+		if (fmt == AVS_F8) {
+			for (i = 0; i < 216; i++)
+				for (c = 0; c < 3; c++)
+					pal_rgb[i][c] = tc8_rgb6[i][c];
+			pal_n = 216;
+			pal_first = 16;
+		} else {
+			for (i = 0; i < 64; i++)
+				for (c = 0; c < 3; c++)
+					pal_rgb[i][c] = tc8_rgb[i][c];
+			pal_n = 64;
+			pal_first = 0;
+		}
 		if (pal_held)
 			player_topped(0);
 		if (ours_on_top())
@@ -2714,7 +2741,7 @@ static int colours(void)
 	case AVS_ST2: return 4;
 	case AVS_ST4: return 16;
 	case AVS_F6: return 64;
-	case AVS_F8: return direct ? 64 : 256;
+	case AVS_F8: return direct ? 216 : 239;
 	case AVS_C8: return 64;
 	}
 	return 0;		/* (true colour) */
