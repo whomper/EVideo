@@ -1,0 +1,228 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 AERA | Erez Yaary */
+/*
+ * FSBENCH.TTP: the frame-coding study's unpacking on the Atari (fsdump.py's
+ * files, C:\FS\*.FSB): each way's frames, held in memory, unpacked into a
+ * buffer in ST RAM laid out as the window's rows, one after the other as
+ * fast as it goes, on the 200 Hz clock. 68000 code, built -O2 as EVideo
+ * is; TD also through vid_frame (vidcopy.S, what EVideo uses today), for
+ * the C against the assembly. Lines to the emulator's console:
+ *   FSB NAME: frames N, ms T, average A ms a frame, worst W, bytes B, sum S
+ * the last "FSB done". The sum: the buffer's words added after the last
+ * frame (every way of one case must give the same).
+ */
+#include <stdio.h>
+#include <string.h>
+#include "tos.h"
+#include "util.h"
+#include "inflate.h"
+
+long nf_on = 1;
+
+const u8 *vid_frame(const u8 *src, u8 *row, long stride, long upr, long shift);
+
+static u16 be16(const u8 *p) { return (u16)(p[0] << 8 | p[1]); }
+static u32 be32(const u8 *p) { return (u32)be16(p) << 16 | be16(p + 2); }
+
+static char line[160];
+static int w, h, gb, upr, nfr, way;
+static long stride;
+static u8 *scr;
+
+static void say(const char *s)
+{
+	nf_debug(s);
+	nf_debug("\n");
+}
+
+/* a body of runs (TD, MK, TK, TM) onto the buffer */
+static void runs(const u8 *p, int bymask)
+{
+	short dy = (short)be16(p), dx = (short)be16(p + 2);
+	int n = be16(p + 4), planes = gb >> 1;
+	long move = (long)dy * stride + (long)dx * gb;
+	u16 x = 0;
+	u8 *row = scr;
+	p += 6;
+	while (n--) {
+		u16 skip = be16(p), c = be16(p + 2), kind = c >> 13, i;
+		u8 *d;
+		c &= 0x1fff;
+		p += 4;
+		x += skip;
+		while (x >= upr) {
+			x -= upr;
+			row += stride;
+		}
+		d = row + (long)x * gb;
+		x += c;
+		if (kind == 0 && !bymask) {
+			long nl = ((long)c * gb) >> 2;
+			u32 *s = (u32 *)p, *t = (u32 *)d;
+			while (nl--)
+				*t++ = *s++;
+			if (gb == 2 && (c & 1))
+				*(u16 *)t = *(u16 *)s;
+			p += (long)c * gb;
+		} else if (kind == 0) {
+			const u8 *m = p;
+			const u16 *s = (const u16 *)(p + ((c + 1) & ~1));
+			for (i = 0; i < c; i++, d += gb) {
+				u8 b = *m++;
+				u16 *t = (u16 *)d;
+				int k;
+				for (k = 0; b; k++, b <<= 1)
+					if (b & 0x80)
+						t[k] = *s++;
+				(void)planes;
+			}
+			p = (const u8 *)s;
+		} else if (kind == 1) {
+			const u32 *s = (const u32 *)p;
+			int nl = gb >> 2;
+			for (i = 0; i < c; i++) {
+				u32 *t = (u32 *)d;
+				int k;
+				if (gb == 2)
+					*(u16 *)t = *(const u16 *)s;
+				else
+					for (k = 0; k < nl; k++)
+						t[k] = s[k];
+				d += gb;
+			}
+			p += gb;
+		} else {
+			const u32 *s = (const u32 *)(kind == 2 ? d - 4 * stride : d + move);
+			u32 *t = (u32 *)d;
+			long nl = ((long)c * gb) >> 2;
+			while (nl--)
+				*t++ = *s++;
+			if (gb == 2 && (c & 1))
+				*(u16 *)t = *(const u16 *)s;
+		}
+	}
+}
+
+/* the LZ4 block's decoder (the format's sequences: literals, then a
+   match from up to 64 KB back) */
+static long unlz4(const u8 *s, long n, u8 *d)
+{
+	const u8 *e = s + n;
+	u8 *d0 = d;
+	while (s < e) {
+		u8 t = *s++;
+		long l = t >> 4, m;
+		const u8 *r;
+		if (l == 15) {
+			u8 b;
+			do
+				l += b = *s++;
+			while (b == 255);
+		}
+		while (l--)
+			*d++ = *s++;
+		if (s >= e)
+			break;
+		r = d - (s[0] | s[1] << 8);
+		s += 2;
+		m = t & 15;
+		if (m == 15) {
+			u8 b;
+			do
+				m += b = *s++;
+			while (b == 255);
+		}
+		m += 4;
+		while (m--)
+			*d++ = *r++;
+	}
+	return d - d0;
+}
+
+static u8 *raw;
+static SBUF sb;
+
+static void one(const u8 *b, long n, int asm_td)
+{
+	if (way == 4) {			/* DF */
+		sb_reset(&sb);
+		inflate_raw(b + 4, n - 4, &sb, 1L << 20);
+		runs((const u8 *)sb.s, 0);
+	} else if (way == 5) {		/* L4 */
+		unlz4(b + 4, n - 4, raw);
+		runs(raw, 0);
+	} else if (asm_td) {
+		/* vid_frame takes the runs as they come after the motion */
+		u8 *row = scr;
+		vid_frame(b + 4, row, stride, upr, gb == 2 ? 1 : gb == 8 ? 3 : gb == 16 ? 4 : gb == 32 ? 5 : 0);
+	} else
+		runs(b, way == 1 || way == 3);
+}
+
+static void bench(const char *name)
+{
+	long fh = Fopen(name, 0), len, i, y;
+	u8 *file, *p, hd[16];
+	u32 t0, tl, worst = 0, sum = 0, bytes = 0;
+	int pass, f;
+	if (fh < 0)
+		return;
+	len = Fseek(0L, (int)fh, 2);
+	Fseek(0L, (int)fh, 0);
+	file = Malloc(len);
+	if (!file) {
+		Fclose((int)fh);
+		sprintf(line, "FSB %s: not enough memory (%ld)", name, len);
+		say(line);
+		return;
+	}
+	Fread((int)fh, len, file);
+	Fclose((int)fh);
+	memcpy(hd, file, 16);
+	w = be16(hd + 4), h = be16(hd + 6), gb = be16(hd + 8), upr = be16(hd + 10), nfr = be16(hd + 12), way = be16(hd + 14);
+	stride = (long)upr * gb;
+	if (!scr) {
+		scr = Malloc(stride * h + 64);
+		raw = Malloc(stride * h * 2 + 4096);
+	}
+	for (pass = 0; pass < (way == 0 ? 2 : 1); pass++) {
+		memset(scr, 0, (size_t)(stride * h));
+		t0 = tl = tos_ms();
+		p = file + 16;
+		for (f = 0; f < nfr; f++) {
+			long n = (long)be32(p);
+			u32 t;
+			one(p + 4, n, pass);
+			bytes += (u32)n;
+			p += 4 + n;
+			t = tos_ms();
+			if (t - tl > worst)
+				worst = t - tl;
+			tl = t;
+		}
+		for (y = 0; y < h; y++)
+			for (i = 0; i < stride / 2; i++)
+				sum += ((u16 *)(scr + y * stride))[i];
+		sprintf(line, "FSB %s%s: frames %d, ms %lu, average %lu ms a frame, worst %lu, bytes %lu, sum %08lx",
+			name, pass ? " (vid_frame)" : "", nfr, (unsigned long)(tl - t0),
+			(unsigned long)((tl - t0) / (u32)nfr), (unsigned long)worst, (unsigned long)bytes, (unsigned long)sum);
+		say(line);
+		worst = bytes = sum = 0;
+	}
+	Mfree(file);
+}
+
+int main(int argc, char **argv)
+{
+	static const char *ways[] = { "TD", "MK", "TK", "TM", "DF", "L4" };
+	char name[32];
+	int i;
+	tos_ms();
+	sb_init(&sb);
+	for (i = 0; i < 6; i++) {
+		sprintf(name, "C:\\FS\\%s.FSB", ways[i]);
+		bench(name);
+	}
+	say("FSB done");
+	return 0;
+}
