@@ -93,6 +93,14 @@ def settings_key():
         raise RuntimeError("Settings didn't open")
 
 
+# The rows accepted over 0.9's figures, the owner's decisions (a pair against the last release
+# names these as known, not as a change of its own)
+ACCEPTED = [
+    ("ST", "Open URL opened", 180, "the last ten videos' list, decided 9 Dec 2026"),
+    ("Falcon-4", "Open URL opened", 70, "the same list, a taller dialog drawn by TOS (55 in 0.9), "
+     "decided 10 Dec 2026"),
+]
+
 rc = 1
 try:
     r.start("C:\\evideo.prg", ready="EVIDEO ready", boot=300 if a.nvdi else 180)
@@ -152,6 +160,9 @@ try:
     if any("EVIDEO status: The end." in l for l in lines()):
         raise RuntimeError("the video ended before the last row: its rows timed a still window")
     rc = r.report()
+    for mach, what, ms, why in ACCEPTED:
+        if a.machine.startswith(mach.split("-")[0]) and (mach != "ST" or r.st):
+            print("  accepted: %s up to %d ms (%s)" % (what, ms, why))
 except speed.KeyboardLost as e:
     # (Hatari's, not EVideo's: common's speed.py, 8 Dec 2026) the machine, the Gateway and the site
     # stopped, and the rig run once more; a second one fails it
