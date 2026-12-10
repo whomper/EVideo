@@ -49,7 +49,8 @@ def cells(rgb, upr):
     return rgb.reshape(h, upr, 4, 4, 3).astype(np.float32).mean(3).reshape(h, upr, 12)
 
 
-def run(clip, fmt, mode, thresh=8.0):
+def run(clip, fmt, mode, thresh=8.0, bodies=None):
+    """bodies: a list each frame's vq body is put in (fsdump.py's VQ)"""
     n, h, w, _ = clip.shape
     upr, gb = w // 16, study.GB[fmt]
     pal, lut = study.palette(clip, fmt)
@@ -88,6 +89,7 @@ def run(clip, fmt, mode, thresh=8.0):
         body = 6 + 4 * heads
         new_bytes = gr[ys, xs]
         new_rgb = rgb.reshape(h, upr, 16, 3)[ys, xs]
+        tok = {}
         if vq and len(ys):
             feat = cells(rgb, upr)[ys, xs]
             # (the book as the frame began: the near one for each)
@@ -119,13 +121,30 @@ def run(clip, fmt, mode, thresh=8.0):
                         fresh_i.append(k)
                         body += 2 + gb
                         lits += 1
+                        tok[(ys[j], xs[j])] = (0x8000 | k, new_bytes[j].tobytes())
                         continue
                 body += 2
                 hits += 1
+                tok[(ys[j], xs[j])] = (int(k), b"")
                 new_bytes[j] = cb_bytes[k]
                 new_rgb[j] = cb_rgb[k]
         else:
             body += len(ys) * gb
+        if bodies is not None:
+            import struct
+            runs = [(y, a, b) for y in range(h) for a, b in study.runs_of(ch[y])]
+            out = bytearray(struct.pack(">hhH", 0, 0, len(runs)))
+            pos = 0
+            for y, a, b in runs:
+                out += struct.pack(">HH", y * upr + a - pos, (b - a) | 4 << 13)
+                pos = y * upr + b
+                for x in range(a, b):
+                    if vq:
+                        e, lit = tok[(y, x)]
+                        out += struct.pack(">H", e) + lit
+                    else:
+                        out += struct.pack(">H", 0x8000) + gr[y, x].tobytes()
+            bodies.append(bytes(out))
         shown[ys, xs] = new_bytes
         srgb = shown_rgb.reshape(h, upr, 16, 3)
         srgb[ys, xs] = new_rgb

@@ -27,7 +27,7 @@ static u32 be32(const u8 *p) { return (u32)be16(p) << 16 | be16(p + 2); }
 static char line[160];
 static int w, h, gb, upr, nfr, way;
 static long stride;
-static u8 *scr;
+static u8 *scr, *book;
 
 static void say(const char *s)
 {
@@ -91,6 +91,32 @@ static void runs(const u8 *p, int bymask)
 				d += gb;
 			}
 			p += gb;
+		} else if (kind == 4) {
+			/* (VQ) a u16 a group: the book's, or the group's bytes */
+			for (i = 0; i < c; i++, d += gb) {
+				u16 e = be16(p);
+				const u32 *s;
+				u32 *t = (u32 *)d;
+				int k, nl = gb >> 2;
+				p += 2;
+				if (e & 0x8000) {
+					u32 *b = (u32 *)(book + (long)(e & 0x7fff) * gb);
+					s = (const u32 *)p;
+					if (gb == 2)
+						*(u16 *)t = *(u16 *)b = *(const u16 *)s;
+					else
+						for (k = 0; k < nl; k++)
+							t[k] = b[k] = s[k];
+					p += gb;
+				} else {
+					s = (const u32 *)(book + (long)e * gb);
+					if (gb == 2)
+						*(u16 *)t = *(const u16 *)s;
+					else
+						for (k = 0; k < nl; k++)
+							t[k] = s[k];
+				}
+			}
 		} else {
 			const u32 *s = (const u32 *)(kind == 2 ? d - 4 * stride : d + move);
 			u32 *t = (u32 *)d;
@@ -184,6 +210,7 @@ static void bench(const char *name)
 	if (!scr) {
 		scr = Malloc(stride * h + 64);
 		raw = Malloc(stride * h * 2 + 4096);
+		book = Malloc(4096L * 32);
 	}
 	for (pass = 0; pass < (way == 0 ? 2 : 1); pass++) {
 		memset(scr, 0, (size_t)(stride * h));
@@ -214,12 +241,12 @@ static void bench(const char *name)
 
 int main(int argc, char **argv)
 {
-	static const char *ways[] = { "TD", "MK", "TK", "TM", "DF", "L4" };
+	static const char *ways[] = { "TD", "MK", "TK", "TM", "DF", "L4", "VQ" };
 	char name[32];
 	int i;
 	tos_ms();
 	sb_init(&sb);
-	for (i = 0; i < 6; i++) {
+	for (i = 0; i < 7; i++) {
 		sprintf(name, "C:\\FS\\%s.FSB", ways[i]);
 		bench(name);
 	}

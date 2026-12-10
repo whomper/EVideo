@@ -17,6 +17,10 @@ the last run's end, in row order), u16 count | kind << 13, then
   kind 1  one group, repeated count times
   kind 2  nothing: the groups 4 rows above
   kind 3  nothing: the old screen's at (dx groups, dy rows)
+  kind 4  (VQ) a u16 a group: under 0x8000 the book's group of that
+          number copied; 0x8000 | N the group's bytes follow, put on the
+          screen and in the book as number N (studyq.py's vq at 8, a book
+          of 4096)
 DF: u32 the TD body's length, then the TD body deflated (raw); L4: the
 same, LZ4's block.
 """
@@ -34,7 +38,7 @@ sys.path.insert(0, HERE)
 import study  # noqa: E402
 import videnc  # noqa: E402
 
-WAYS = {"TD": 0, "MK": 1, "TK": 2, "TM": 3, "DF": 4, "L4": 5}
+WAYS = {"TD": 0, "MK": 1, "TK": 2, "TM": 3, "DF": 4, "L4": 5, "VQ": 6}
 
 
 def segments(k, gb):
@@ -158,6 +162,8 @@ def main():
         else:
             sel = np.repeat(ch, 16, axis=1)
             shown_rgb[sel] = rgb[sel]
+    import studyq
+    studyq.run(clip, fmt, "vq", 8.0, bodies["VQ"])
     os.makedirs(a.outdir, exist_ok=True)
     for k, v in WAYS.items():
         with open(os.path.join(a.outdir, "%s.FSB" % k), "wb") as f:
