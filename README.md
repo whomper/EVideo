@@ -27,7 +27,7 @@ machines: the CT60/CT63, the V4SA and the FireBee, which also play MP4s all by t
   whole video can be saved to disk and watched again without the network.
 - **Any language's titles:** Hebrew reads right to left, accents arrive whole.
 
-![EVideo on a Falcon in 256 colours: a test card playing](docs/mockups/0.2-strip/playing-falcon256.png)
+![EVideo on a Falcon in 256 colours: Big Buck Bunny (CC BY 3.0, the Blender Foundation) through the Gateway at 480 x 300](docs/evideo.png)
 
 ## Getting started
 
