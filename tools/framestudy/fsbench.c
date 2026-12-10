@@ -21,7 +21,7 @@ long nf_on = 1;
 
 const u8 *vid_frame(const u8 *src, u8 *row, long stride, long upr, long shift);
 
-static u16 be16(const u8 *p) { return (u16)(p[0] << 8 | p[1]); }
+static u16 be16(const u8 *p) { return *(const u16 *)p; }	/* (the 68000's order; every field even) */
 static u32 be32(const u8 *p) { return (u32)be16(p) << 16 | be16(p + 2); }
 
 static char line[160];
@@ -177,7 +177,7 @@ static void one(const u8 *b, long n, int asm_td)
 	} else if (way == 5) {		/* L4 */
 		unlz4(b + 4, n - 4, raw);
 		runs(raw, 0);
-	} else if (asm_td) {
+	} else if (asm_td && gb != 12) {
 		/* vid_frame takes the runs as they come after the motion */
 		u8 *row = scr;
 		vid_frame(b + 4, row, stride, upr, gb == 2 ? 1 : gb == 8 ? 3 : gb == 16 ? 4 : gb == 32 ? 5 : 0);
@@ -212,7 +212,7 @@ static void bench(const char *name)
 		raw = Malloc(stride * h * 2 + 4096);
 		book = Malloc(4096L * 32);
 	}
-	for (pass = 0; pass < (way == 0 ? 2 : 1); pass++) {
+	for (pass = 0; pass < (way == 0 && gb != 12 ? 2 : 1); pass++) {
 		memset(scr, 0, (size_t)(stride * h));
 		t0 = tl = tos_ms();
 		p = file + 16;
