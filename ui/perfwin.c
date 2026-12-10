@@ -145,9 +145,10 @@ bars:
 	else {
 		int n;
 		if (l.colours)
-			n = snprintf(a, sizeof(a), "%d x %d, %d colours; ", l.w, l.h, l.colours);
+			/* (short, so the reads' gap fits: decided 10 Dec 2026) */
+			n = snprintf(a, sizeof(a), "%dx%d, %d Col; ", l.w, l.h, l.colours);
 		else
-			n = snprintf(a, sizeof(a), "%d x %d, true colour; ", l.w, l.h);
+			n = snprintf(a, sizeof(a), "%dx%d, true colour; ", l.w, l.h);
 		if (l.file)
 			snprintf(a + n, sizeof(a) - (size_t)n, "from a file");
 		else if (l.whole)
@@ -155,7 +156,7 @@ bars:
 		else if (l.read_gap > 0)
 			/* (the reads' gap beside the rate: STinG gives its window, 5840
 			   bytes, each read at most, so 60 ms apart is 95 KB/s at most) */
-			snprintf(a + n, sizeof(a) - (size_t)n, "%ld KB/s, most %ld; reads %ld ms apart", (l.rate + 512) / 1024,
+			snprintf(a + n, sizeof(a) - (size_t)n, "%ld KB/s, top %ld; reads %ld ms apart", (l.rate + 512) / 1024,
 				 (l.rate_most + 512) / 1024, l.read_gap);
 		else
 			snprintf(a + n, sizeof(a) - (size_t)n, "%ld KB/s", (l.rate + 512) / 1024);
