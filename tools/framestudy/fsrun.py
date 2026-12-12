@@ -49,13 +49,14 @@ finally:
 print("FSBENCH on %s: %s %s %s, %g s" % (desc, a.case, a.fmt, a.size, a.secs))
 sums = set()
 for l in lines:
-    m = re.match(r"FSB C:\\FS\\(\w+)\.FSB( \(vid_frame\))?: frames (\d+), ms (\d+), average (\d+) ms a frame, "
+    m = re.match(r"FSB C:\\FS\\(\w+)\.FSB( \((?:vid_frame|fast C)\))?: frames (\d+), ms (\d+), average (\d+) ms a frame, "
                  r"worst (\d+), bytes (\d+), sum (\w+)", l)
     if m:
         n = int(m.group(3))
         print("  %-2s%-12s %6.1f KB/s  %4s ms a frame (worst %s)" % (
             m.group(1), m.group(2) or "", (int(m.group(7)) + 8 * n) / n * 12.5 / 1024, m.group(5), m.group(6)))
-        sums.add(m.group(8))
+        if "fast" not in (m.group(2) or ""):
+            sums.add(m.group(8))
     elif l != "FSB done":
         print("  " + l)
 print("  the screens after: %s" % ("all the same" if len(sums) == 1 else "DIFFER: %s" % sorted(sums)))

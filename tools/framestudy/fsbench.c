@@ -165,6 +165,78 @@ static long unlz4(const u8 *s, long n, u8 *d)
 	return d - d0;
 }
 
+/* the fast ways: the group's bytes a constant (one function a format,
+   the copy unrolled, a dbra loop a run), as an assembly loop would be;
+   TD's against vid_frame to see how near the C comes, VQ's for its cost */
+#define G_COPY(gb, t, s) do { \
+	if ((gb) == 2) *(u16 *)(t) = *(const u16 *)(s); \
+	else { u32 *t_ = (u32 *)(t); const u32 *s_ = (const u32 *)(s); \
+		t_[0] = s_[0]; t_[1] = s_[1]; \
+		if ((gb) >= 12) t_[2] = s_[2]; \
+		if ((gb) >= 16) t_[3] = s_[3]; \
+		if ((gb) >= 32) { t_[4] = s_[4]; t_[5] = s_[5]; t_[6] = s_[6]; t_[7] = s_[7]; } } \
+} while (0)
+
+#define FAST(GB) \
+static void td_##GB(const u8 *p) \
+{ \
+	short n = *(const short *)(p + 4) - 1; \
+	u16 x = 0; \
+	u8 *row = scr; \
+	const u16 *q = (const u16 *)(p + 6); \
+	for (; n >= 0; n--) { \
+		short c; \
+		u8 *d; \
+		x += *q++; \
+		while (x >= upr) { x -= upr; row += stride; } \
+		c = (short)(*q++ & 0x1fff); \
+		d = row + (long)x * GB; \
+		x += c; \
+		for (c--; c >= 0; c--) { G_COPY(GB, d, q); d += GB; q += GB / 2; } \
+	} \
+} \
+static void vq_##GB(const u8 *p) \
+{ \
+	short n = *(const short *)(p + 4) - 1; \
+	u16 x = 0; \
+	u8 *row = scr; \
+	const u16 *q = (const u16 *)(p + 6); \
+	for (; n >= 0; n--) { \
+		short c; \
+		u8 *d; \
+		x += *q++; \
+		while (x >= upr) { x -= upr; row += stride; } \
+		c = (short)(*q++ & 0x1fff); \
+		d = row + (long)x * GB; \
+		x += c; \
+		for (c--; c >= 0; c--) { \
+			u16 e = *q++; \
+			if (e & 0x8000) { \
+				u8 *b = book + (long)(e & 0x7fff) * GB; \
+				G_COPY(GB, d, q); G_COPY(GB, b, q); q += GB / 2; \
+			} else \
+				G_COPY(GB, d, book + (long)e * GB); \
+			d += GB; \
+		} \
+	} \
+}
+FAST(2)
+FAST(8)
+FAST(12)
+FAST(16)
+FAST(32)
+
+static void fast(const u8 *p, int vq)
+{
+	switch (gb) {
+	case 2: vq ? vq_2(p) : td_2(p); break;
+	case 8: vq ? vq_8(p) : td_8(p); break;
+	case 12: vq ? vq_12(p) : td_12(p); break;
+	case 16: vq ? vq_16(p) : td_16(p); break;
+	case 32: vq ? vq_32(p) : td_32(p); break;
+	}
+}
+
 static u8 *raw;
 static SBUF sb;
 
@@ -177,6 +249,8 @@ static void one(const u8 *b, long n, int asm_td)
 	} else if (way == 5) {		/* L4 */
 		unlz4(b + 4, n - 4, raw);
 		runs(raw, 0);
+	} else if (asm_td == 2) {
+		fast(b, way == 6);
 	} else if (asm_td && gb != 12) {
 		/* vid_frame takes the runs as they come after the motion */
 		u8 *row = scr;
@@ -212,7 +286,10 @@ static void bench(const char *name)
 		raw = Malloc(stride * h * 2 + 4096);
 		book = Malloc(4096L * 32);
 	}
-	for (pass = 0; pass < (way == 0 && gb != 12 ? 2 : 1); pass++) {
+	for (pass = 0; pass < 3; pass++) {
+		/* (pass 1: vid_frame, TD only; pass 2: the fast C, TD and VQ) */
+		if ((pass == 1 && (way != 0 || gb == 12)) || (pass == 2 && way != 0 && way != 6))
+			continue;
 		memset(scr, 0, (size_t)(stride * h));
 		t0 = tl = tos_ms();
 		p = file + 16;
@@ -231,7 +308,7 @@ static void bench(const char *name)
 			for (i = 0; i < stride / 2; i++)
 				sum += ((u16 *)(scr + y * stride))[i];
 		sprintf(line, "FSB %s%s: frames %d, ms %lu, average %lu ms a frame, worst %lu, bytes %lu, sum %08lx",
-			name, pass ? " (vid_frame)" : "", nfr, (unsigned long)(tl - t0),
+			name, pass == 1 ? " (vid_frame)" : pass == 2 ? " (fast C)" : "", nfr, (unsigned long)(tl - t0),
 			(unsigned long)((tl - t0) / (u32)nfr), (unsigned long)worst, (unsigned long)bytes, (unsigned long)sum);
 		say(line);
 		worst = bytes = sum = 0;

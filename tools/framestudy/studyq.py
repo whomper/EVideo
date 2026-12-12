@@ -49,7 +49,7 @@ def cells(rgb, upr):
     return rgb.reshape(h, upr, 4, 4, 3).astype(np.float32).mean(3).reshape(h, upr, 12)
 
 
-def run(clip, fmt, mode, thresh=8.0, bodies=None):
+def run(clip, fmt, mode, thresh=8.0, bodies=None, feats=None):
     """bodies: a list each frame's vq body is put in (fsdump.py's VQ)"""
     n, h, w, _ = clip.shape
     upr, gb = w // 16, study.GB[fmt]
@@ -92,6 +92,8 @@ def run(clip, fmt, mode, thresh=8.0, bodies=None):
         tok = {}
         if vq and len(ys):
             feat = cells(rgb, upr)[ys, xs]
+            if feats is not None:
+                feats.append(feat.astype(np.float32))
             # (the book as the frame began: the near one for each)
             best = np.empty(len(ys), np.int32)
             bd = np.empty(len(ys), np.float32)
