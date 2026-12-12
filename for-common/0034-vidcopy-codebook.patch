@@ -1,0 +1,425 @@
+From 7c6ad53d12827c1b59721c7ebf1ea545d1cd2a06 Mon Sep 17 00:00:00 2001
+From: AERA | Erez Yaary <yaary@me.com>
+Date: Sat, 12 Dec 2026 06:52:41 +0000
+Subject: [PATCH] vidcopy: vid_frame_q and vid_frame_q6, codebook frames
+ (EVideo's Q)
+
+EVideo's codebook (decided 12 Dec 2026, EVideo's docs/FRAMESTUDY.md):
+each run's groups a u16, under 0x8000 the book's group of that number,
+else 0x8000 | N and the group's bytes, shown and put in the book as N.
+The book is the caller's, 4096 groups of the screen's own bytes.
+vid_frame_q for st4, f8 and tc16 (shift 3-5: a jump into eight unrolled
+moves, as vid_frame's), vid_frame_q6 for f6 (12 bytes come, 16 go to the
+screen and the book, planes 6 and 7 set). vidcopy_cf.c: the same in C
+for the ColdFire.
+
+test_vidcopy.py: each format's frames made codebook frames (a group
+already in the book as its number, the book cleared each 20 frames),
+played by the 68000 code under qemu-m68k -cpu m68000 and the ColdFire's
+under cfv4e: the same screen as vid_frame's, byte for byte (st4, f6, f8,
+tc16 at 160x96 and 320x200; 1288-13963 groups from the book).
+---
+ atari/vidcopy.S                | 162 +++++++++++++++++++++++++++++++++
+ atari/vidcopy.h                |   9 ++
+ atari/vidcopy_cf.c             |  78 ++++++++++++++++
+ tests/vidbench/test_vidcopy.c  |   9 +-
+ tests/vidbench/test_vidcopy.py |  54 ++++++++++-
+ 5 files changed, 309 insertions(+), 3 deletions(-)
+
+diff --git a/atari/vidcopy.S b/atari/vidcopy.S
+index f820fcf..9743fe0 100644
+--- a/atari/vidcopy.S
++++ b/atari/vidcopy.S
+@@ -110,4 +110,166 @@ vid_frame6:
+ 	move.l	%a0,%d0
+ 	movem.l	(%sp)+,%d2-%d7/%a2
+ 	rts
++| const u8 *vid_frame_q(const u8 *src, u8 *row, long stride, long upr, long shift, u8 *book)
++|
++| One codebook frame (EVideo's Q, decided 12 Dec 2026: docs/FRAMESTUDY.md
++| in EVideo) onto the screen: src at its u16 run count, then each run's
++| u16 skip and u16 count as vid_frame's, but each group a u16: under
++| 0x8000 the book's group of that number, copied to the screen; 0x8000 |
++| N the group's bytes follow, put on the screen and in the book as N. The
++| book: 4096 groups of the screen's own bytes, the caller's. shift 3 st4,
++| 4 f8, 5 tc16 (2, 4 or 8 longs a group: a jump into eight unrolled
++| moves, as vid_frame's). 68000 code; the groups start on even bytes.
++
++	.section .text.vid_frame_q,"ax"
++	.globl	vid_frame_q
++vid_frame_q:
++	movem.l	%d2-%d7/%a2-%a6,-(%sp)
++	move.l	48(%sp),%a0		| src
++	move.l	52(%sp),%a1		| the current row's start
++	move.l	56(%sp),%d5		| stride
++	move.l	60(%sp),%d6		| groups a row
++	move.l	64(%sp),%d7		| shift
++	move.l	68(%sp),%a3		| the book
++	moveq	#1,%d0
++	move.w	%d7,%d1
++	subq.w	#2,%d1
++	lsl.w	%d1,%d0			| longs a group
++	moveq	#8,%d1
++	sub.w	%d0,%d1			| the unrolled moves passed over
++	lea	20f(%pc),%a5
++	add.w	%d1,%a5
++	add.w	%d1,%a5			| the book's copy: 2 bytes a move
++	lea	30f(%pc),%a6
++	move.w	%d1,%d0
++	add.w	%d1,%d1
++	add.w	%d0,%d1
++	add.w	%d1,%a6
++	add.w	%d1,%a6			| the literal's: 6 bytes a long
++	move.w	(%a0)+,%d4		| runs
++	moveq	#0,%d3			| x, in groups, within the row
++	bra.s	9f
++1:	add.w	(%a0)+,%d3		| skip
++2:	cmp.w	%d6,%d3			| past the row's end: the next rows
++	blo.s	3f
++	sub.w	%d6,%d3
++	add.l	%d5,%a1
++	bra.s	2b
++3:	moveq	#0,%d0
++	move.w	%d3,%d0
++	lsl.l	%d7,%d0
++	lea	0(%a1,%d0.l),%a2	| where the run goes
++	move.w	(%a0)+,%d2		| count
++	add.w	%d2,%d3
++	bra.s	8f
++4:	moveq	#0,%d1
++	move.w	(%a0)+,%d1		| the group's u16
++	bmi.s	5f
++	lsl.l	%d7,%d1
++	lea	0(%a3,%d1.l),%a4	| the book's group
++	jmp	(%a5)
++20:	move.l	(%a4)+,(%a2)+
++	move.l	(%a4)+,(%a2)+
++	move.l	(%a4)+,(%a2)+
++	move.l	(%a4)+,(%a2)+
++	move.l	(%a4)+,(%a2)+
++	move.l	(%a4)+,(%a2)+
++	move.l	(%a4)+,(%a2)+
++	move.l	(%a4)+,(%a2)+
++	bra.s	8f
++5:	and.w	#0x7fff,%d1
++	lsl.l	%d7,%d1
++	lea	0(%a3,%d1.l),%a4	| its place in the book
++	jmp	(%a6)
++30:	move.l	(%a0)+,%d0
++	move.l	%d0,(%a2)+
++	move.l	%d0,(%a4)+
++	move.l	(%a0)+,%d0
++	move.l	%d0,(%a2)+
++	move.l	%d0,(%a4)+
++	move.l	(%a0)+,%d0
++	move.l	%d0,(%a2)+
++	move.l	%d0,(%a4)+
++	move.l	(%a0)+,%d0
++	move.l	%d0,(%a2)+
++	move.l	%d0,(%a4)+
++	move.l	(%a0)+,%d0
++	move.l	%d0,(%a2)+
++	move.l	%d0,(%a4)+
++	move.l	(%a0)+,%d0
++	move.l	%d0,(%a2)+
++	move.l	%d0,(%a4)+
++	move.l	(%a0)+,%d0
++	move.l	%d0,(%a2)+
++	move.l	%d0,(%a4)+
++	move.l	(%a0)+,%d0
++	move.l	%d0,(%a2)+
++	move.l	%d0,(%a4)+
++8:	dbra	%d2,4b
++9:	dbra	%d4,1b
++	move.l	%a0,%d0
++	movem.l	(%sp)+,%d2-%d7/%a2-%a6
++	rts
++
++| const u8 *vid_frame_q6(const u8 *src, u8 *row, long stride, long upr, u8 *book)
++|
++| The same for f6: a group's bytes come as its six low planes, 12, and go
++| to the screen and the book as the screen's 16 (planes 6 and 7 all ones);
++| the book's groups are the screen's 16.
++
++	.section .text.vid_frame_q6,"ax"
++	.globl	vid_frame_q6
++vid_frame_q6:
++	movem.l	%d2-%d7/%a2-%a4,-(%sp)
++	move.l	40(%sp),%a0		| src
++	move.l	44(%sp),%a1		| the current row's start
++	move.l	48(%sp),%d5		| stride
++	move.l	52(%sp),%d6		| groups a row
++	move.l	56(%sp),%a3		| the book
++	moveq	#-1,%d7			| planes 6 and 7
++	move.w	(%a0)+,%d4		| runs
++	moveq	#0,%d3
++	bra.s	9f
++1:	add.w	(%a0)+,%d3
++2:	cmp.w	%d6,%d3
++	blo.s	3f
++	sub.w	%d6,%d3
++	add.l	%d5,%a1
++	bra.s	2b
++3:	moveq	#0,%d0
++	move.w	%d3,%d0
++	lsl.l	#4,%d0
++	lea	0(%a1,%d0.l),%a2
++	move.w	(%a0)+,%d2
++	add.w	%d2,%d3
++	bra.s	8f
++4:	moveq	#0,%d1
++	move.w	(%a0)+,%d1
++	bmi.s	5f
++	lsl.l	#4,%d1
++	lea	0(%a3,%d1.l),%a4
++	move.l	(%a4)+,(%a2)+
++	move.l	(%a4)+,(%a2)+
++	move.l	(%a4)+,(%a2)+
++	move.l	(%a4)+,(%a2)+
++	bra.s	8f
++5:	and.w	#0x7fff,%d1
++	lsl.l	#4,%d1
++	lea	0(%a3,%d1.l),%a4
++	move.l	(%a0)+,%d0
++	move.l	%d0,(%a2)+
++	move.l	%d0,(%a4)+
++	move.l	(%a0)+,%d0
++	move.l	%d0,(%a2)+
++	move.l	%d0,(%a4)+
++	move.l	(%a0)+,%d0
++	move.l	%d0,(%a2)+
++	move.l	%d0,(%a4)+
++	move.l	%d7,(%a2)+
++	move.l	%d7,(%a4)+
++8:	dbra	%d2,4b
++9:	dbra	%d4,1b
++	move.l	%a0,%d0
++	movem.l	(%sp)+,%d2-%d7/%a2-%a4
++	rts
+ #endif
+diff --git a/atari/vidcopy.h b/atari/vidcopy.h
+index 738229f..55ca1cd 100644
+--- a/atari/vidcopy.h
++++ b/atari/vidcopy.h
+@@ -14,4 +14,13 @@ const unsigned char *vid_frame(const unsigned char *src, unsigned char *row,
+    (pens 192-255) */
+ const unsigned char *vid_frame6(const unsigned char *src, unsigned char *row,
+                                 long stride, long upr);
++/* a codebook frame (EVideo's Q): each group a u16, under 0x8000 the
++   book's group of that number, else 0x8000 | N and the group's bytes,
++   shown and put in the book as N. book: 4096 groups of the screen's
++   bytes, the caller's. shift 3 st4, 4 f8, 5 tc16 (no mono) */
++const unsigned char *vid_frame_q(const unsigned char *src, unsigned char *row,
++                                 long stride, long upr, long shift, unsigned char *book);
++/* the same for f6: 12 bytes come, 16 go to the screen and the book */
++const unsigned char *vid_frame_q6(const unsigned char *src, unsigned char *row,
++                                  long stride, long upr, unsigned char *book);
+ #endif
+diff --git a/atari/vidcopy_cf.c b/atari/vidcopy_cf.c
+index 2ba630f..1887223 100644
+--- a/atari/vidcopy_cf.c
++++ b/atari/vidcopy_cf.c
+@@ -79,4 +79,82 @@ const unsigned char *vid_frame6(const unsigned char *src, unsigned char *row, lo
+ 	}
+ 	return src;
+ }
++/* a codebook frame (vidcopy.h): each group a u16, the book's or its bytes */
++const unsigned char *vid_frame_q(const unsigned char *src, unsigned char *row, long stride, long upr, long shift,
++                                 unsigned char *book)
++{
++	u32 runs = *(const u16 *)src, x = 0, nl = 1UL << (shift - 2);
++	src += 2;
++	while (runs--) {
++		u32 n, k;
++		u32 *d;
++		x += *(const u16 *)src;
++		while (x >= (u32)upr) {
++			x -= (u32)upr;
++			row += stride;
++		}
++		n = ((const u16 *)src)[1];
++		src += 4;
++		d = (u32 *)(row + (x << shift));
++		x += n;
++		while (n--) {
++			u32 e = *(const u16 *)src;
++			src += 2;
++			if (e & 0x8000) {
++				u32 *b = (u32 *)(book + ((e & 0x7fff) << shift));
++				const u32 *s = (const u32 *)src;
++				for (k = 0; k < nl; k++)
++					d[k] = b[k] = s[k];
++				src += nl << 2;
++			} else {
++				const u32 *b = (const u32 *)(book + (e << shift));
++				for (k = 0; k < nl; k++)
++					d[k] = b[k];
++			}
++			d += nl;
++		}
++	}
++	return src;
++}
++
++const unsigned char *vid_frame_q6(const unsigned char *src, unsigned char *row, long stride, long upr,
++                                  unsigned char *book)
++{
++	u32 runs = *(const u16 *)src, x = 0;
++	src += 2;
++	while (runs--) {
++		u32 n;
++		u32 *d;
++		x += *(const u16 *)src;
++		while (x >= (u32)upr) {
++			x -= (u32)upr;
++			row += stride;
++		}
++		n = ((const u16 *)src)[1];
++		src += 4;
++		d = (u32 *)(row + (x << 4));
++		x += n;
++		while (n--) {
++			u32 e = *(const u16 *)src;
++			src += 2;
++			if (e & 0x8000) {
++				u32 *b = (u32 *)(book + ((e & 0x7fff) << 4));
++				const u32 *s = (const u32 *)src;
++				d[0] = b[0] = s[0];
++				d[1] = b[1] = s[1];
++				d[2] = b[2] = s[2];
++				d[3] = b[3] = 0xffffffffUL;
++				src += 12;
++			} else {
++				const u32 *b = (const u32 *)(book + (e << 4));
++				d[0] = b[0];
++				d[1] = b[1];
++				d[2] = b[2];
++				d[3] = b[3];
++			}
++			d += 4;
++		}
++	}
++	return src;
++}
+ #endif
+diff --git a/tests/vidbench/test_vidcopy.c b/tests/vidbench/test_vidcopy.c
+index 237e2fd..86f0c4b 100644
+--- a/tests/vidbench/test_vidcopy.c
++++ b/tests/vidbench/test_vidcopy.c
+@@ -7,11 +7,13 @@
+  * for test_vidcopy.py to compare with the frames decoded in Python.
+  *
+  *   test_vidcopy FILE.VID OUT
++ *   test_vidcopy FILE.VIQ OUT q     (vid_frame_q and vid_frame_q6: its frames codebook frames)
+  */
+ #include "rt.h"
+ #include "../../atari/vidcopy.h"
+ 
+ static unsigned char vid[4 << 20];
++static unsigned char book[4096 * 32];
+ 
+ static unsigned be16(const unsigned char *p) { return (unsigned)p[0] << 8 | p[1]; }
+ static unsigned long be32(const unsigned char *p) { return (unsigned long)be16(p) << 16 | be16(p + 2); }
+@@ -21,7 +23,8 @@ int main(int argc, char **argv)
+ 	long n, fd, stride, at;
+ 	unsigned fmt, w, h, frames, npal, i, upr, gb, shift;
+ 	unsigned char *scr;
+-	if (argc != 3)
++	int q = argc == 4 && argv[3][0] == 'q';
++	if (argc != 3 && !q)
+ 		return 2;
+ 	n = read_file(argv[1], vid, sizeof(vid));
+ 	if (n < 64 || memcmp(vid, "AVID", 4))
+@@ -39,7 +42,9 @@ int main(int argc, char **argv)
+ 	at += at & 1;
+ 	for (i = 0; i < frames && at + 4 <= n; i++) {
+ 		unsigned long len = be32(vid + at);
+-		const unsigned char *end = fmt == 6 ? vid_frame6(vid + at + 4, scr, stride, upr) :
++		const unsigned char *end = q ? (fmt == 6 ? vid_frame_q6(vid + at + 4, scr, stride, upr, book) :
++						vid_frame_q(vid + at + 4, scr, stride, upr, shift, book)) :
++			fmt == 6 ? vid_frame6(vid + at + 4, scr, stride, upr) :
+ 			vid_frame(vid + at + 4, scr, stride, upr, shift);
+ 		if (end != vid + at + 4 + len) {
+ 			out("frame ");
+diff --git a/tests/vidbench/test_vidcopy.py b/tests/vidbench/test_vidcopy.py
+index f10d43e..b1aee30 100644
+--- a/tests/vidbench/test_vidcopy.py
++++ b/tests/vidbench/test_vidcopy.py
+@@ -5,7 +5,10 @@
+ frames: each format's .VID played by the 68000 code under qemu-m68k -cpu
+ m68000 into a window of a wider screen; the screen compared with the
+ frames decoded here, byte for byte, the window's surroundings untouched
+-(f6: each group's six planes, planes 6 and 7 all ones).
++(f6: each group's six planes, planes 6 and 7 all ones). And vid_frame_q
++and vid_frame_q6 (EVideo's codebook frames, decided 12 Dec 2026): the same
++frames made codebook frames here (a group already in the book, the same
++bytes, as its number; the book cleared each 20 frames), the same screen.
+ 
+     python3 test_vidcopy.py BUILD/test_vidcopy      (make test)
+     VIDCOPY_CPU=cfv4e python3 test_vidcopy.py BUILD/test_vidcopy_cf     (the ColdFire's, vidcopy_cf.c)
+@@ -58,6 +61,44 @@ def expect(vid, fmt):
+     return bytes(scr)
+ 
+ 
++def to_q(vid, fmt):
++    """the .VID's frames as codebook frames (a .VIQ): each run's groups a u16, the book's number for
++    a group put in it before (since its last clearing), else 0x8000 | its place and its bytes"""
++    w, h, frames, npal = struct.unpack(">HH", vid[8:12]) + struct.unpack(">H", vid[14:16]) + struct.unpack(">H", vid[18:20])
++    gin = videnc.FORMATS[fmt] * 2
++    at = 64 + npal * 3
++    at += at & 1
++    out = bytearray(vid[:at])
++    places, slot, refs = {}, 0, 0
++    for f in range(frames):
++        if f % 20 == 0:
++            places, slot = {}, 0
++        ln = struct.unpack(">L", vid[at:at + 4])[0]
++        rec = vid[at + 4:at + 4 + ln]
++        runs = struct.unpack(">H", rec[:2])[0]
++        body = bytearray(rec[:2])
++        i = 2
++        for _ in range(runs):
++            skip, cnt = struct.unpack(">HH", rec[i:i + 4])
++            body += rec[i:i + 4]
++            i += 4
++            for k in range(cnt):
++                g = bytes(rec[i + k * gin:i + (k + 1) * gin])
++                if g in places:
++                    body += struct.pack(">H", places[g])
++                    refs += 1
++                else:
++                    for old in [o for o, e in places.items() if e == slot]:
++                        del places[old]
++                    places[g] = slot
++                    body += struct.pack(">H", 0x8000 | slot) + g
++                    slot = (slot + 1) % 4096
++            i += cnt * gin
++        out += struct.pack(">L", len(body)) + body
++        at += 4 + ln
++    return bytes(out), refs
++
++
+ def main():
+     global failed
+     work = tempfile.mkdtemp()
+@@ -76,6 +117,17 @@ def main():
+             ok = r.returncode == 0 and got == expect(vid, fmt)
+             print(("ok   " if ok else "FAIL ") + "%s %s: %s, the screen as decoded here" % (fmt, size, r.stdout.strip() or r.stderr.strip()))
+             failed += not ok
++            if fmt == "mono":
++                continue
++            viq, refs = to_q(vid, fmt)
++            open(out + ".viq", "wb").write(viq)
++            r = subprocess.run(["qemu-m68k", "-cpu", CPU, PROG, out + ".viq", out + ".sq", "q"],
++                               capture_output=True, text=True)
++            got = open(out + ".sq", "rb").read() if r.returncode == 0 else b""
++            ok = r.returncode == 0 and got == expect(vid, fmt) and refs > 0
++            print(("ok   " if ok else "FAIL ") + "%s %s codebook: %s, %d groups from the book, the same screen" % (
++                fmt, size, r.stdout.strip() or r.stderr.strip(), refs))
++            failed += not ok
+     print("vidcopy: %s" % ("all passed" if not failed else "%d FAILED" % failed))
+     sys.exit(1 if failed else 0)
+ 
+-- 
+2.43.0
+
