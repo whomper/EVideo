@@ -76,7 +76,7 @@ beside this file). The Atari only copies. The protocol is EVideo's
               datagrams the rate up a fifth with none lost, halved past a
               tenth lost; 4 KB/s the
               least; the last sent again when the Atari's place stands
-              0.4 s), never more ahead
+              1.2 s), never more ahead
               of off than the ring's free bytes. An older service ignores
               udp and sends over TCP
         pal   st2 and st4 only: the screen's own colours, 4 or 16 x RRGGBB
@@ -293,11 +293,11 @@ class UdpSink:
                 while not self.stop.is_set() and self.tcp_from is None and not (
                         self.resends or (not self.paused and self.sent < self.end)):
                     self.cv.wait(0.1)
-                    # (all sent, the Atari's place standing: its last datagrams lost, with nothing after
+                    # (all sent, the Atari's place standing past two reports: its last datagrams lost, with nothing after
                     # them to show it a gap: they go again, a burst at a time, 1.6)
                     now = time.time()
-                    if (not self.paused and self.acked < self.sent and now - self.ack_at > 0.4 and
-                            now - self.tail_at > 0.4):
+                    if (not self.paused and self.acked < self.sent and now - self.ack_at > 1.2 and
+                            now - self.tail_at > 1.2):
                         self.tail_at = now
                         self.resends.append((self.acked, min(self.sent - self.acked, UDP_BURST * UDP_DATA)))
                     if time.time() - self.last_report > UDP_QUIET:
