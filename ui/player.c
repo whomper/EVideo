@@ -98,6 +98,9 @@ static long n_shown, n_late;		/* (the rigs: frames shown, and shown later than a
    isn't counted: while the stream comes the turns follow each other with
    no wait, and the processor would read as always full) */
 static unsigned long c_shown, c_late, c_bytes, c_busy;
+/* a pause after which the Gateway's connection is taken as gone: its
+   PAUSE_MAX is 600 s, a little before it */
+#define PAUSE_DROPPED 570000UL
 static int after_frame;			/* a frame shown this turn: the Performance window's turn next */
 static unsigned long rd_last, rd_gap;	/* the last read of the network, the longest gap since the last look */
 /* the log's line each 10 s while it plays: its own counts (the Performance
@@ -869,6 +872,17 @@ void player_pause(void)
 		      player_pos_ms() % 1000 / 100);
 		player_play(url, player_pos_ms());
 		return;
+	} else if (state == PS_PAUSED && sock >= 0 && !direct && url[0] && !vc_whole() &&
+		   now - paused_at > PAUSE_DROPPED) {
+		/* a pause longer than the Gateway waits for an Atari that doesn't
+		   read (videogate's PAUSE_MAX, 10 minutes): its connection gone,
+		   the video asked again from the place, not played to the end of
+		   what is here and then stopped, its sound run dry (reported on
+		   0.10, 10 Dec 2026) */
+		evlog("paused %lu s, longer than the Gateway waits: asked again from %lu.%lu s", (now - paused_at) / 1000,
+		      player_pos_ms() / 1000, player_pos_ms() % 1000 / 100);
+		player_play(url, player_pos_ms());
+		return;
 	} else if (state == PS_PAUSED) {
 		state = PS_PLAYING;
 		base += now - paused_at;
@@ -1569,7 +1583,10 @@ static void snd_watch(void)
 		return;
 	}
 	seen = now;
-	if (now - moved >= 2500 && vs_ahead_ms() > 0) {
+	/* (half a second written ahead at least: a sound that doesn't run.
+	   Less is a sound run dry, the network behind, which comes back; it
+	   once took the sound away for good, reported on 0.10, 10 Dec 2026) */
+	if (now - moved >= 2500 && vs_ahead_ms() >= 500) {
 		evlog("sound: its place stood %lu ms with %ld ms written ahead: on without it", now - moved,
 		      vs_ahead_ms());
 		base = now - v;
