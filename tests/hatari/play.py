@@ -198,11 +198,19 @@ try:
         # engine's own, the desk's bottom); its figures each second while the video plays
         check(any(l.startswith("EVIDEO load window") and l.endswith("full") for l in lines()),
               "the Performance window open from the INF, the regular view")
-        time.sleep(4)
+        # (its figures looked at while it plays: through the serial stand-in the UDP way builds its lead
+        # more slowly than TCP, the bridge's window losing a datagram in ten; the rate is the EtherNEC
+        # rig's to measure, docs/UDP.md 1)
+        # (held for a refill too, docs/DESIGN.md 4: up to 30 s for three looks with frames)
+        t_end = time.time() + 30
+        while True:
+            ld = [l.split() for l in lines() if l.startswith("EVIDEO load cpu")]
+            fig = [dict(zip(v[2::2], (int(x) for x in v[3::2]))) for v in ld]
+            play = [f for f in fig if f["frames"] > 0]
+            if len(play) >= 3 or time.time() > t_end:
+                break
+            time.sleep(0.5)
         print(r.shot("perf-regular"))
-        ld = [l.split() for l in lines() if l.startswith("EVIDEO load cpu")]
-        fig = [dict(zip(v[2::2], (int(x) for x in v[3::2]))) for v in ld]
-        play = [f for f in fig if f["frames"] > 0]
         print("  " + (" ".join(ld[-1]) if ld else "no figures"))
         check(len(play) >= 3, "its figures each second while it plays (%d looks, %d with frames)" % (len(fig), len(play)))
         if play:
