@@ -93,6 +93,7 @@ def screen_q(pk, fmt, w, h):
     upr, gb = w // 16, GB[fmt]
     scr = bytearray(upr * h * gb)
     book = {}
+    phase = {}
     flags = []
     for t, fl, body in pk:
         if t != "Q":
@@ -115,8 +116,10 @@ def screen_q(pk, fmt, w, h):
                     i += gb
                     assert (e & 0x7fff) < 4096, "a place past the book"
                     book[e & 0x7fff] = g
+                    phase[e & 0x7fff] = (pos + k) // upr & 3
                 else:
                     assert e in book, "a number not in the book (cleared or never put)"
+                    assert phase[e] == (pos + k) // upr & 3, "a group put on a row of another dither phase"
                     g = book[e]
                 scr[(pos + k) * gb:(pos + k + 1) * gb] = g
             pos += cnt

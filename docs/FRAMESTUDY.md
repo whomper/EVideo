@@ -55,6 +55,21 @@ What the table shows:
 
 ## 2. A screen near today's, judged against the film
 
+> **Corrected after 0.12 (12 Dec 2026).** The error below, the 4×4 cells' average colour, misses one thing the eye
+> sees at once: a book's group put on a row of another dither phase (the row & 3). Its dither then lines up with
+> the rows round it as vertical lines, and the cells' averages hardly move. aeravid now finds a group only among
+> those put on rows of its own phase, and within 0.7 of the threshold (videogate 1.4). At threshold 8,
+> f8 240×135, 20 s each (`video/test_aeravid.py` checks the phase):
+>
+> | Case | Today | 0.12's codebook (lines) | The codebook now |
+> |---|---|---|---|
+> | typical | 75.4 KB/s, err 3.4 | 37.4 KB/s | 58.9 KB/s, err 3.7 (78%) |
+> | heavy | 143.9, err 3.3 | 57.9 | 108.6, err 3.6 (75%) |
+> | zoom | 135.5, err 3.8 | 76.8 | 104.8, err 3.8 (77%) |
+>
+> So the codebook saves about a quarter at the same picture, not a half: a quarter more frames on a link that
+> limits them. The figures below are the study as it was.
+
 These ideas change the screen itself, so each is judged by its error against the film. The saving is against today
 at the same error, read off today's curve over thresholds 8-32.
 
