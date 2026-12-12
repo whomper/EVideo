@@ -1,0 +1,933 @@
+diff --git a/common/atari/net_tos.c b/common/atari/net_tos.c
+index 121e0bfc3f..e1fcdbf1aa 100644
+--- a/common/atari/net_tos.c
++++ b/common/atari/net_tos.c
+@@ -17,6 +17,7 @@
+ #include "../src/plat.h"
+ #include "dns.h"
+ #include "conn.h"		/* conn_stop: Esc while connecting */
++#include "netudp.h"
+ 
+ #define MAXCONN 4		/* e.g. FTP: the control connection, one for data */
+ 
+@@ -597,3 +598,110 @@ long net_avail(int slot)
+ 		return n < 0 ? -1 : n;
+ 	}
+ }
++
++/* ---- a UDP endpoint (netudp.h): MiNTnet's connected socket, else STinG's
++   UDP connection; a datagram each read */
++#define MAXUDP 2
++#define Fgetsockname(h, a, l) trap1_wwll(0x16d, (h), (long)(a), (long)(l))
++
++static struct {
++	short used, mintnet, h;
++	unsigned short port;
++} udps[MAXUDP];
++
++int net_udp_open(const char *host, unsigned short port, char *err, int errlen)
++{
++	u32 ip;
++	short u;
++	for (u = 0; u < MAXUDP && udps[u].used; u++)
++		;
++	if (u == MAXUDP) {
++		snprintf(err, errlen, "too many UDP endpoints");
++		return -1;
++	}
++	if (!have_sting && !have_mintnet) {
++		snprintf(err, errlen, "no TCP/IP stack (load STinG or run MiNT)");
++		return -1;
++	}
++	if (!resolve(host, &ip)) {
++		snprintf(err, errlen, "can't find %s", host);
++		return -1;
++	}
++	if (have_mintnet) {
++		struct sockaddr_in_ sa;
++		long fd = Fsocket(2, 2, 0), len = sizeof(sa);	/* AF_INET, SOCK_DGRAM */
++		if (fd < 0) {
++			snprintf(err, errlen, "no UDP socket (%ld)", fd);
++			return -1;
++		}
++		memset(&sa, 0, sizeof(sa));
++		sa.family = 2;
++		sa.port = port;
++		sa.addr = ip;
++		/* (connected: only the far end's datagrams come, and the kernel
++		   gives this end its port) */
++		if (Fconnect((short)fd, &sa, sizeof(sa)) < 0) {
++			Fclose((short)fd);
++			snprintf(err, errlen, "UDP to %s:%u refused", host, port);
++			return -1;
++		}
++		memset(&sa, 0, sizeof(sa));
++		udps[u].port = Fgetsockname((short)fd, &sa, &len) >= 0 ? sa.port : 0;
++		udps[u].mintnet = 1;
++		udps[u].h = (short)fd;
++	} else {
++		short cn = sting_udp_open(ip, port);
++		if (cn < 0) {
++			snprintf(err, errlen, "%s", sting_error(cn));
++			return -1;
++		}
++		udps[u].port = sting_udp_port(cn);
++		udps[u].mintnet = 0;
++		udps[u].h = cn;
++	}
++	udps[u].used = 1;
++	return u;
++}
++
++unsigned short net_udp_port(int u)
++{
++	return u >= 0 && u < MAXUDP && udps[u].used ? udps[u].port : 0;
++}
++
++long net_udp_recv(int u, void *buf, long max)
++{
++	if (u < 0 || u >= MAXUDP || !udps[u].used)
++		return -1;
++	if (udps[u].mintnet) {
++		long avail = 0, r;
++		if (Fcntl(udps[u].h, &avail, FIONREAD) < 0)
++			return -1;
++		if (avail <= 0)
++			return 0;
++		r = Fread(udps[u].h, max, buf);	/* (a datagram a read) */
++		return r < 0 ? 0 : r;
++	} else {
++		short n = sting_udp_recv(udps[u].h, (char *)buf, (short)(max > 30000 ? 30000 : max));
++		return n < 0 ? 0 : n;
++	}
++}
++
++long net_udp_send(int u, const void *buf, long n)
++{
++	if (u < 0 || u >= MAXUDP || !udps[u].used || n < 0 || n > 1472)
++		return -1;
++	if (udps[u].mintnet)
++		return Fwrite(udps[u].h, n, buf) == n ? n : -1;
++	return sting_udp_send(udps[u].h, (const char *)buf, (short)n) < 0 ? -1 : n;
++}
++
++void net_udp_close(int u)
++{
++	if (u < 0 || u >= MAXUDP || !udps[u].used)
++		return;
++	if (udps[u].mintnet)
++		Fclose(udps[u].h);
++	else
++		sting_udp_close(udps[u].h);
++	udps[u].used = 0;
++}
+diff --git a/common/atari/netudp.h b/common/atari/netudp.h
+new file mode 100644
+index 0000000000..fc669d13ff
+--- /dev/null
++++ b/common/atari/netudp.h
+@@ -0,0 +1,32 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * netudp.h - a UDP endpoint over MiNTnet or STinG (net_tos.c): datagrams
++ * from one far end (a host and its port) to this Atari, and back. For a
++ * stream a server sends as datagrams (EVideo's frames, docs/UDP.md):
++ *
++ *   int u = net_udp_open("192.168.1.20", 8780, err, sizeof(err));
++ *   port = net_udp_port(u);           -> tell the server, over TCP
++ *   n = net_udp_recv(u, buf, 1500);   -> each turn, until 0
++ *   net_udp_close(u);
++ *
++ * Only the far end's datagrams arrive (a connected socket under MiNTnet,
++ * STinG's UDP_open to that host and port). Nothing waits: a receive with
++ * nothing come answers 0.
++ */
++#ifndef NETUDP_H
++#define NETUDP_H
++
++/* the slot (>= 0), or -1 with why in err: no stack, no UDP (GlueSTiK, an old
++   STiK), the host not found */
++int net_udp_open(const char *host, unsigned short port, char *err, int errlen);
++/* this end's port, as the far end sends to it; 0 if the stack doesn't say */
++unsigned short net_udp_port(int u);
++/* one datagram, at most max bytes of it in buf: its length; 0 none has come;
++   -1 the endpoint is gone */
++long net_udp_recv(int u, void *buf, long max);
++/* one datagram to the far end: n, or -1 */
++long net_udp_send(int u, const void *buf, long n);
++void net_udp_close(int u);
++
++#endif
+diff --git a/common/atari/sting.c b/common/atari/sting.c
+index 580642057a..0bc2d88d8a 100644
+--- a/common/atari/sting.c
++++ b/common/atari/sting.c
+@@ -30,12 +30,12 @@ enum {
+ 	T_CARRIER_DETECT, T_TCP_OPEN, T_TCP_CLOSE, T_TCP_SEND, T_TCP_WAIT_STATE,
+ 	T_TCP_ACK_WAIT, T_UDP_OPEN, T_UDP_CLOSE, T_UDP_SEND, T_CNKICK,
+ 	T_CNBYTE_COUNT, T_CNGET_CHAR, T_CNGET_NDB, T_CNGET_BLOCK, T_HOUSEKEEP,
+-	T_RESOLVE
++	T_RESOLVE, T_SER_DISABLE, T_SER_ENABLE, T_SET_FLAG, T_CLEAR_FLAG, T_CNGETINFO
+ };
+ 
+ typedef struct {
+ 	const char *module, *author, *version;
+-	void *fn[32];
++	void *fn[48];
+ } TPL;
+ 
+ #define TESTABLISH 4
+@@ -103,6 +103,47 @@ short sting_udp_send(short cn, const char *buf, short len)
+ 	return (short)sting_call(tpl->fn[T_UDP_SEND], a, 4);
+ }
+ 
++/* the local port STinG gave a UDP connection (CNgetinfo's CIB: protocol,
++   then the CAB's lport first), for the far end to send to; 0 if unknown */
++u16 sting_udp_port(short cn)
++{
++	short a[1];
++	const u16 *cib;
++	a[0] = cn;
++	cib = (const u16 *)sting_call(tpl->fn[T_CNGETINFO], a, 1);
++	return cib ? cib[1] : 0;
++}
++
++/* one datagram of a UDP connection (CNget_NDB: STinG keeps each whole),
++   at most max bytes of it copied to buf: its length, 0 if none came */
++typedef struct ndb {
++	char *ptr, *ndata;
++	u16 len;
++	struct ndb *next;
++} NDB;
++
++static void kr_free(void *p)
++{
++	short a[2];
++	put_long(a, (u32)p);
++	sting_call(tpl->fn[T_KRFREE], a, 2);
++}
++
++short sting_udp_recv(short cn, char *buf, short max)
++{
++	short a[1], n;
++	NDB *d;
++	a[0] = cn;
++	d = (NDB *)sting_call(tpl->fn[T_CNGET_NDB], a, 1);
++	if (!d)
++		return 0;
++	n = (short)(d->len < (u16)max ? d->len : (u16)max);
++	memcpy(buf, d->ndata, (size_t)n);
++	kr_free(d->ptr);
++	kr_free(d);
++	return n;
++}
++
+ void sting_udp_close(short cn)
+ {
+ 	short a[1];
+diff --git a/common/atari/sting.h b/common/atari/sting.h
+index b94dd1d271..d0ef884e29 100644
+--- a/common/atari/sting.h
++++ b/common/atari/sting.h
+@@ -21,6 +21,8 @@ short sting_resolve(const char *name, u32 *ip);	/* > 0 on success */
+ const char *sting_getvstr(const char *var);	/* a configuration value, or NULL */
+ short sting_udp_open(u32 ip, u16 port);	/* handle >= 0 or error */
+ short sting_udp_send(short cn, const char *buf, short len);
++u16 sting_udp_port(short cn);		/* the local port, for the far end to send to */
++short sting_udp_recv(short cn, char *buf, short max);	/* one datagram: its length, 0 none */
+ void sting_udp_close(short cn);
+ short sting_open(u32 ip, u16 port);	/* handle >= 0 or error; a 4 KB output buffer */
+ short sting_open_buf(u32 ip, u16 port, short obsize);	/* the output buffer given */
+diff --git a/common/tests/udprecv/Makefile b/common/tests/udprecv/Makefile
+new file mode 100644
+index 0000000000..41ad220608
+--- /dev/null
++++ b/common/tests/udprecv/Makefile
+@@ -0,0 +1,41 @@
++# SPDX-License-Identifier: GPL-2.0-or-later
++# Copyright (C) 2026 AERA | Erez Yaary
++# UDPRECV.TTP: common's UDP endpoint (atari/netudp.h, net_tos.c) receiving
++# datagrams in Hatari through FAKESTNG, clean, with loss and reordered
++# (run.py; the bridge's FAKESTING_UDPDROP and FAKESTING_UDPSWAP):
++#   make; python3 run.py WORK [MACHINE]
++CROSS   ?= m68k-linux-gnu-
++CC      := $(CROSS)gcc
++GCCINC  := $(shell $(CC) -print-file-name=include 2>/dev/null)
++A       := ../../atari
++CFLAGS  := -m68000 -Os -fomit-frame-pointer -ffreestanding -fno-builtin -fno-pic -fno-pie \
++           -fno-tree-loop-distribute-patterns -fno-store-merging -fdisable-tree-bswap -fno-asynchronous-unwind-tables \
++           -ffunction-sections -fdata-sections -Wall -Wextra -Wno-unused-parameter -nostdinc -isystem $(GCCINC) \
++           -I$(A)/include -I$(A) -Istub/src -Istub -I../../src
++LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,$(A)/link.ld -Wl,--gc-sections \
++           -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments
++B       := build
++OBJS    := $(B)/crt0.o $(B)/nf.o $(B)/tos.o $(B)/libc.o $(B)/net_tos.o $(B)/sting.o $(B)/sting_s.o $(B)/udprecv.o
++
++all: $(B)/UDPRECV.TTP
++$(B)/UDPRECV.TTP: $(B)/udprecv.elf ../../tools/elf2tos.py
++	python3 ../../tools/elf2tos.py $< $@
++$(B)/udprecv.elf: $(OBJS)
++	$(CC) $(LDFLAGS) -o $@ $^ -lgcc
++$(B)/udprecv.o: udprecv.c $(A)/netudp.h | $(B)
++	$(CC) $(CFLAGS) -Werror -c -o $@ $<
++$(B)/net_tos.o: $(A)/net_tos.c $(A)/netudp.h $(A)/sting.h | $(B)
++	$(CC) $(CFLAGS) -Wno-sign-compare -c -o $@ $<
++$(B)/%.o: $(A)/%.c | $(B)
++	$(CC) $(CFLAGS) -c -o $@ $<
++$(B)/sting_s.o: $(A)/sting.S | $(B)
++	$(CC) -m68000 -c -o $@ $<
++$(B)/crt0.o: $(A)/crt0.S | $(B)
++	$(CC) -m68000 -DSTACK_SIZE=8192 -c -o $@ $<
++$(B)/nf.o: $(A)/nf.S | $(B)
++	$(CC) -m68000 -c -o $@ $<
++$(B):
++	mkdir -p $@
++clean:
++	rm -rf $(B)
++.PHONY: all clean
+diff --git a/common/tests/udprecv/run.py b/common/tests/udprecv/run.py
+new file mode 100644
+index 0000000000..c52882b5c8
+--- /dev/null
++++ b/common/tests/udprecv/run.py
+@@ -0,0 +1,100 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: GPL-2.0-or-later
++# Copyright (C) 2026 AERA | Erez Yaary
++"""UDPRECV.TTP (make) in Hatari through FAKESTNG against a sender here:
++common's UDP endpoint (atari/netudp.h) receiving 300 datagrams of 1456
++bytes, as a server streams them (EVideo's frames, docs/UDP.md):
++
++    python3 run.py WORK [MACHINE]       (Falcon-4 by default)
++
++Three runs: clean (every datagram, in order); every 10th lost at the
++bridge (FAKESTING_UDPDROP=10: 30 lost, the rest whole); every 7th held
++back behind the next (FAKESTING_UDPSWAP=7: all come, some out of order).
++Each datagram's length is checked, and its number."""
++import os
++import re
++import socket
++import sys
++import threading
++import time
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++sys.path.insert(0, os.path.join(HERE, "..", "speed"))
++import speed  # noqa: E402
++
++N, SIZE = 300, 1456
++
++
++RATE = 40000     # bytes a second; an ST's 68000 takes about a quarter (run.py's machine)
++
++
++def sender(sock, stop):
++    """HELLO from the Atari: COUNT, the datagrams (RATE), END"""
++    sock.settimeout(0.5)
++    peer = None
++    while not stop.is_set():
++        try:
++            d, peer = sock.recvfrom(64)
++        except socket.timeout:
++            continue
++        if d.startswith(b"HELLO"):
++            break
++    if stop.is_set():
++        return
++    sock.sendto(b"COUNT %d %d" % (N, SIZE), peer)
++    time.sleep(0.2)
++    for i in range(N):
++        sock.sendto(i.to_bytes(4, "big") + bytes([i & 255]) * (SIZE - 4), peer)
++        time.sleep(SIZE / float(RATE))
++    for _ in range(5):
++        time.sleep(0.3)
++        sock.sendto(b"END", peer)
++
++
++def one(work, machine, drop=0, swap=0):
++    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
++    sock.bind(("127.0.0.1", 0))
++    stop = threading.Event()
++    th = threading.Thread(target=sender, args=(sock, stop), daemon=True)
++    th.start()
++    r = speed.Rig(work, machine, display=os.environ.get("RIG_DISPLAY", ":96"))
++    r.extra += r.m.network(block=True, udp_drop=drop, udp_swap=swap)   # (a network card's speed)
++    r.put(os.path.join(HERE, "build", "UDPRECV.TTP"))
++    r.write("UDPRECV.INF", "127.0.0.1 %d\r\n" % sock.getsockname()[1])
++    try:
++        r.start("C:\\UDPRECV.TTP", ready="UDPRECV got", boot=600)
++        lines = [l[8:] for l in r.console().splitlines() if l.startswith("UDPRECV ")]
++    finally:
++        r.stop()
++        stop.set()
++        sock.close()
++    return lines
++
++
++def main():
++    work = sys.argv[1]
++    machine = sys.argv[2] if len(sys.argv) > 2 else "Falcon-4"
++    global RATE
++    if machine.startswith("ST"):
++        RATE = 10000
++    bad = 0
++    for name, drop, swap in (("clean", 0, 0), ("every 10th lost", 10, 0), ("every 7th behind the next", 0, 7)):
++        lines = one(os.path.join(work, name.split()[0] + str(drop or swap)), machine, drop, swap)
++        got = next((l for l in lines if l.startswith("got ")), "")
++        m = re.match(r"got (\d+) of (\d+), (\d+) out of order, (\d+) lost, (\d+) wrong", got)
++        port = next((l for l in lines if l.startswith("port ")), "port ?")
++        if not m:
++            ok, why = False, "no result: %s" % " | ".join(lines[-3:])
++        else:
++            g, n, order, lost, wrong = map(int, m.groups())
++            want_lost = N // drop if drop else 0
++            ok = n == N and wrong == 0 and lost == want_lost and (order > 0) == bool(swap) and port != "port 0"
++            why = "%s, %s" % (got, port)
++        print("%s  %s: %s" % ("ok  " if ok else "FAIL", name, why))
++        bad += not ok
++    print("udprecv on %s: %s" % (machine, "all passed" if not bad else "%d failed" % bad))
++    return 1 if bad else 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/common/tests/udprecv/stub/src/plat.h b/common/tests/udprecv/stub/src/plat.h
+new file mode 100644
+index 0000000000..0a5c83d544
+--- /dev/null
++++ b/common/tests/udprecv/stub/src/plat.h
+@@ -0,0 +1,11 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/* plat.h for UDPRECV.TTP: what common's atari/net_tos.c takes from an app's platform layer */
++#ifndef PLAT_H
++#define PLAT_H
++void pf_entropy(unsigned char *buf, int n);
++char *pf_load(const char *path, long *len);
++unsigned long pf_ms(void);
++int  net_init(void);
++extern void (*pf_idle)(void);
++#endif
+diff --git a/common/tests/udprecv/udprecv.c b/common/tests/udprecv/udprecv.c
+new file mode 100644
+index 0000000000..9c2dc682eb
+--- /dev/null
++++ b/common/tests/udprecv/udprecv.c
+@@ -0,0 +1,150 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * UDPRECV.TTP: common's UDP endpoint (atari/netudp.h, net_tos.c) on the
++ * Atari, against run.py's sender on this computer through FAKESTNG:
++ *
++ *   UDPRECV HOST PORT       (or those words in UDPRECV.INF beside it)
++ *
++ * It opens the endpoint to HOST:PORT, says its own port ("port N") and
++ * sends "HELLO"; the sender answers with "COUNT n size", then n datagrams
++ * of size bytes, each its number (u32) first, then "END". It reads them
++ * as a player would, a turn at a time, and says what came: "got G of N,
++ * K out of order, L lost, R wrong lengths". Its lines go to NatFeats.
++ */
++#include <string.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include "tos.h"
++#include "netudp.h"
++#include "src/plat.h"
++
++long nf_on = 1;		/* (a test for the rigs alone: NatFeats on) */
++void (*pf_idle)(void);
++int conn_stop;
++void conn_log(const char *who, const char *dir, const char *text, long n) { (void)who; (void)dir; (void)text; (void)n; }
++
++char *pf_load(const char *path, long *len) { (void)path; (void)len; return 0; }
++unsigned long pf_ms(void) { return tos_hz200() * 5; }
++
++void pf_entropy(unsigned char *buf, int n)
++{
++	while (n-- > 0)
++		*buf++ = (unsigned char)(tos_hz200() * 131 + n);
++}
++
++static void say(const char *s)
++{
++	char l[200];
++	snprintf(l, sizeof(l), "UDPRECV %s\n", s);
++	nf_debug(l);
++	Cconws(l);
++	Cconws("\r");
++}
++
++static unsigned char seen[4096];
++static unsigned char buf[2048];
++
++int main(void)
++{
++	const char *cl = cmd_line();
++	static char inf[80];
++	char host[64];
++	unsigned port;
++	char *e;
++	char err[80], l[160];
++	int u;
++	unsigned long n = 0, size = 0, got = 0, order = 0, wrong = 0, last = 0, i, t0, ended = 0;
++	long r;
++	if (!*cl) {	/* (started by the rig with no words: UDPRECV.INF's) */
++		long fh = Fopen("UDPRECV.INF", 0), n;
++		if (fh >= 0) {
++			n = Fread((short)fh, (long)sizeof(inf) - 1, inf);
++			Fclose((short)fh);
++			inf[n > 0 ? n : 0] = 0;
++			cl = inf;
++		}
++	}
++	{
++		size_t k = 0;
++		while (*cl == ' ')
++			cl++;
++		while (*cl && *cl != ' ' && k < sizeof(host) - 1)
++			host[k++] = *cl++;
++		host[k] = 0;
++		port = (unsigned)strtoul(cl, &e, 10);
++		if (!k || !port) {
++			say("usage: UDPRECV HOST PORT");
++			return 1;
++		}
++	}
++	if (!net_init()) {
++		say("no network");
++		return 1;
++	}
++	u = net_udp_open(host, (unsigned short)port, err, sizeof(err));
++	if (u < 0) {
++		snprintf(l, sizeof(l), "no UDP: %s", err);
++		say(l);
++		return 1;
++	}
++	snprintf(l, sizeof(l), "port %u", net_udp_port(u));
++	say(l);
++	t0 = tos_hz200();
++	for (;;) {
++		if (!n && tos_hz200() - t0 > 100) {	/* HELLO again until COUNT comes */
++			net_udp_send(u, "HELLO", 5);
++			t0 = tos_hz200();
++		}
++		r = net_udp_recv(u, buf, sizeof(buf));
++		if (r < 0) {
++			say("the endpoint went away");
++			break;
++		}
++		if (r == 0) {
++			if (n && tos_hz200() - t0 > 2000)	/* 10 s with nothing */
++				break;
++			if (ended && tos_hz200() - ended > 200)
++				break;
++			continue;
++		}
++		if (r >= 5 && !memcmp(buf, "COUNT", 5)) {
++			buf[r < (long)sizeof(buf) ? r : (long)sizeof(buf) - 1] = 0;
++			n = strtoul((char *)buf + 6, &e, 10);
++			size = strtoul(e, &e, 10);
++			if (n > sizeof(seen))
++				n = sizeof(seen);
++			t0 = tos_hz200();
++			continue;
++		}
++		if (r >= 3 && !memcmp(buf, "END", 3)) {
++			/* (a datagram held back behind the last may come after END: a second more) */
++			if (!ended)
++				ended = tos_hz200();
++			continue;
++		}
++		if (n && r >= 4) {
++			unsigned long k = (unsigned long)buf[0] << 24 | (unsigned long)buf[1] << 16 |
++					  (unsigned long)buf[2] << 8 | buf[3];
++			if ((unsigned long)r != size)
++				wrong++;
++			if (k < n && !seen[k]) {
++				seen[k] = 1;
++				got++;
++				if (got > 1 && k < last)
++					order++;
++				last = k;
++			}
++			t0 = tos_hz200();
++		}
++	}
++	for (i = 0; i < n; i++)
++		if (!seen[i] && i < 400) {
++			snprintf(l, sizeof(l), "lost %lu", i);
++			say(l);
++		}
++	snprintf(l, sizeof(l), "got %lu of %lu, %lu out of order, %lu lost, %lu wrong lengths", got, n, order, n - got, wrong);
++	say(l);
++	net_udp_close(u);
++	return 0;
++}
+diff --git a/common/tools/fakesting/fakesting.c b/common/tools/fakesting/fakesting.c
+index 570bfa1c21..54e58b4d5e 100644
+--- a/common/tools/fakesting/fakesting.c
++++ b/common/tools/fakesting/fakesting.c
+@@ -23,7 +23,14 @@
+  *                                             download can't overflow the
+  *                                             serial buffer or the rings)
+  *   bridge -> Atari   'S' cn ok[1]            open result (1 = connected)
+- *                     'D' cn len[2] data      received
++ *                     'P' cn port[2]          a UDP connection's port on the
++ *                                             bridge's side, which the far
++ *                                             end sends to (CNgetinfo's lport)
++ *                     'D' cn len[2] data      received; on a UDP connection
++ *                                             each datagram is len[2] data
++ *                                             inside it, so that CNget_NDB
++ *                                             hands one whole (CNget_block
++ *                                             reads past the lengths)
+  *                     'E' cn                  the server closed
+  *
+  * Holes (a network driver that holds interrupts off): C:\FAKESTNG.INF
+@@ -62,7 +69,8 @@
+ long get_dftab(void), TCP_open(void), TCP_close(void), TCP_send(void),
+      TCP_wait_state(void), CNbyte_count(void), CNget_block(void),
+      get_err_text(void), resolve(void), unsupported(void),
+-     getvstr(void), UDP_open(void), UDP_send(void);
++     getvstr(void), UDP_open(void), UDP_send(void), KRfree(void), CNget_NDB(void),
++     CNgetinfo(void);
+ 
+ typedef struct {
+ 	char magic[10];
+@@ -75,15 +83,19 @@ static struct {
+ 	const char *module, *author, *version;
+ 	void *fn[32];
+ } tpl = { "TRANSPORT_TCPIP", "fake", "01.00", {
+-	unsupported, unsupported, unsupported, unsupported, get_err_text, getvstr,
++	unsupported, KRfree, unsupported, unsupported, get_err_text, getvstr,
+ 	unsupported, TCP_open, TCP_close, TCP_send, TCP_wait_state,
+ 	unsupported, UDP_open, TCP_close, UDP_send, unsupported,
+-	CNbyte_count, unsupported, unsupported, CNget_block, unsupported,
+-	resolve,
++	CNbyte_count, unsupported, CNget_NDB, CNget_block, unsupported,
++	resolve, unsupported, unsupported, unsupported, unsupported, CNgetinfo,
+ } };
+ 
+ static struct {
+ 	short used, open, eof, refused;
++	short udp;		/* a UDP connection: its data datagrams, len[2] each */
++	u16 lport, rport;	/* (UDP) the bridge's port ('P'), the far end's */
++	u32 rhost;
++	long dg_left;		/* (UDP, CNget_block) bytes left of the datagram begun */
+ 	unsigned char buf[RXSIZE];
+ 	long head, tail;	/* ring buffer of received bytes */
+ } conn[NCONN];
+@@ -295,7 +307,7 @@ static long rx_left;				/* 'D': data bytes still to come */
+ static void rx_byte(int c)
+ {
+ 	if (rx_type < 0) {
+-		if (c == 'S' || c == 'D' || c == 'E') {
++		if (c == 'S' || c == 'D' || c == 'E' || c == 'P') {
+ 			rx_type = c;
+ 			rx_pos = 0;
+ 		}
+@@ -309,6 +321,14 @@ static void rx_byte(int c)
+ 				conn[rx_cn].eof = 1;
+ 			rx_type = -1;
+ 		}
++	} else if (rx_type == 'P') {
++		if (rx_pos == 2) {
++			rx_left = (long)c << 8;
++		} else {
++			if (rx_cn < NCONN)
++				conn[rx_cn].lport = (u16)(rx_left | c);
++			rx_type = -1;
++		}
+ 	} else if (rx_type == 'S') {
+ 		if (rx_cn < NCONN) {
+ 			conn[rx_cn].open = c == 1;
+@@ -469,6 +489,11 @@ long c_UDP_open(const short *a)
+ 	conn[cn].used = 1;
+ 	conn[cn].open = conn[cn].eof = conn[cn].refused = 0;
+ 	conn[cn].head = conn[cn].tail = 0;
++	conn[cn].udp = 1;
++	conn[cn].lport = 0;
++	conn[cn].rport = port;
++	conn[cn].rhost = ip;
++	conn[cn].dg_left = 0;
+ 	out('U');
+ 	out(cn);
+ 	for (i = 3; i >= 0; i--)
+@@ -518,6 +543,7 @@ long c_TCP_open(const short *a)
+ 		;
+ 	if (cn == NCONN)
+ 		return -9;		/* E_NOCCB */
++	conn[cn].udp = 0;
+ 	conn[cn].used = 1;
+ 	conn[cn].open = conn[cn].eof = conn[cn].refused = 0;
+ 	conn[cn].head = conn[cn].tail = 0;
+@@ -580,6 +606,118 @@ long c_TCP_send(const short *a)
+ 	return 0;
+ }
+ 
++/* (UDP) the bytes in a connection's ring */
++static long ring_count(short cn)
++{
++	return (conn[cn].head - conn[cn].tail + RXSIZE) % RXSIZE;
++}
++
++static int ring_get(short cn)
++{
++	int c = conn[cn].buf[conn[cn].tail];
++	conn[cn].tail = (conn[cn].tail + 1) % RXSIZE;
++	return c;
++}
++
++static void credit(short cn, long n)
++{
++	out('A');
++	out(cn);
++	out((int)(n >> 8));
++	out((int)n);
++}
++
++/* (UDP) CNget_block: the datagrams' bytes one after another, their
++   lengths read past (net_tos.c's DNS reads its answer so) */
++static long udp_block(short cn, unsigned char *buf, short len)
++{
++	short n = 0;
++	long took = 0;
++	while (n < len && ring_count(cn) > 0) {
++		if (!conn[cn].dg_left) {
++			if (ring_count(cn) < 2)
++				break;
++			conn[cn].dg_left = (long)ring_get(cn) << 8;
++			conn[cn].dg_left |= ring_get(cn);
++			took += 2;
++			continue;
++		}
++		buf[n++] = (unsigned char)ring_get(cn);
++		conn[cn].dg_left--;
++		took++;
++	}
++	if (took)
++		credit(cn, took);
++	return n ? n : (conn[cn].eof ? -3 : -2);
++}
++
++/* CNget_NDB: one datagram whole (a UDP connection's), in a block of its
++   own; KRfree takes it back (a no-op: the blocks are FAKESTNG's) */
++typedef struct ndb {
++	char *ptr, *ndata;
++	u16 len;
++	struct ndb *next;
++} NDB;
++static NDB ndbs[4];
++static unsigned char ndb_buf[4][2048];
++static int ndb_next;
++
++long c_CNget_NDB(const short *a)
++{
++	short cn = a[0];
++	long n, L, i;
++	NDB *d;
++	if (cn < 0 || cn >= NCONN || !conn[cn].used || !conn[cn].udp)
++		return 0;
++	pump();
++	n = ring_count(cn);
++	if (n < 2 || conn[cn].dg_left)
++		return 0;
++	L = (long)conn[cn].buf[conn[cn].tail] << 8 | conn[cn].buf[(conn[cn].tail + 1) % RXSIZE];
++	if (n < 2 + L)
++		return 0;		/* (not all of it come yet) */
++	ring_get(cn);
++	ring_get(cn);
++	d = &ndbs[ndb_next];
++	d->ptr = d->ndata = (char *)ndb_buf[ndb_next];
++	ndb_next = (ndb_next + 1) & 3;
++	for (i = 0; i < L; i++) {
++		unsigned char c = (unsigned char)ring_get(cn);
++		if (i < (long)sizeof(ndb_buf[0]))
++			d->ndata[i] = (char)c;
++	}
++	d->len = (u16)(L < (long)sizeof(ndb_buf[0]) ? L : (long)sizeof(ndb_buf[0]));
++	d->next = 0;
++	credit(cn, 2 + L);
++	return (long)d;
++}
++
++long c_KRfree(const short *a) { (void)a; return 0; }
++
++/* CNgetinfo: a UDP connection's ports and hosts (STinG's CIB: protocol,
++   then the CAB's lport, rport, rhost, lhost; then the status) */
++static struct { u16 protocol, lport, rport; u32 rhost, lhost; u16 status; } __attribute__((packed)) cib;
++
++long c_CNgetinfo(const short *a)
++{
++	short cn = a[0];
++	u32 start = tos_hz200();
++	if (cn < 0 || cn >= NCONN || !conn[cn].used)
++		return 0;
++	pump();
++	/* (a UDP connection's port comes in the bridge's 'P' after its 'S':
++	   real STinG has it at UDP_open's return, so it is waited for here) */
++	while (conn[cn].udp && !conn[cn].lport && !conn[cn].refused && tos_hz200() - start < 400)
++		pump();
++	cib.protocol = conn[cn].udp ? 17 : 6;
++	cib.lport = conn[cn].lport;
++	cib.rport = conn[cn].rport;
++	cib.rhost = conn[cn].rhost;
++	cib.lhost = 0;
++	cib.status = 0;
++	return (long)&cib;
++}
++
+ long c_CNbyte_count(const short *a)
+ {
+ 	short cn = a[0];
+@@ -602,6 +740,8 @@ long c_CNget_block(const short *a)
+ 	if (cn < 0 || cn >= NCONN || !conn[cn].used)
+ 		return -9;
+ 	pump();
++	if (conn[cn].udp)
++		return udp_block(cn, buf, len);
+ 	/* the block transport: in runs, up to the ring's end and then from its
+ 	   start (byte by byte with the ring's arithmetic, the stand-in cost the
+ 	   CPU more than the program did) */
+diff --git a/common/tools/fakesting/fstart.S b/common/tools/fakesting/fstart.S
+index 3fcef76565..c3caa0c247 100644
+--- a/common/tools/fakesting/fstart.S
++++ b/common/tools/fakesting/fstart.S
+@@ -128,6 +128,9 @@ get_sr:
+ 	STUB	getvstr
+ 	STUB	UDP_open
+ 	STUB	UDP_send
++	STUB	KRfree
++	STUB	CNget_NDB
++	STUB	CNgetinfo
+ 
+ | ---- the serial line fed in the background: tx_tick on the system timer (etv_timer) ----
+ 	.dc.l	0x58425241		| XBRA
+diff --git a/common/tools/fakesting/serial_bridge.py b/common/tools/fakesting/serial_bridge.py
+index 22d4c14922..d9966264e7 100644
+--- a/common/tools/fakesting/serial_bridge.py
++++ b/common/tools/fakesting/serial_bridge.py
+@@ -18,6 +18,16 @@ unless --rate is given (a rig paces its server instead), and FROM_ATARI is
+ read as it grows. The Atari reads no faster than it makes room, so a
+ connection may have more on its way (BLOCK_WINDOW).
+ 
++UDP: a UDP connection's socket is connected to the far end the Atari named,
++and its port on this side goes to the Atari ('P'): the far end sends its
++datagrams there (EVideo's frames, docs/UDP.md). Each datagram goes to the
++Atari whole, its length first; one that finds no room (the Atari reading
++slower than they come) is lost, as a real card's ring loses it.
++FAKESTING_UDPDROP=N loses every Nth datagram on its way to the Atari, and
++FAKESTING_UDPSWAP=N holds every Nth back until the next has gone (a
++reordering): the rigs' loss and order (machines.py's network(udp_drop=,
++udp_swap=)).
++
+ A rig that presses keys or clicks while the bridge streams presses and
+ releases apart (keydown, 0.1 s, keyup; the button down, 0.1 s, up), never
+ with hatari-event keypress: Hatari passes the bytes to the MFP back to
+@@ -121,6 +131,43 @@ class Bridge:
+         if self.send(b"E" + bytes([cn]), cn, s):
+             log("conn %d closed by the server" % cn)
+ 
++    def udp_reader(self, cn, s):
++        """a UDP connection's datagrams to the Atari, each whole, its length
++        first; lost when the Atari has no room for it, or as
++        FAKESTING_UDPDROP and FAKESTING_UDPSWAP say"""
++        drop = int(os.environ.get("FAKESTING_UDPDROP", "0") or 0)
++        swap = int(os.environ.get("FAKESTING_UDPSWAP", "0") or 0)
++        s.settimeout(0.5)
++        n = lost = 0
++        held = None
++        while self.socks.get(cn) is s:
++            try:
++                d = s.recv(65536)
++            except socket.timeout:
++                continue
++            except OSError:
++                break
++            n += 1
++            if drop and n % drop == 0:
++                lost += 1
++                continue
++            if swap and n % swap == 0 and held is None:
++                held = d
++                continue
++            for x in ([d, held] if held is not None else [d]):
++                rec = struct.pack(">H", len(x)) + x
++                with self.cv:
++                    ok = self.credit.get(cn, 0) >= len(rec)
++                    if ok:
++                        self.credit[cn] -= len(rec)
++                if not ok:
++                    lost += 1
++                    continue
++                if not self.send(b"D" + bytes([cn]) + struct.pack(">H", len(rec)) + rec, cn, s):
++                    break
++            held = None
++        log("conn %d: UDP ended, %d datagrams, %d lost" % (cn, n, lost))
++
+     def run(self):
+         while True:
+             t = self.read(1)
+@@ -159,7 +206,8 @@ class Bridge:
+                     with self.cv:
+                         self.credit[cn] = self.window
+                     self.send(b"S" + bytes([cn, 1]))
+-                    threading.Thread(target=self.reader, args=(cn, s), daemon=True).start()
++                    self.send(b"P" + bytes([cn]) + struct.pack(">H", s.getsockname()[1]))
++                    threading.Thread(target=self.udp_reader, args=(cn, s), daemon=True).start()
+                 except OSError as e:
+                     log("conn %d: %s" % (cn, e))
+                     self.send(b"S" + bytes([cn, 0]))
+diff --git a/common/tools/machines.py b/common/tools/machines.py
+index ff97de7ee6..5fcf922d2c 100644
+--- a/common/tools/machines.py
++++ b/common/tools/machines.py
+@@ -607,7 +607,7 @@ class Machine:
+         self.with_accs = done
+         return done
+ 
+-    def network(self, rate=None, hold_ms=None, block=False, pool=None):
++    def network(self, rate=None, hold_ms=None, block=False, pool=None, udp_drop=0, udp_swap=0):
+         """FAKESTNG and its bridge; Hatari's serial arguments. hold_ms (or
+         AERA_FAKESTING_HOLDMS): interrupts held off that long a packet.
+         pool (or AERA_FAKESTING_POOL): the biggest output buffer TCP_open
+@@ -615,7 +615,9 @@ class Machine:
+         block: the block transport (fakesting.c, at the top), through two
+         files in C:\\AUTO instead of the serial port, for a rig that needs
+         a real network card's speed (pace its server to the rate wanted);
+-        no serial arguments then"""
++        no serial arguments then. udp_drop=N loses every Nth datagram on
++        its way to the Atari, udp_swap=N sends every Nth after the next
++        (serial_bridge.py's FAKESTING_UDPDROP and FAKESTING_UDPSWAP)"""
+         fs = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fakesting")
+         prg = os.path.join(fs, "FAKESTNG.PRG")
+         subprocess.run(["make", "-s", "-C", fs], check=True)     # rebuilt when its source changed
+@@ -635,12 +637,17 @@ class Machine:
+         for p in blk:
+             if os.path.exists(p):
+                 os.remove(p)
++        benv = dict(os.environ)
++        if udp_drop:
++            benv["FAKESTING_UDPDROP"] = str(udp_drop)
++        if udp_swap:
++            benv["FAKESTING_UDPSWAP"] = str(udp_swap)
+         if block:
+             for p in blk:
+                 open(p, "wb").close()
+             self.bridge = subprocess.Popen([sys.executable, os.path.join(fs, "serial_bridge.py")] + blk +
+                                            ["--block"] + (["--rate", str(rate)] if rate else []),
+-                                           stderr=open(self.hd.rstrip("/") + ".bridge.log", "w"))
++                                           stderr=open(self.hd.rstrip("/") + ".bridge.log", "w"), env=benv)
+             return []
+         out, inp = self.hd.rstrip("/") + ".st_out", self.hd.rstrip("/") + ".st_in"
+         for p in (out, inp):
+@@ -649,7 +656,7 @@ class Machine:
+             os.mkfifo(p)
+         self.bridge = subprocess.Popen([sys.executable, os.path.join(fs, "serial_bridge.py"), out, inp] +
+                                        (["--rate", str(rate)] if rate else []),
+-                                       stderr=open(self.hd.rstrip("/") + ".bridge.log", "w"))
++                                       stderr=open(self.hd.rstrip("/") + ".bridge.log", "w"), env=benv)
+         return ["--rs232-out", out, "--rs232-in", inp]
+ 
+     def stop(self):
