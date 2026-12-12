@@ -1,7 +1,7 @@
-# EVideo over UDP: a design note
+# EVideo over UDP: the design
 
-A proposal (decided 12 Dec 2026: frames and sound from the Pi to the Atari over UDP on port 8780, TCP the
-fallback, the library first). Nothing is built until it is approved. It extends [DESIGN.md](DESIGN.md) 3, and
+The design (decided 12 Dec 2026: frames and sound from the Pi to the Atari over UDP on port 8780, TCP the
+fallback, the library first; approved 12 Dec 2026, built in the order of 8, the bench first). It extends [DESIGN.md](DESIGN.md) 3, and
 changes nothing there for a Gateway or an EVideo that doesn't take part.
 
 ## 1. Why
@@ -122,8 +122,8 @@ session, with nothing lost and nothing played twice:
 - **Loss over a limit:** over 10% for 5 s once the rate has come down to its lowest. EVideo sends `tcp`.
 - **The Pi's side:** EVideo's reports stop for 5 s. The Pi ends the session, as a closed TCP connection does today.
 
-EVideo logs each step: UDP or TCP at the start, and why it fell back. Whether the user sees it is the
-owner's (10).
+EVideo logs each step: UDP or TCP at the start, and why it fell back. The user sees it in the
+Performance window (10).
 
 ## 7. Security (guidelines 7.3)
 
@@ -183,11 +183,10 @@ UDP; then the web sources (YouTube and the rest) over UDP, once the library has 
 - **The network row:** the hub's matrix on real STinG and MiNTnet (NetUSBee, CT63's, FireBee's), where the
   bench's figures are checked.
 
-## 10. What the owner decides
+## 10. What the user sees (decided 12 Dec 2026)
 
-1. **A setting or not.** Proposed: none in the dialog. UDP is used where it works and TCP where it doesn't, and
-   `UDP=0` in EVIDEO.INF turns it off, for a network that misbehaves.
-2. **What the user sees.** Proposed: the Performance window's footer names the way, "UDP" or "TCP" (for
-   example "240x144, 239 Col; UDP 64 KB/s, top 80; reads 17 ms"). No alert on a fallback, because the video goes
-   on; the log says why.
-3. **The name.** Proposed: "UDP" and "TCP" as they are, the words NETTEST and STinG's own tools use.
+1. **No setting in the dialog.** UDP is used where it works and TCP where it doesn't; `UDP=0` in EVIDEO.INF turns
+   it off, for a network that misbehaves.
+2. **The Performance window's footer names the way**, "UDP" or "TCP" (for example "240x144, 239 Col; UDP 64 KB/s,
+   top 80; reads 17 ms").
+3. **No alert on a fallback:** the video goes on, and the log says why.
