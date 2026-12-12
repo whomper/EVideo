@@ -34,6 +34,10 @@ These come from AERA-Atari's repo template and are the same in every app's CLAUD
 - **Build and test before every push:** `make` with no warnings and `make test`, plus this repo's
   own checks (below): `make itest` when network code changed, the Hatari rigs in `tests/hatari/` when
   the GEM side changed.
+- **The help file is up to date before every release** (decided 12 Dec 2026; guidelines 1.2, the gate's
+  step 1): docs/GUIDE.md and docs/front.json checked against the candidate (every menu item, key,
+  Settings row, INF key and alert, with the words on screen), and the candidate's message to the hub
+  says so with the commit; no go without that line.
 - **Versions and releases:** `VERSION` changes only in a release commit. A release: `tools/bump.py`,
   commit, push, then run the Release workflow on `main` with the notes (or push a tag `vX.Y` made with
   `git tag -a`); it tests, builds, tags vX.Y and publishes each file and the zip as a GitHub Release.

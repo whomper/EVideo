@@ -1,7 +1,8 @@
 # EVideo - user guide
 
 EVideo plays videos on every Atari with a screen 640 pixels wide: the ST and STE in monochrome or
-medium resolution, the TT, the Falcon in 16 or 256 colours or true colour. Give it a video's
+medium resolution, the TT, the Falcon in 16 or 256 colours or true colour, the FireBee, and a graphics
+card in 256 colours or 15, 16, 24 or 32-bit colour. Give it a video's
 address, from YouTube or most video sites, and it plays in a window, the picture in the screen's own
 colours.
 
@@ -9,22 +10,31 @@ colours.
 
 | File | What it is |
 |---|---|
-| `evideo.prg` | the program, for every ST, STE, TT and Falcon |
+| `evideo.prg` | the program, for every ST, STE, TT and Falcon, and a machine with a graphics card |
+| `vdec.ovl` | Direct's decoders, loaded only on a machine that plays Direct (see [[Direct]]) |
+| `tls.ovl`, `tls060.ovl`, `cacert.pem` | Direct's `https://` addresses (`tls060.ovl` on a CT63) |
 | `evideo.hyp`, `evideo.ref` | this guide, for EHypView or ST-Guide |
 | `icons/` | the desktop icons: `evideo.rsc` (`evideonv.rsc` under NVDI with its own palette), or `evideo.icn` and `evideomk.icn` |
 
 - **Install:** copy `evideo.prg` into a folder of its own, such as `C:\EVIDEO\`. It keeps its
-  settings (`evideo.inf`) beside itself.
+  settings (`evideo.inf`) beside itself (see [[The settings file]]).
+- **The FireBee** has its own package, `evideo-x.y-firebee.zip`, with its own `evideo.prg` (ColdFire code).
+  Started on another Atari, that one says "This evideo.prg is for the FireBee. On an ST, STE, TT or
+  Falcon, install EVideo's standard package." 
 - **This guide:** copy `evideo.hyp` and `evideo.ref` into `C:\GUIDES\`, or beside `evideo.prg`.
   **Help** in EVideo opens it in EHypView or ST-Guide.
 - **The Gateway:** EVideo plays through the Gateway's video service. Give its address in
   **Options > Settings..., Gateway** (see [[The Gateway]]).
 - **Play something:** choose **File > Open URL...** (Shift+^O), type or paste the video's
   address and press Return. The picture comes after a few seconds: the Gateway fetches the video
-  first.
+  first. An address typed without `http://` is taken as `https://`. Under it, **The last videos:**
+  lists the last ten opened, the newest first ("None yet" at first): click one to play it again.
+- **Handed a video:** a video dropped on EVideo's icon, or given on its command line (an `.evd` file,
+  an MP4 file or a video's address), plays at once; the desktop hands it over while EVideo runs too
+  (VA_START). Started by EWeb's Play, EVideo goes back to EWeb when you quit.
 
-**Needs:** TOS 1.04 or newer, MagiC, N.AES or XaAES; a screen 640 pixels wide (ST high or medium,
-TT medium or high, any Falcon mode 640 wide); 1 MB of memory; a network: STinG or MiNTnet, with a
+**Needs:** TOS 1.04 or newer, MagiC, N.AES or XaAES, or FireTOS; a screen 640 pixels wide (ST high or
+medium, TT medium or high, any Falcon mode 640 wide, a graphics card's); 1 MB of memory; a network: STinG or MiNTnet, with a
 NetUSBee, an EtherNEC or a serial line.
 
 **With STinG, set the Delay in `STING.CPX` to suit the machine:** 10 on a Falcon or TT, 25 to 50 on
@@ -36,9 +46,11 @@ an ST. STinG looks at the network card that often, and a video needs every byte 
   link to an MP4 file.
 - **The picture in the screen's own colours:** in monochrome, black and white dots; in 4 and 16
   colours, the video's own colours while its window is on top (or the screen's, as Settings say);
-  in 256 colours the video's 64 colours beside the desktop's own; in true colour, true colour.
-- **With its sound** on an STE, a TT, a Falcon and a FireBee, as the machine plays it (8-bit mono
-  at 12.5 kHz unless Settings say otherwise). A plain ST plays the picture only.
+  in 256 colours on a Falcon or TT, the video's own 239 colours, with the desktop's first 16 kept
+  (on a graphics card, 64 colours beside the desktop's own); in true colour, true colour.
+- **With its sound** on an STE, a TT, a Falcon and a FireBee, as the machine plays it (12-bit mono
+  at 12.5 kHz where 16-bit sound plays, else 8-bit mono, unless Settings say otherwise). A plain ST
+  plays the picture only.
 - **Pause, and go back or on:** Space pauses and plays on; the Left and Right keys, and the two
   buttons beside Play, go 10 seconds back and on; a click on the position bar goes there, and the
   bar held follows the pointer, its time with it, until it is let go (as EPlay's). The + and - keys
@@ -50,15 +62,23 @@ an ST. STinG looks at the network card that often, and a video needs every byte 
   while the processor has room (it is used to the full), every frame comes on time and the sound stays
   whole; it steps back at once when it is too much. Each step joins without a pause: the video plays on
   from what has come while the next comes. The window's info line shows the size and rate playing.
-  The next video starts at the step Auto reached.
+  The first video starts small (160 x 96 in colour, 320 x 200 in monochrome, 12.5 frames a
+  second) and Auto measures once the first seconds have come; the next video starts at the step
+  Auto reached.
+- **Fewer bytes for the same picture:** with the AERA Gateway 1.91 or later, the pictures in 16 and
+  256 colours, ST low and true colour come as a codebook: a group of dots seen before is sent as its
+  number. Nothing to set: EVideo asks for it, and an older Gateway sends the pictures as before.
 
 ## Windows and menus
 
 EVideo's window holds the picture at the top, and under it a strip of controls. View > Performance
 opens a second, small one (see [[The Performance window]]).
 
-- **The info line** under the window's title says what EVideo is doing: "The Gateway is fetching
-  the video...", "Playing: 0:42 of 12:14", "Paused.", "The end."
+- **The info line** under the window's title says what EVideo is doing: "File > Open URL... to
+  play a video.", "Connecting to the Gateway...", "The Gateway is fetching the video...", "Opening
+  the video...", the size and rate playing ("Auto: 240 x 144, 12.5 frames a second", without
+  "Auto: " where Settings chose both; "Playing." for a file), "Paused.", "Stopped.", "The end.",
+  "Saved." or "Not saved." Where the video is, its time, is on the strip.
 - **The strip:** the same controls as EPlay's: Play/Pause in the middle, the 10 s buttons either side of
   it (10 seconds back and on), Previous and Next further out (dim: they wait for a list of videos); under
   them the time played, the position bar (click on it to go there) and the video's length; the volume on
@@ -68,8 +88,13 @@ opens a second, small one (see [[The Performance window]]).
   (Shift+^L) your Jellyfin's videos (see [[The library]]); Save as...
   (Shift+^S) the video played, once all of it is in memory (see [[Saving a video]]); Quit (^Q).
 - **View:** Performance, the window of how EVideo keeps up.
-- **Play:** Play/Pause (Space), Stop (Clr Home), 10 s back (Left), 10 s on (Right).
-- **Options:** Settings... (^,); Write a log.
+- **Play:** Play/Pause (Space), Stop (ClrHome), 10 s back (Left), 10 s on (Right).
+- **Options:** Settings... (^,); Write a log: `evideo.log` beside the program. Through the Gateway it
+  has the request and the Gateway's answer and version, Auto's steps, the library's requests, and a
+  line every 10 seconds: "10 s: 58 KB/s, reads 160 ms apart at most; 12.0 frames a second, 4 late;
+  1440 ms ready" (the rate the video came at, the longest wait between two reads of the network, the
+  frames shown and how many came late, and how much of the video was ready ahead). Send it with a
+  report of a fault.
 - **Help:** EVideo help (Help), this guide; Keys...
 
 ## The library
@@ -102,8 +127,11 @@ is used for that once and kept nowhere; EVideo keeps the key Jellyfin gives.
   the Gateway a few seconds are enough; a video all in memory has the rest of it ready.
 - **Kept:** how much of the video is kept in memory to jump back in, of its length, and the memory it
   takes.
-- **The line at the bottom:** the picture's size and colours, and the rate the video comes at
-  ("from a file" for a saved video, "all in memory" once all of it has come).
+- **The line at the bottom:** the picture's size and colours, then the network: for example
+  "240x144, 239 Col; 46 KB/s, top 97; reads 17 ms": the rate the video comes at now, the most it
+  came at ("top"), and the longest wait between two reads of the network ("reads"). "from a file"
+  for a saved video, "all in memory" once all of it has come, "Connecting..." before the picture,
+  "Nothing plays." with no video.
 
 A click in the window folds it to one line (the processor, the frames and the video ready) and back.
 EVideo opens it again at the start where it was if it was open at the end, in the same view.
@@ -137,8 +165,8 @@ play an MP4 itself, without the Gateway: H.264 pictures and AAC sound, decoded o
   give parts (most do). An `https://` address takes `tls.ovl` (on a CT63 `tls060.ovl`) and
   `cacert.pem` beside `evideo.prg`, as the zip has them.
 
-Direct plays in true colour, and in 256 colours (the Falcon's, or a graphics card's) in the
-family's 64 picture colours, dithered, held while EVideo's window is on top. The video plays at
+Direct plays in true colour, and in 256 colours (the Falcon's, or a graphics card's) in 216
+colours (registers 16 to 231), dithered, held while EVideo's window is on top. The video plays at
 its own size; small ones (up to 256 x 144 or so) suit these machines best. Where the machine can't
 keep up, EVideo leaves pictures out and keeps to the sound. With **Write a log** on, `evideo.log`
 has a line for each second of a Direct video: the time its pictures, their colours and its sound
@@ -151,7 +179,7 @@ took, and the pictures shown and left out. YouTube needs the Gateway.
 | Space | Play and pause |
 | Left, Right | 10 seconds back and on |
 | +, - | Volume up and down, a step at a time |
-| Clr Home | Stop |
+| ClrHome | Stop |
 | Esc, Undo | Stop a video that is still coming |
 | ^O | Open a saved video |
 | Shift+^O | Open URL |
@@ -171,7 +199,7 @@ default button.
 **Picture:**
 
 - **Size:** the picture's size on the screen: Auto, 160 x 96, 240 x 144, 320 x 200, 480 x 300, or 640 x 400
-  where the screen has the room. The picture keeps the video's shape inside it. Auto measures and
+  where the screen has the room (480 x 300 and 640 x 400 are greyed on a screen under 400 lines). The picture keeps the video's shape inside it. Auto measures and
   climbs (as above). A larger picture
   needs more of the network and of the processor: if a size you choose can't keep up (the sound
   crackles, or the picture stops and goes), choose a smaller size or fewer frames a second.
@@ -189,16 +217,21 @@ default button.
 
 - **Sound:** the video's sound, on or off. Off, the Gateway sends none, and the network has more
   room for the picture.
-- **Quality:** the sound as this Atari plays it, from 8-bit mono at 12.5 kHz (12 KB a second of the
-  network) to 16-bit stereo at 49 kHz on a Falcon. What the Atari doesn't play is greyed. More
-  quality takes more of the network: on a slow one, the picture keeps fewer frames.
+- **Quality:** the sound as this Atari plays it: "12-bit mono, 12.5 kHz" (the first where 16-bit
+  sound plays, 18 KB a second of the network), "12-bit mono, 25 kHz", "12-bit stereo, 25 kHz",
+  "Compact mono, 12.5 kHz" (the least: 12 KB a second, a little rougher), the 8-bit ones (the first
+  on an STE or TT, 12 KB a second at 12.5 kHz), and 16-bit stereo up to 49 kHz on a Falcon. 12-bit
+  and Compact are made into 16-bit on the Atari. What the Atari doesn't play is greyed. More quality
+  takes more of the network: on a slow one, the picture keeps fewer frames.
 
 The sound is the video's clock: when the network falls behind, the sound pauses a moment and the
 picture waits with it. Another program playing sound keeps it: the video then plays without, and
 the info line says so. A plain ST has no sound EVideo plays: the page is greyed there.
 
-**Library:** the platform (None or Jellyfin), the server, your user name and password, and **Sign in**
-(see [[The library]]); "Signed in" beside it once Jellyfin has taken them.
+**Library:** the platform (None or Jellyfin; "Jellyfin beside the AERA Gateway."), the server, your
+user name and password, and **Sign in** (see [[The library]]); "Signed in" beside it once Jellyfin
+has taken them, else "Not signed in". Sign in with no platform chosen says "Choose the library's
+platform first."; a refusal says "Not signed in:" and Jellyfin's reason.
 
 **Gateway:**
 
@@ -206,8 +239,8 @@ the info line says so. A plain ST has no sound EVideo plays: the page is greyed 
   decoded on this Atari, without the Gateway (see [[Direct]]). Direct is offered on a 68040, a
   68060 (a CT63) or a 68080 (a V4SA) with its FPU, and on the FireBee, with `vdec.ovl` beside
   `evideo.prg`. YouTube and the other sites still go through the Gateway.
-- **Address and Port:** the Gateway's address on your network, and its video service's port,
-  8780.
+- **Through the Gateway: Address and Port:** the Gateway's address on your network, and its video
+  service's port, 8780.
 
 ## The Gateway
 
@@ -232,6 +265,54 @@ network, such as 192.168.1.20) and Port 8780.
 - **The desktop's colours change while a video plays:** in 16 or 4 colours the picture takes them
   while its window is on top. Untick "The video's own colours" in Settings to keep them.
 - **"No video at that address"** The Gateway can't find a video there: check the address.
+- **The Gateway's other reasons**, shown as it gives them: "Not a video's address" (not a video
+  site's page or a video file), "The address is on the home network" (the Gateway fetches only from
+  the internet), "No such host", "The site took too long", "Too many videos at once" (another is still
+  playing from the Gateway: wait a moment), "No such video in Jellyfin", "Jellyfin isn't answering on
+  the Gateway.".
+- **"EVideo plays on screens of 2, 4, 16 or 256 colours, true colour and monochrome."** The screen's
+  mode isn't one EVideo draws in: choose another in the desktop.
+- **"EVideo: not enough memory for the video."**, **"There isn't enough memory to play the video."**,
+  **"Not enough memory to save the video."** Close another program, or choose a smaller Size.
+- **"This video is larger than the memory EVideo can keep it in (N KB of N KB)."** A saved video too
+  large for this machine.
+- **"EVideo can't open that file."**, **"EVideo can't write that file."**, **"The video couldn't be
+  written: is the disk full?"** The disk or the folder.
+- **"This video was saved on a screen of another kind: it plays only on one with as many colours."**
+- **"EVideo can't play this MP4 here: ..."**, **"EVideo can't play this video: ..."** Direct: the file
+  isn't H.264 and AAC, or the machine can't play it (see [[Direct]]).
+- **"The video's stream is damaged."**, **"The Gateway sent another picture format than asked
+  for."** Update the AERA Gateway; play the video again.
+- **"The Gateway closed the connection."**, **"The file ends before the video does."** The video
+  stopped coming: play it again.
+- **"No sound: not enough ST RAM for it, or a rate this Atari doesn't play."**, **"This Atari doesn't
+  play this sound: the video plays without it."**, **"Another program has the sound: the video plays
+  on without it."** Choose another Quality, or close the other program.
+- **"The port is a number from 1 to 65535. The Gateway's video service listens on 8780."**
+- **A long pause:** after about nine and a half minutes paused, the Gateway lets the video go; Play
+  then asks it again from the same place.
+
+## The settings file
+
+EVideo keeps its settings in `evideo.inf` beside `evideo.prg`, a line each, `KEY=value`, with a
+note above each. Settings writes it; it can also be edited by hand while EVideo isn't running.
+
+| Key | What it holds |
+|---|---|
+| GATE, GATEPORT | the Gateway's address and its video service's port (8780) |
+| SIZE | 0 Auto, 1 160x96, 2 240x144, 3 320x200, 5 480x300, 4 640x400 |
+| COLOURS | 0 the screen's, 1 grey, 2 black and white |
+| FPS | 0 Auto, 1 6.25, 2 10, 3 12.5, 4 25 |
+| OWNCOLOURS | 1: with 16 or 4 colours, the video's own while its window is on top |
+| SOUND, SOUNDQUALITY, VOLUME | sound on (1) or off (0); its quality, 0 to 10 as the Quality list; the volume, 0 silent to 24 full |
+| ROUTE | play through: 0 the Gateway, 1 Direct |
+| LOG | 1: Write a log |
+| SYSFSEL | 1: Use the system file selector |
+| AUTO | what Auto measured fits, as size,fps (EVideo writes it) |
+| LIBRARY, LIBSERVER, LIBUSER, LIBUID, LIBKEY, LIBDEVICE, LIBVIEW | the library: 0 none or 1 Jellyfin, and your account (the key Jellyfin gave; never the password) |
+| ADDRESS, URL1 to URL10 | the last video's address; Open URL's last videos |
+| FOLDER | the folder a video was last opened from or saved to |
+| WINDOW, LIBWINDOW, LOADWINDOW | the windows' places, and whether the library and Performance windows were open |
 
 ## About
 
