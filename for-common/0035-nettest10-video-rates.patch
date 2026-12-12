@@ -1,0 +1,330 @@
+diff --git a/common/tests/netbench/getsting.sh b/common/tests/netbench/getsting.sh
+new file mode 100644
+index 0000000000..a22c85b154
+--- /dev/null
++++ b/common/tests/netbench/getsting.sh
+@@ -0,0 +1,36 @@
++#!/bin/sh
++# SPDX-License-Identifier: GPL-2.0-or-later
++# Copyright (C) 2026 AERA | Erez Yaary
++# STinG 1.26 for the rigs (stingrig.py, common/net/enec/test/run.py --sting DIR):
++#   sh getsting.sh [DIR]        ->  DIR/AUTO/STING.PRG, DIR/STING/TCP.STX, UDP.STX ...
++# DIR defaults to build/sting126 here, which git leaves out (common/tests/*/build/).
++#
++# STinG is Peter Rottengatter's, later Ulf Ronald Andersson's: freeware ("The copyright
++# to updated versions remains property of Peter Rottengatter, and the release form
++# remains FREEWARE, as originally defined by him": the release's HISTORIC/*.TXT), its
++# sources published since (github.com/th-otto/STinG). The release itself, sting126.zip
++# (kernel 01.26, TCP.STX 01.35, UDP.STX 01.46), is fetched from James Haslam's Atari
++# pages, which have carried it for years, and checked by its SHA-256. It is fetched for
++# testing alone and never put in git nor sent anywhere. (th-otto/STinG's `orig` branch
++# holds no 1.26 binaries: its release folder is older, TCP.STX 01.12.)
++set -e
++HERE=$(cd "$(dirname "$0")" && pwd)
++DIR=${1:-$HERE/build/sting126}
++URL=https://jfhaslam.atari.org/downloads/sting126.zip
++SUM=35502cd31012c33ede02b923f3acd990cbb27727480e3e7b117ab70cd96038ad
++if [ -f "$DIR/AUTO/STING.PRG" ] && [ -f "$DIR/STING/TCP.STX" ]; then
++	echo "$DIR"
++	exit 0
++fi
++mkdir -p "$DIR"
++curl -sSfL -o "$DIR/sting126.zip" "$URL"
++echo "$SUM  $DIR/sting126.zip" | sha256sum -c --quiet -
++(cd "$DIR" && unzip -q -o sting126.zip)
++# the files the rigs use, each checked too
++(cd "$DIR" && sha256sum -c --quiet - <<EOF
++6c6f5843798adc20d0fb7216eb3d5f6a0609cd2e0d4b2673460fe476a13142c8  AUTO/STING.PRG
++1dc95b8a744deee20f0086d90bc21a5b178082d1efc51a3d15ff3f21ed618a4d  STING/TCP.STX
++b862158b76b3558e71399bb235adba3e6f32c737f279bf2586b7ac2ebf66b613  STING/UDP.STX
++EOF
++)
++echo "$DIR"
+diff --git a/common/tests/netbench/netbench.py b/common/tests/netbench/netbench.py
+index 9b38ddb1f4..ecc39009af 100644
+--- a/common/tests/netbench/netbench.py
++++ b/common/tests/netbench/netbench.py
+@@ -10,7 +10,7 @@ on the Atari:
+ 
+ It listens on port 8799, UDP and TCP, until Ctrl+C and answers the
+ Atari's commands, printing what each test saw:
+-    UDP HELLO              -> HELLO netbench 4
++    UDP HELLO              -> HELLO netbench 5
+     UDP SINK / SINKEND     count the Atari's 'D' datagrams -> SINKSTAT bytes datagrams ms
+     UDP SOURCE kbs ms size send 'D' datagrams at kbs KB/s for ms -> SOURCEEND sent ms
+     UDP ECHO / ECHOEND     send each 'E' datagram back
+@@ -21,6 +21,7 @@ Atari's commands, printing what each test saw:
+                               its longest wait to hand bytes on (version 4)
+     TCP "SINK\n"           count the bytes after the line until the Atari closes
+     TCP "SOURCE ms\n"      send ms of bytes (each its offset's low 8 bits), then close
++    TCP "SOURCE ms kbs\n"  the same at kbs KB/s, a segment at a time (version 5: NETTEST 10's video rates)
+ """
+ import socket
+ import struct
+@@ -29,7 +30,7 @@ import threading
+ import time
+ 
+ PORT = 8799
+-VERSION = 4
++VERSION = 5
+ 
+ 
+ def tcp_info(conn):
+@@ -139,8 +140,9 @@ class Bench:
+                 self.tcp_last = (n, ms)
+                 self.tcp_sinks += 1
+                 self.log("TCP: received %d bytes in %d ms: %.1f KB/s" % (n, ms, n / 1024 / (ms / 1000)))
+-            elif cmd[:1] == ["SOURCE"] and len(cmd) == 2:
++            elif cmd[:1] == ["SOURCE"] and len(cmd) in (2, 3):
+                 ms = max(1, min(int(cmd[1]), 30000))
++                pace = int(cmd[2]) * 1024.0 if len(cmd) == 3 else 0.0     # KB/s (version 5), else as fast as it goes
+                 # a small send buffer: what is still queued when the time is
+                 # up reaches the Atari soon after (Linux doubles it: 32 KB)
+                 conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16384)
+@@ -149,7 +151,14 @@ class Bench:
+                 stall = 0.0     # the longest send() (the Atari's window shut, or a loss)
+                 while time.monotonic() - t0 < ms / 1000.0:
+                     t = time.monotonic()
+-                    off += conn.send(memoryview(buf)[off % len(buf):])
++                    if pace:
++                        due = int((t - t0) * pace) + 1460 - off      # (a segment at a time, at the rate)
++                        if due <= 0:
++                            time.sleep(0.001)
++                            continue
++                        off += conn.send(memoryview(buf)[off % len(buf):off % len(buf) + min(due, 1460)])
++                    else:
++                        off += conn.send(memoryview(buf)[off % len(buf):])
+                     stall = max(stall, time.monotonic() - t)
+                 info = tcp_info(conn)
+                 conn.shutdown(socket.SHUT_WR)
+diff --git a/common/tests/netbench/readme.txt b/common/tests/netbench/readme.txt
+index 6be0b0cf86..955ee8a5bb 100644
+--- a/common/tests/netbench/readme.txt
++++ b/common/tests/netbench/readme.txt
+@@ -7,6 +7,21 @@ same measurements as NETTEST 2, but through STinG: ping, UDP both ways,
+ echo, and TCP both ways. Run it once with ENEC.STX and once with
+ AERANEC.STX to compare the two drivers on your machine.
+ 
++What NETTEST 10 adds: the video's rates
++  - A part 7 before the last: the Pi sends for 4 s at 64, 96 and 128 KB/s,
++    as EVideo's pictures come, once by UDP (1456-byte datagrams) and once
++    by TCP (netbench.py 5 paces it), each read into a buffer as a player
++    reads. Each line gives what arrived, what was lost (UDP), the longest
++    gap between arrivals, and the share of the processor the network took:
++    a fixed piece of work is done between reads, and the pieces done are
++    counted against the same loop with nothing coming ("with nothing
++    coming: N pieces of work a tick"). At the end, one line a rate: "At 96
++    KB/s: UDP 96 KB/s with the processor 21.1% taken, TCP 96 KB/s with
++    45.8%." It needs netbench.py 5 on the Pi (TCP "SOURCE ms kbs").
++  - STinG 1.26 for the rigs: sh getsting.sh [DIR] fetches the release
++    (sting126.zip, checked by its SHA-256) into build/sting126 for
++    stingrig.py's --sting. Freeware; never put in git.
++
+ What NETTEST 7 adds: a test without a Pi
+   - Run nettest4.ttp with WEB as its parameter (or press Return alone when
+     it asks for the Pi's address). It downloads 2,000,000 bytes five
+diff --git a/common/tests/netbench/stnettest.c b/common/tests/netbench/stnettest.c
+index 10bf9f7162..93f53adc88 100644
+--- a/common/tests/netbench/stnettest.c
++++ b/common/tests/netbench/stnettest.c
+@@ -1043,6 +1043,163 @@ static void part_receive(void)
+ 	}
+ }
+ 
++
++/* ---- 7 the video's rates (NETTEST 10): the Pi sending at 64, 96 and 128 KB/s,
++   as EVideo's frames come, by UDP (1456-byte datagrams, a 12-byte head short
++   of 1468) and by TCP (netbench 5's paced SOURCE), each read into a ring as a
++   player would, with a fixed piece of work done between reads: how many of
++   those pieces got done against the same loop with nothing coming is the
++   share of the processor the network took (STinG, the driver and the reads) */
++static int tcp_connect(u16 obuf, const char *cmd);
++static volatile u32 spin_sink;
++static u8 ring[65536] __attribute__((aligned(4)));
++
++static void spin(void)
++{
++	u32 i, v = spin_sink;
++	for (i = 0; i < 64; i++)
++		v = v * 33 + i;
++	spin_sink = v;
++}
++
++#define WINDOW 600		/* 3 s of the 200 Hz clock */
++static u32 idle_units;		/* pieces a 200 Hz tick, nothing coming: the baseline x 100 */
++
++static void idle_baseline(void)
++{
++	u32 t0, units = 0, k;
++	drain();
++	t0 = hz();
++	while (hz() - t0 < 400) {	/* (the same steps as a row's loop: a read, 16 pieces, the clock) */
++		(void)udp_recv();
++		for (k = 0; k < 16; k++)
++			spin();
++		units += 16;
++	}
++	idle_units = units * 100 / (hz() - t0);
++}
++
++/* the share of the processor taken, in tenths of a per cent, from pieces done in ticks */
++static u32 taken(u32 units, u32 ticks)
++{
++	u32 per = ticks ? units * 100 / ticks : 0;
++	if (!idle_units || per >= idle_units)
++		return 0;
++	return (idle_units - per) * 1000 / idle_units;
++}
++
++static u32 rate_rows[2][3][2];	/* [udp, tcp][rate][KB/s arrived, taken] for the summary */
++
++static void part_rates(void)
++{
++	static const int rates[3] = { 64, 96, 128 };
++	int k;
++	char a[16];
++	say("\r\n7. The video's rates: the Pi sending 4 s at each, read as a player reads\r\n");
++	idle_baseline();
++	snprintf(line, sizeof(line), "   with nothing coming: %lu pieces of work a tick\r\n", (unsigned long)(idle_units / 100));
++	say(line);
++	for (k = 0; k < 3; k++) {
++		char cmd[60];
++		u32 got = 0, n = 0, t0, tfirst = 0, tlast = 0, units = 0, gap = 0, at = 0;
++		unsigned long sent = 0;
++		u32 lost, pct, tk;
++		/* UDP */
++		drain();
++		snprintf(cmd, sizeof(cmd), "SOURCE %d 4000 1456", rates[k]);
++		if (!ask_flood(cmd)) {
++			say("   the Pi's netbench.py doesn't answer\r\n");
++			return;
++		}
++		t0 = hz();
++		for (;;) {
++			u32 j;
++			int r = udp_recv();
++			if (r > 5 && rx[0] == 'D') {
++				u32 now = hz();
++				memcpy(ring + (at & 0xF000), rx, (size_t)r);	/* (as a player puts it in its ring) */
++				at += 4096;
++				if (!tfirst)
++					tfirst = now;
++				else if (now - tlast > gap)
++					gap = now - tlast;
++				tlast = now;
++				got += (u32)r;
++				n++;
++			} else if (r >= 9 && !memcmp(rx, "SOURCEEND", 9)) {
++				unsigned long v[2] = { 0, 0 };
++				memcpy(answer, rx, (size_t)(r < 199 ? r : 199));
++				answer[r < 199 ? r : 199] = 0;
++				nums(answer, v, 2);
++				sent = v[0];
++				break;
++			}
++			for (j = 0; j < 16; j++)
++				spin();
++			if (tfirst && hz() - tfirst < WINDOW)	/* (the work counted in the flood's first 3 s) */
++				units += 16;
++			if (hz() - t0 > 2000)
++				break;
++		}
++		lost = sent > n ? (u32)sent - n : 0;
++		pct = sent ? lost * 1000 / (u32)sent : 0;
++		tk = taken(units, WINDOW);
++		kbs(a, sizeof(a), got, tlast > tfirst ? tlast - tfirst : 1);
++		snprintf(line, sizeof(line), "   UDP %3d KB/s: %s KB/s arrived, %lu of %lu lost (%lu.%lu%%), the longest gap %lu ms, "
++			 "the processor %lu.%lu%% taken\r\n", rates[k], a, (unsigned long)lost, sent,
++			 (unsigned long)(pct / 10), (unsigned long)(pct % 10), (unsigned long)gap * 5,
++			 (unsigned long)(tk / 10), (unsigned long)(tk % 10));
++		say(line);
++		rate_rows[0][k][0] = kbs_whole(got, tlast > tfirst ? tlast - tfirst : 1);
++		rate_rows[0][k][1] = tk;
++		log_flush();
++		/* TCP, paced by the Pi at the same rate */
++		{
++			short cn;
++			drain();
++			snprintf(cmd, sizeof(cmd), "SOURCE 4000 %d\n", rates[k]);
++			cn = tcp_connect(0, cmd);
++			if (cn < 0)
++				return;
++			got = units = gap = 0;
++			tfirst = tlast = 0;
++			t0 = hz();
++			while (hz() - t0 < 1600) {
++				u32 j;
++				short c = count(cn);
++				if (c > 0) {
++					short m = get_block(cn, buf, c > (short)sizeof(buf) ? (short)sizeof(buf) : c);
++					if (m > 0) {
++						u32 now = hz();
++						memcpy(ring + (at & 0xF000), buf, (size_t)m);
++						at += 4096;
++						if (!tfirst)
++							tfirst = now;
++						else if (now - tlast > gap)
++							gap = now - tlast;
++						tlast = now;
++						got += (u32)m;
++					}
++				} else if (c == E_EOF || (c < 0 && c != E_NODATA))
++					break;
++				for (j = 0; j < 16; j++)
++					spin();
++				if (tfirst && hz() - tfirst < WINDOW)
++					units += 16;
++			}
++			tcp_close(cn);
++			tk = taken(units, WINDOW);
++			kbs(a, sizeof(a), got, tlast > tfirst ? tlast - tfirst : 1);
++			snprintf(line, sizeof(line), "   TCP %3d KB/s: %s KB/s arrived, the longest gap %lu ms, the processor %lu.%lu%% taken\r\n",
++				 rates[k], a, (unsigned long)gap * 5, (unsigned long)(tk / 10), (unsigned long)(tk % 10));
++			say(line);
++			rate_rows[1][k][0] = kbs_whole(got, tlast > tfirst ? tlast - tfirst : 1);
++			rate_rows[1][k][1] = tk;
++			log_flush();
++		}
++	}
++}
++
+ /* ---- 4 echo */
+ static void part_echo(void)
+ {
+@@ -1759,7 +1916,7 @@ int main(void)
+ 			web = 1;
+ 	}
+ 	cols_find();
+-	say("NETTEST 9: the network through STinG and its driver\r\n");
++	say("NETTEST 10: the network through STinG and its driver\r\n");
+ 	if (!d || memcmp(d->magic, "STiKmagic", 10)) {
+ 		say("STinG isn't loaded. Boot with STinG and the port to the Pi on, then run NETTEST4 again.\r\n");
+ 		key_wait();
+@@ -1861,6 +2018,9 @@ int main(void)
+ 			delta("the driver in it", &s0);
+ 			part_tcp_receive();	/* each run's own */
+ 			snap(&s0);
++			part_rates();		/* NETTEST 10 */
++			delta("the driver in it", &s0);
++			snap(&s0);
+ 			part_receive();		/* last: past what it can take, a driver may stop */
+ 			delta("the driver in it", &s0);
+ 		}
+@@ -1874,6 +2034,17 @@ int main(void)
+ 			 "TCP, the fastest: the Falcon sending %lu KB/s, the Pi sending %lu KB/s.\r\n",
+ 			 drv, ver, by, (unsigned long)best_rx, (unsigned long)best_tcp_tx, (unsigned long)best_tcp_rx);
+ 		say(line);
++		{
++			int k;
++			static const int rates[3] = { 64, 96, 128 };
++			for (k = 0; k < 3; k++) {
++				snprintf(line, sizeof(line), "At %d KB/s: UDP %lu KB/s with the processor %lu.%lu%% taken, TCP %lu KB/s with %lu.%lu%%.\r\n",
++					 rates[k], (unsigned long)rate_rows[0][k][0], (unsigned long)(rate_rows[0][k][1] / 10),
++					 (unsigned long)(rate_rows[0][k][1] % 10), (unsigned long)rate_rows[1][k][0],
++					 (unsigned long)(rate_rows[1][k][1] / 10), (unsigned long)(rate_rows[1][k][1] % 10));
++				say(line);
++			}
++		}
+ 	} else
+ 		say("\r\nThe Pi's netbench.py doesn't answer on port 8799: start it on the Pi, then run NETTEST4 again.\r\n"
+ 		    "Without a Pi, run NETTEST4 WEB: downloads from a speed test server on the internet.\r\n");
