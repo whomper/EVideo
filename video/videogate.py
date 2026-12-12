@@ -72,8 +72,9 @@ beside this file). The Atari only copies. The protocol is EVideo's
                 P / G                 pause / go on
                 T off                 no more UDP: the rest over this TCP
                                       connection, from off
-              The Pi paces it (3 datagrams, then a pause; the rate up a
-              tenth with no loss, halved past a tenth lost; 4 KB/s the
+              The Pi paces it (3 datagrams, then a pause; over each 40
+              datagrams the rate up a fifth with none lost, halved past a
+              tenth lost; 4 KB/s the
               least; the last sent again when the Atari's place stands
               0.4 s), never more ahead
               of off than the ring's free bytes. An older service ignores
@@ -237,6 +238,7 @@ class UdpSink:
         self.refresh = False            # a whole picture asked for
         self.last_report = time.time()
         self.ack_at = self.tail_at = time.time()
+        self.w_got = self.w_lost = 0
         self.datagrams = self.again = self.lost_said = 0
         self.ended = False
         threading.Thread(target=self.pace, daemon=True).start()
@@ -372,10 +374,16 @@ class UdpSink:
                         off, got, lost, free = (int(x) for x in w[1:5])
                         self.acked = max(self.acked, min(off, self.sent))
                         self.free = max(0, free)
-                        if got + lost and lost * 10 > got + lost:      # past a tenth: halved (1.6)
-                            self.rate = max(UDP_MIN, self.rate * 0.5)
-                        elif not lost:
-                            self.rate = min(UDP_MAX, self.rate * 1.1)
+                        # (judged over 40 datagrams or more: a report's few at a low rate, one lost
+                        # among three, halved the rate down to its least, 1.6)
+                        self.w_got += got
+                        self.w_lost += lost
+                        if self.w_got + self.w_lost >= 40:
+                            if self.w_lost * 10 > self.w_got + self.w_lost:    # past a tenth: halved
+                                self.rate = max(UDP_MIN, self.rate * 0.5)
+                            elif not self.w_lost:
+                                self.rate = min(UDP_MAX, self.rate * 1.2)
+                            self.w_got = self.w_lost = 0
                         # (2% to a tenth: as it is; 1.5 took a quarter off past 2%, and a network that
                         # loses a datagram in fifteen whatever the rate fell to the least, 1.6)
                         if off > self.acked:
@@ -411,8 +419,9 @@ class UdpSink:
             r, self.refresh = self.refresh, False
             return r
 
-    def finish(self, wait=10.0):
-        """the end: until the Atari has it all (asks answered meanwhile), wait seconds at most"""
+    def finish(self, wait=300.0):
+        """the end: until the Atari has it all (asks answered meanwhile), while it reports, wait seconds
+        at most (1.5's 10 s closed the session on a slow link with a gap still open, its Atari stuck, 1.6)"""
         self.ended = True
         t = time.time() + wait
         with self.cv:

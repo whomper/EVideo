@@ -252,11 +252,17 @@ class UdpAtari:
         self.tcp = b""
 
     def have(self):
-        """the stream's bytes from 0 up to the first gap"""
+        """the stream's bytes from 0 up to the first gap (pieces sent again may start inside others)"""
         out, off = bytearray(), 0
-        while off in self.data:
-            out += self.data[off]
-            off += len(self.data[off])
+        while True:
+            if off in self.data:
+                d = self.data[off]
+            else:
+                d = next((v[off - o:] for o, v in self.data.items() if o < off < o + len(v)), None)
+                if d is None:
+                    break
+            out += d
+            off += len(d)
         return bytes(out)
 
     def run(self, limit=60):
