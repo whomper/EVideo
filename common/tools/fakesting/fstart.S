@@ -128,6 +128,9 @@ get_sr:
 	STUB	getvstr
 	STUB	UDP_open
 	STUB	UDP_send
+	STUB	KRfree
+	STUB	CNget_NDB
+	STUB	CNgetinfo
 
 | ---- the serial line fed in the background: tx_tick on the system timer (etv_timer) ----
 	.dc.l	0x58425241		| XBRA
