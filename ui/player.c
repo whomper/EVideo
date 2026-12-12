@@ -1241,9 +1241,22 @@ static void got_palette(const AVS_PKT *p)
 		pal_len = 0;
 	else
 		memcpy(pal_pkt, p->body - 8, (size_t)pal_len);
+	if (FULL8 && (first < 16 || first + count > 255)) {
+		/* GEM's registers, 0-15 and 255 (the menus, the windows, the
+		   desktop), never the picture's, whatever a Gateway sends: one
+		   older than the f8 of 10 Dec 2026 sends 0-255 (the picture's
+		   few pixels in those pens then show GEM's colours) */
+		int cut = first < 16 ? 16 - first : 0;
+		evlog("the Gateway's palette %d-%d: GEM's 0-15 and 255 kept (an older Gateway)", first, first + count - 1);
+		rgb += cut * 3;
+		count -= cut;
+		first += cut;
+		if (first + count > 255)
+			count = 255 - first;
+		if (count < 0)
+			count = 0;
+	}
 	pal_first = (short)first;
-	if (FULL8 && first + count > 256)
-		count = 256 - first;
 	pal_n = (short)(count > (FULL8 ? 256 : 64) ? (FULL8 ? 256 : 64) : count);
 	for (i = 0; i < pal_n; i++) {
 		pal_rgb[i][0] = (short)((rgb[i * 3] * 1000L + 127) / 255);

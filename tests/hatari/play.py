@@ -18,6 +18,7 @@ import json
 import os
 import shutil
 import struct
+import subprocess
 import sys
 import time
 
@@ -42,13 +43,22 @@ ap.add_argument("--title", default="", help="the card's title (its window's titl
 ap.add_argument("--inf", default="", help="more INF lines, as KEY=VALUE;KEY=VALUE (with --auto: AUTO=2,1;FPS=1)")
 ap.add_argument("--perf", action="store_true", help="also: the Performance window (open from the INF): its figures while "
                 "it plays, a click to its small view, the INF's LOADWINDOW at the end")
+ap.add_argument("--old-aeravid", metavar="COMMIT", help="the Gateway's aeravid as it was at this EVideo commit "
+                "(an older Gateway's: f905a0da72, Gateway 1.89's, sends f8's palette as registers 0-255)")
 a = ap.parse_args()
 if a.secs is None:
     a.secs = 40 if a.ui else 20 if a.perf else 8
 
 work = os.path.abspath(a.work)
 shutil.rmtree(work, ignore_errors=True)
-gate, page, srv = card.gateway(work, a.secs, 3 if a.ui else 0)
+old_src = None
+if a.old_aeravid:
+    os.makedirs(work)
+    old_src = os.path.join(work, "aeravid-%s.c" % a.old_aeravid)
+    with open(old_src, "wb") as f:
+        f.write(subprocess.run(["git", "-C", ROOT, "show", "%s:video/aeravid.c" % a.old_aeravid],
+                               stdout=subprocess.PIPE, check=True).stdout)
+gate, page, srv = card.gateway(work, a.secs, 3 if a.ui else 0, aeravid_src=old_src)
 if a.title:
     # (another title for the card: Hebrew, right to left in the window's title, decided 7 Dec 2026)
     kj = os.path.join(work, "gate", "known.json")
@@ -148,12 +158,27 @@ try:
         time.sleep(3)
         print(r.shot("open-address"))
         undo()
+    menu0 = None
+    if r.m.screen == "256":
+        # (GEM's colours, its registers 0-15 and 255, never the picture's: the menu bar's colours while
+        # it plays as before it, decided 10 Dec 2026; an older Gateway sends 0-255, --old-aeravid)
+        away()
+        r.still(most=10)
+        menu0 = r.shot("menu-before")
     r.key("space")
     check(wait_for("request sent", 60), "the request went to the Gateway")
     check(wait_for("EVIDEO status: Playing", 120), "frames came and play")
     time.sleep(2)
     away()
-    print(r.shot("playing"))
+    playing = r.shot("playing")
+    print(playing)
+    if menu0:
+        from PIL import Image
+        bar = (0, 0, 640, 18)
+        c0 = set(c for _, c in Image.open(menu0).convert("RGB").crop(bar).getcolors(1 << 16))
+        c1 = set(c for _, c in Image.open(playing).convert("RGB").crop(bar).getcolors(1 << 16))
+        check(c1 == c0, "256 colours: the menu bar's colours while it plays as before (%d; new: %s)" %
+              (len(c1), sorted(c1 - c0)[:4]))
     if a.perf:
         # View > Performance, open at the start as the INF says (its place none on the desk: the
         # engine's own, the desk's bottom); its figures each second while the video plays

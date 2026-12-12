@@ -36,10 +36,11 @@ def slow_server(folder, delay):
     return srv, port
 
 
-def gateway(work, secs, delay=0, src=None, start=0, title="Test card"):
+def gateway(work, secs, delay=0, src=None, start=0, title="Test card", aeravid_src=None):
     """videogate serving a test card of secs seconds in work/gate (its gate.log there), its site
     delay seconds slow to answer; with src a film of the corpus instead (docs/CORPUS.md), secs of it
-    from start: (the Gate, the video's address, the web server to shut down)"""
+    from start; with aeravid_src that aeravid.c in place of this repo's (an older Gateway's): (the
+    Gate, the video's address, the web server to shut down)"""
     gw = os.path.join(work, "gate")
     www = os.path.join(gw, "www")
     os.makedirs(www)
@@ -60,7 +61,10 @@ def gateway(work, secs, delay=0, src=None, start=0, title="Test card"):
     with open(yt, "w") as f:
         f.write(tv.STANDIN % os.path.join(gw, "known.json"))
     os.chmod(yt, os.stat(yt).st_mode | stat.S_IEXEC)
-    if GATEWAY:
+    if aeravid_src:
+        tv.AERAVID = os.path.join(work, "aeravid")
+        subprocess.run(["cc", "-O2", "-w", "-o", tv.AERAVID, aeravid_src, "-lm"], check=True)
+    elif GATEWAY:
         tv.AERAVID = os.path.join(work, "aeravid")
         subprocess.run(["cc", "-O2", "-Wall", "-Werror", "-o", tv.AERAVID, os.path.join(ROOT, "gateway", "aeravid.c"),
                         "-lm"], check=True)
