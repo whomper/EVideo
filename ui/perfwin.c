@@ -156,7 +156,7 @@ bars:
 		else if (l.read_gap > 0)
 			/* (the reads' gap beside the rate: STinG gives its window, 5840
 			   bytes, each read at most, so 60 ms apart is 95 KB/s at most) */
-			snprintf(a + n, sizeof(a) - (size_t)n, "%ld KB/s, top %ld; reads %ld ms apart", (l.rate + 512) / 1024,
+			snprintf(a + n, sizeof(a) - (size_t)n, "%ld KB/s, top %ld; reads %ld ms", (l.rate + 512) / 1024,
 				 (l.rate_most + 512) / 1024, l.read_gap);
 		else
 			snprintf(a + n, sizeof(a) - (size_t)n, "%ld KB/s", (l.rate + 512) / 1024);
