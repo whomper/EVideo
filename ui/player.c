@@ -53,6 +53,8 @@
 #include "tcyuv8.h"
 #include "resamp.h"
 #include "hwpal.h"
+#include "netudp.h"
+#include "udpring.h"
 
 #define Logbase() ((unsigned char *)trap14_w(3))
 #define RING_MIN (96L << 10)
@@ -591,8 +593,128 @@ static void say(const char *what)
 	evlog("%s", what);
 }
 
+/* ---- the stream by UDP (docs/UDP.md, videogate 1.5): datagrams put back
+   in order (udpring.c) into the ring as the TCP stream's bytes would come;
+   the TCP connection kept for the session, the Atari's lines on it (R the
+   report each second, N a gap asked again, P and G the pause, T the rest
+   over TCP). An older Gateway answers without a token: TCP as ever */
+#define UDP_WINDOW 65536L		/* the bytes held past a gap */
+static int udp = -1;			/* the endpoint, -1 none */
+static int udp_on;			/* the stream comes by UDP */
+static int udp_was;			/* (this stream's: by UDP at its start, for the footer) */
+static unsigned long udp_token;
+static UDPR ur;
+static unsigned char *ur_mem;
+static unsigned char u_dg[1500];
+static int u_any;			/* a datagram of this session has come */
+static int u_bad5;			/* the 5 s spells running that lost more than a tenth */
+static unsigned long u_ask_wait;	/* the wait before a gap is asked for again, ms */
+static unsigned long u_since, u_report, u_gap_at, u_gap_off, u_asked_at, u_check;
+static unsigned long u_got, u_asks, u_n, u_all_asks, u_bad, u_c_got, u_c_asks;
+
+static void udp_close(void)
+{
+	if (udp >= 0)
+		net_udp_close(udp);
+	udp = -1;
+	udp_on = 0;
+}
+
+static void udp_say(const char *l)
+{
+	if (sock >= 0)
+		net_write(sock, l, (long)strlen(l));
+}
+
+static void udp_fallback(const char *why)
+{
+	char l[32];
+	evlog("UDP: %s: on over TCP from byte %lu", why, ur.next);
+	snprintf(l, sizeof(l), "T %lu\n", ur.next);
+	udp_say(l);
+	udp_close();
+}
+
+/* the datagrams come, put in order; what follows in order into the ring:
+   its bytes */
+static long udp_once(void)
+{
+	long k;
+	int i;
+	for (i = 0; i < 32; i++) {
+		unsigned long tok, off;
+		unsigned n;
+		k = net_udp_recv(udp, u_dg, sizeof(u_dg));
+		if (k <= 0)
+			break;
+		tok = (unsigned long)u_dg[0] << 24 | (unsigned long)u_dg[1] << 16 | (unsigned long)u_dg[2] << 8 | u_dg[3];
+		off = (unsigned long)u_dg[4] << 24 | (unsigned long)u_dg[5] << 16 | (unsigned long)u_dg[6] << 8 | u_dg[7];
+		n = (unsigned)u_dg[10] << 8 | u_dg[11];
+		if (k < 12 || tok != udp_token || (long)n != k - 12) {
+			u_bad++;
+			continue;
+		}
+		u_got++, u_n++, u_c_got++;
+		u_any = 1;
+		ur_put(&ur, off, u_dg + 12, (long)n);
+	}
+	return ur_take(&ur, ring + wr, cap - wr);
+}
+
+/* each turn while the stream comes by UDP: the gaps asked for, the report,
+   the TCP connection's end, the fallbacks */
+static void udp_tick(unsigned long now)
+{
+	char l[64], t[16];
+	unsigned long off;
+	long g, r;
+	if (!u_any && now - u_since > 2000) {
+		udp_fallback("nothing came in 2 s");
+		return;
+	}
+	g = ur_gap(&ur, &off);
+	if (g > 0) {
+		if (!u_gap_at || off != u_gap_off)
+			u_gap_at = now, u_gap_off = off, u_ask_wait = 200, u_asked_at = 0;
+		/* (a gap asked for once counts as a loss; asked again, it waits twice
+		   as long each time, up to 2 s: a slow link's answers on their way,
+		   the asks again counted as losses, slowed the Gateway to nothing) */
+		if (now - u_gap_at >= 30 && (!u_asked_at || now - u_asked_at >= u_ask_wait)) {
+			snprintf(l, sizeof(l), "N %lu %ld\n", off, g);
+			udp_say(l);
+			if (!u_asked_at)
+				u_asks++, u_c_asks++;
+			else if (u_ask_wait < 2000)
+				u_ask_wait *= 2;
+			u_asked_at = now;
+			u_all_asks++;
+		}
+	} else
+		u_gap_at = 0;
+	if (now - u_report >= 500) {	/* (twice a second: the Gateway's rate follows sooner) */
+		snprintf(l, sizeof(l), "R %lu %lu %lu %ld\n", ur.next, u_got, u_asks, UDP_WINDOW - 2048);
+		udp_say(l);
+		u_report = now;
+		u_got = u_asks = 0;
+	}
+	if (now - u_check >= 5000) {
+		/* (more than a tenth asked again, 15 s running: the Gateway's rate has come down to its
+		   least by then, 16 KB/s, and the network still loses too much) */
+		u_bad5 = u_c_got > 20 && u_c_asks * 10 > u_c_got ? u_bad5 + 1 : 0;
+		u_check = now, u_c_got = u_c_asks = 0;
+		if (u_bad5 >= 3) {
+			udp_fallback("more than a tenth lost for 15 s");
+			return;
+		}
+	}
+	r = net_read(sock, t, sizeof(t));	/* (nothing comes on it but its end) */
+	if (r < 0)
+		udp_close();	/* (the Gateway ended the session: the ring has what came) */
+}
+
 static void close_sock(void)
 {
+	udp_close();
 	if (sock >= 0)
 		net_close(sock);
 	sock = -1;
@@ -707,6 +829,18 @@ static int start(int join)
 			vq_color(vdi_h, pen_of(i), c);
 			n += snprintf(req + n, sizeof(req) - (size_t)n, "%02x%02x%02x", c[0] * 255 / 1000, c[1] * 255 / 1000,
 				      c[2] * 255 / 1000);
+		}
+	}
+	udp_close();
+	if (prefs_udp() && !file_name[0]) {
+		char ue[60];
+		udp = net_udp_open(gate, (unsigned short)prefs_port(), ue, sizeof(ue));
+		if (udp >= 0 && net_udp_port(udp))
+			n += snprintf(req + n, sizeof(req) - (size_t)n, "&udp=%u", net_udp_port(udp));
+		else {
+			if (udp < 0)
+				evlog("UDP: no endpoint (%s): TCP", ue);
+			udp_close();
 		}
 	}
 	n += snprintf(req + n, sizeof(req) - (size_t)n, " HTTP/1.0\r\nHost: %s\r\n\r\n", gate);
@@ -884,6 +1018,8 @@ void player_pause(void)
 		rd_last = 0;		/* (no reads paused: the gap from the next) */
 		a_secs = 0;		/* (Auto's seconds again from the start: a pause isn't the processor's) */
 		vs_pause();		/* (the sound given back meanwhile) */
+		if (udp_on)
+			udp_say("P\n");
 		status("Paused.");
 	} else if (state == PS_PAUSED && settings_changed()) {
 		evlog("Settings changed while paused: the Gateway asked again from %lu.%lu s", player_pos_ms() / 1000,
@@ -904,6 +1040,8 @@ void player_pause(void)
 	} else if (state == PS_PAUSED) {
 		state = PS_PLAYING;
 		base += now - paused_at;
+		if (udp_on)
+			udp_say("G\n");
 		status_playing();
 		if (!vs_resume()) {
 			/* another program took the sound meanwhile: on without it,
@@ -2102,6 +2240,31 @@ static int header(void)
 		/* the service's answer: "videogate: why", once the connection ends */
 		return -1;
 	}
+	/* (videogate 1.5's token: the stream comes by UDP; the bytes after the
+	   head, if any, are none: it all goes as datagrams) */
+	udp_on = udp_was = 0;
+	if (udp >= 0) {
+		long j;
+		for (j = 0; j + 13 < i; j++)
+			if (ring[j] == '\n' && !memcmp(ring + j + 1, "X-Video-UDP: ", 13))
+				break;
+		if (j + 13 < i && (ur_mem || (ur_mem = (unsigned char *)malloc(UDP_WINDOW)) != 0)) {
+			udp_token = strtoul((const char *)ring + j + 14, 0, 16);
+			ur_init(&ur, ur_mem, UDP_WINDOW, 0);
+			udp_on = udp_was = 1;
+			u_since = tos_ms(), u_report = u_check = u_since;
+			u_any = u_bad5 = 0;
+			u_gap_at = u_asked_at = 0;
+			u_got = u_asks = u_n = u_all_asks = u_bad = u_c_got = u_c_asks = 0;
+			evlog("UDP: the stream by UDP to port %u (token %08lx)", net_udp_port(udp), udp_token);
+		} else {
+			if (j + 13 < i)
+				udp_say("T 0\n");	/* (no memory for the window: TCP) */
+			else
+				evlog("UDP: the Gateway sends over TCP (older than 1.5)");
+			udp_close();
+		}
+	}
 	memmove(ring, ring + i + 1, (size_t)(wr - i - 1));
 	wr -= i + 1;
 	rd = 0;
@@ -2152,7 +2315,7 @@ static long net_once(void)
 		rd_gap = g;
 	if (g > lg_gap)
 		lg_gap = g;
-	n = net_read(sock, ring + wr, cap - wr);
+	n = udp_on ? udp_once() : net_read(sock, ring + wr, cap - wr);
 	rd_last = tos_ms();
 	return n;
 }
@@ -2716,6 +2879,8 @@ void player_step(void)
 	/* (paused: no reads; the Gateway's clock waits for an Atari that doesn't read) */
 	int busy = 0, owed = skipped, net = (sock >= 0 || fh >= 0) && state != PS_PAUSED;
 	turn_t0 = now;
+	if (sock >= 0 && udp_on)
+		udp_tick(now);		/* (paused too: the reports keep the session) */
 	if (last_turn && now - last_turn > 300 && state == PS_PLAYING)
 		base += now - last_turn - 20;	/* (a menu or a dialog held the turns: the video waited) */
 	last_turn = now;
@@ -2736,6 +2901,9 @@ void player_step(void)
 		      (c_shown - lg_shown) * 10000UL / dt / 10, (c_shown - lg_shown) * 10000UL / dt % 10,
 		      c_late - lg_late, ready);
 		vs_log10();
+		if (udp_on)
+			evlog("UDP: %lu datagrams, %lu gaps asked again, %lu not ours; %ld bytes held past a gap", u_n,
+			      u_all_asks, u_bad, ur_held(&ur)), u_n = u_all_asks = u_bad = 0;
 		lg_at = now;
 		lg_bytes = c_bytes, lg_shown = c_shown, lg_late = c_late, lg_gap = 0;
 	}
@@ -2905,6 +3073,7 @@ void player_load(PLOAD *l)
 	}
 	l->len_ms = (long)total_ms;
 	l->file = fh >= 0 || (direct && !url[0]);
+	l->udp = udp_was ? (udp_on ? 1 : 2) : 0;
 	l->whole = vc_whole() || (sock < 0 && fh < 0);
 	/* the video ready: come ahead of the place played; its scale's most
 	   the Gateway's lead, or the rest of a video all here */

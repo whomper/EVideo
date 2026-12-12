@@ -128,8 +128,9 @@ is used for that once and kept nowhere; EVideo keeps the key Jellyfin gives.
 - **Kept:** how much of the video is kept in memory to jump back in, of its length, and the memory it
   takes.
 - **The line at the bottom:** the picture's size and colours, then the network: for example
-  "240x144, 239 Col; 46 KB/s, top 97; reads 17 ms": the rate the video comes at now, the most it
-  came at ("top"), and the longest wait between two reads of the network ("reads"). "from a file"
+  "240x144, 239 Col; UDP 46 KB/s, top 97; reads 17 ms": the way the video comes (UDP or TCP, see
+  [[The Gateway]]), the rate it comes at now, the most it came at ("top"), and the longest wait
+  between two reads of the network ("reads"). "from a file"
   for a saved video, "all in memory" once all of it has come, "Connecting..." before the picture,
   "Nothing plays." with no video.
 
@@ -254,6 +255,13 @@ service: `aera-gateway install video --allow ATARI_IP`. To check it: `aera-gatew
 Then in EVideo, **Options > Settings..., Gateway**: its Address (the Gateway's address on your
 network, such as 192.168.1.20) and Port 8780.
 
+**UDP:** with an AERA Gateway whose video service is 1.5 or later, the video comes as UDP datagrams, and the TCP connection only
+carries EVideo's short reports. On a network that loses a frame now and then, a lost datagram is asked for
+again while the video plays on from what is ready, where TCP stops for a quarter of a second each time,
+and it takes about half the processor TCP does. Where no datagram comes (a firewall, an older stack) or the
+network loses too much, EVideo goes on over TCP by itself, from the same place; the Performance window's
+line says which way, and the log why. `UDP=0` in `evideo.inf` keeps to TCP. Nothing to set otherwise.
+
 ## Troubleshooting
 
 - **"Where is the Gateway?"** No Gateway address is given yet: Options > Settings..., Gateway.
@@ -306,6 +314,7 @@ note above each. Settings writes it; it can also be edited by hand while EVideo 
 | OWNCOLOURS | 1: with 16 or 4 colours, the video's own while its window is on top |
 | SOUND, SOUNDQUALITY, VOLUME | sound on (1) or off (0); its quality, 0 to 10 as the Quality list; the volume, 0 silent to 24 full |
 | ROUTE | play through: 0 the Gateway, 1 Direct |
+| UDP | 1 (the default): the video by UDP where it works, else TCP; 0 TCP always |
 | LOG | 1: Write a log |
 | SYSFSEL | 1: Use the system file selector |
 | AUTO | what Auto measured fits, as size,fps (EVideo writes it) |

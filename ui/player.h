@@ -56,6 +56,7 @@ typedef struct {
 					   STinG takes its window (5840 bytes) and waits for a read, so
 					   the network gives at most the window each gap */
 	int file, whole;		/* from a file; all of it come */
+	int udp;			/* the stream: 0 by TCP, 1 by UDP, 2 by UDP fallen back to TCP */
 } PLOAD;
 void player_load(PLOAD *l);
 int player_full8(void);		/* f8: the registers past GEM's 16 pens the picture's while on top */
