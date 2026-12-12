@@ -665,7 +665,7 @@ int app_main(void)
 		unsigned long w = player_wait();
 		if (lib_is_open() && w > 20)
 			w = 20;
-		if (!turn(w) && !perf_step()) {
+		if (!turn(w) && !(player_quiet() && perf_step())) {
 			lib_step();	/* (the library's rows it waits for, then a picture) */
 			player_step();
 		}

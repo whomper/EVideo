@@ -29,6 +29,7 @@ void player_skip(int seconds);
 void player_seek(unsigned long ms);
 void player_topped(int on);
 unsigned long player_wait(void);		/* how long the next event wait may last, ms */
+int player_quiet(void);		/* the Performance window's turn: nothing plays, or a frame just shown */
 void player_step(void);				/* the network, the frames due: once a turn */
 void player_feed(void);				/* the sound alone, from memory (the library's waits) */
 int player_state(void);

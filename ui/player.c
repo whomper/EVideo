@@ -98,6 +98,7 @@ static long n_shown, n_late;		/* (the rigs: frames shown, and shown later than a
    isn't counted: while the stream comes the turns follow each other with
    no wait, and the processor would read as always full) */
 static unsigned long c_shown, c_late, c_bytes, c_busy;
+static int after_frame;			/* a frame shown this turn: the Performance window's turn next */
 static unsigned long rd_last, rd_gap;	/* the last read of the network, the longest gap since the last look */
 /* the log's line each 10 s while it plays: its own counts (the Performance
    window's are reset by its looks) */
@@ -1935,6 +1936,7 @@ static int packets(int did)
 				c_var += frame_ms;
 			}
 			shown = 1;
+			after_frame = 1;
 			n_shown++, c_shown++;
 			last_pts = ms;
 			play_pos += n;
@@ -2755,6 +2757,18 @@ void player_step(void)
 			strip_update(STRIP_ALL);
 		}
 	}
+}
+
+/* 1 when the Performance window may draw this turn: nothing plays, or a
+   frame was just shown (its next is a frame's time away). Its parts once
+   took turns a frame was due in: 19 frames late in 313 with it open, 8
+   without, on Falcon-4 (decided 10 Dec 2026: 1-3 late a second on a
+   Falcon) */
+int player_quiet(void)
+{
+	int q = after_frame || state != PS_PLAYING;
+	after_frame = 0;
+	return q;
 }
 
 unsigned long player_wait(void)
