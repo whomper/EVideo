@@ -23,7 +23,14 @@
  *                                             download can't overflow the
  *                                             serial buffer or the rings)
  *   bridge -> Atari   'S' cn ok[1]            open result (1 = connected)
- *                     'D' cn len[2] data      received
+ *                     'P' cn port[2]          a UDP connection's port on the
+ *                                             bridge's side, which the far
+ *                                             end sends to (CNgetinfo's lport)
+ *                     'D' cn len[2] data      received; on a UDP connection
+ *                                             each datagram is len[2] data
+ *                                             inside it, so that CNget_NDB
+ *                                             hands one whole (CNget_block
+ *                                             reads past the lengths)
  *                     'E' cn                  the server closed
  *
  * Holes (a network driver that holds interrupts off): C:\FAKESTNG.INF
@@ -62,7 +69,8 @@
 long get_dftab(void), TCP_open(void), TCP_close(void), TCP_send(void),
      TCP_wait_state(void), CNbyte_count(void), CNget_block(void),
      get_err_text(void), resolve(void), unsupported(void),
-     getvstr(void), UDP_open(void), UDP_send(void);
+     getvstr(void), UDP_open(void), UDP_send(void), KRfree(void), CNget_NDB(void),
+     CNgetinfo(void);
 
 typedef struct {
 	char magic[10];
@@ -75,15 +83,19 @@ static struct {
 	const char *module, *author, *version;
 	void *fn[32];
 } tpl = { "TRANSPORT_TCPIP", "fake", "01.00", {
-	unsupported, unsupported, unsupported, unsupported, get_err_text, getvstr,
+	unsupported, KRfree, unsupported, unsupported, get_err_text, getvstr,
 	unsupported, TCP_open, TCP_close, TCP_send, TCP_wait_state,
 	unsupported, UDP_open, TCP_close, UDP_send, unsupported,
-	CNbyte_count, unsupported, unsupported, CNget_block, unsupported,
-	resolve,
+	CNbyte_count, unsupported, CNget_NDB, CNget_block, unsupported,
+	resolve, unsupported, unsupported, unsupported, unsupported, CNgetinfo,
 } };
 
 static struct {
 	short used, open, eof, refused;
+	short udp;		/* a UDP connection: its data datagrams, len[2] each */
+	u16 lport, rport;	/* (UDP) the bridge's port ('P'), the far end's */
+	u32 rhost;
+	long dg_left;		/* (UDP, CNget_block) bytes left of the datagram begun */
 	unsigned char buf[RXSIZE];
 	long head, tail;	/* ring buffer of received bytes */
 } conn[NCONN];
@@ -295,7 +307,7 @@ static long rx_left;				/* 'D': data bytes still to come */
 static void rx_byte(int c)
 {
 	if (rx_type < 0) {
-		if (c == 'S' || c == 'D' || c == 'E') {
+		if (c == 'S' || c == 'D' || c == 'E' || c == 'P') {
 			rx_type = c;
 			rx_pos = 0;
 		}
@@ -307,6 +319,14 @@ static void rx_byte(int c)
 		if (rx_type == 'E') {
 			if (rx_cn < NCONN && conn[rx_cn].open)
 				conn[rx_cn].eof = 1;
+			rx_type = -1;
+		}
+	} else if (rx_type == 'P') {
+		if (rx_pos == 2) {
+			rx_left = (long)c << 8;
+		} else {
+			if (rx_cn < NCONN)
+				conn[rx_cn].lport = (u16)(rx_left | c);
 			rx_type = -1;
 		}
 	} else if (rx_type == 'S') {
@@ -469,6 +489,11 @@ long c_UDP_open(const short *a)
 	conn[cn].used = 1;
 	conn[cn].open = conn[cn].eof = conn[cn].refused = 0;
 	conn[cn].head = conn[cn].tail = 0;
+	conn[cn].udp = 1;
+	conn[cn].lport = 0;
+	conn[cn].rport = port;
+	conn[cn].rhost = ip;
+	conn[cn].dg_left = 0;
 	out('U');
 	out(cn);
 	for (i = 3; i >= 0; i--)
@@ -518,6 +543,7 @@ long c_TCP_open(const short *a)
 		;
 	if (cn == NCONN)
 		return -9;		/* E_NOCCB */
+	conn[cn].udp = 0;
 	conn[cn].used = 1;
 	conn[cn].open = conn[cn].eof = conn[cn].refused = 0;
 	conn[cn].head = conn[cn].tail = 0;
@@ -580,6 +606,118 @@ long c_TCP_send(const short *a)
 	return 0;
 }
 
+/* (UDP) the bytes in a connection's ring */
+static long ring_count(short cn)
+{
+	return (conn[cn].head - conn[cn].tail + RXSIZE) % RXSIZE;
+}
+
+static int ring_get(short cn)
+{
+	int c = conn[cn].buf[conn[cn].tail];
+	conn[cn].tail = (conn[cn].tail + 1) % RXSIZE;
+	return c;
+}
+
+static void credit(short cn, long n)
+{
+	out('A');
+	out(cn);
+	out((int)(n >> 8));
+	out((int)n);
+}
+
+/* (UDP) CNget_block: the datagrams' bytes one after another, their
+   lengths read past (net_tos.c's DNS reads its answer so) */
+static long udp_block(short cn, unsigned char *buf, short len)
+{
+	short n = 0;
+	long took = 0;
+	while (n < len && ring_count(cn) > 0) {
+		if (!conn[cn].dg_left) {
+			if (ring_count(cn) < 2)
+				break;
+			conn[cn].dg_left = (long)ring_get(cn) << 8;
+			conn[cn].dg_left |= ring_get(cn);
+			took += 2;
+			continue;
+		}
+		buf[n++] = (unsigned char)ring_get(cn);
+		conn[cn].dg_left--;
+		took++;
+	}
+	if (took)
+		credit(cn, took);
+	return n ? n : (conn[cn].eof ? -3 : -2);
+}
+
+/* CNget_NDB: one datagram whole (a UDP connection's), in a block of its
+   own; KRfree takes it back (a no-op: the blocks are FAKESTNG's) */
+typedef struct ndb {
+	char *ptr, *ndata;
+	u16 len;
+	struct ndb *next;
+} NDB;
+static NDB ndbs[4];
+static unsigned char ndb_buf[4][2048];
+static int ndb_next;
+
+long c_CNget_NDB(const short *a)
+{
+	short cn = a[0];
+	long n, L, i;
+	NDB *d;
+	if (cn < 0 || cn >= NCONN || !conn[cn].used || !conn[cn].udp)
+		return 0;
+	pump();
+	n = ring_count(cn);
+	if (n < 2 || conn[cn].dg_left)
+		return 0;
+	L = (long)conn[cn].buf[conn[cn].tail] << 8 | conn[cn].buf[(conn[cn].tail + 1) % RXSIZE];
+	if (n < 2 + L)
+		return 0;		/* (not all of it come yet) */
+	ring_get(cn);
+	ring_get(cn);
+	d = &ndbs[ndb_next];
+	d->ptr = d->ndata = (char *)ndb_buf[ndb_next];
+	ndb_next = (ndb_next + 1) & 3;
+	for (i = 0; i < L; i++) {
+		unsigned char c = (unsigned char)ring_get(cn);
+		if (i < (long)sizeof(ndb_buf[0]))
+			d->ndata[i] = (char)c;
+	}
+	d->len = (u16)(L < (long)sizeof(ndb_buf[0]) ? L : (long)sizeof(ndb_buf[0]));
+	d->next = 0;
+	credit(cn, 2 + L);
+	return (long)d;
+}
+
+long c_KRfree(const short *a) { (void)a; return 0; }
+
+/* CNgetinfo: a UDP connection's ports and hosts (STinG's CIB: protocol,
+   then the CAB's lport, rport, rhost, lhost; then the status) */
+static struct { u16 protocol, lport, rport; u32 rhost, lhost; u16 status; } __attribute__((packed)) cib;
+
+long c_CNgetinfo(const short *a)
+{
+	short cn = a[0];
+	u32 start = tos_hz200();
+	if (cn < 0 || cn >= NCONN || !conn[cn].used)
+		return 0;
+	pump();
+	/* (a UDP connection's port comes in the bridge's 'P' after its 'S':
+	   real STinG has it at UDP_open's return, so it is waited for here) */
+	while (conn[cn].udp && !conn[cn].lport && !conn[cn].refused && tos_hz200() - start < 400)
+		pump();
+	cib.protocol = conn[cn].udp ? 17 : 6;
+	cib.lport = conn[cn].lport;
+	cib.rport = conn[cn].rport;
+	cib.rhost = conn[cn].rhost;
+	cib.lhost = 0;
+	cib.status = 0;
+	return (long)&cib;
+}
+
 long c_CNbyte_count(const short *a)
 {
 	short cn = a[0];
@@ -602,6 +740,8 @@ long c_CNget_block(const short *a)
 	if (cn < 0 || cn >= NCONN || !conn[cn].used)
 		return -9;
 	pump();
+	if (conn[cn].udp)
+		return udp_block(cn, buf, len);
 	/* the block transport: in runs, up to the ring's end and then from its
 	   start (byte by byte with the ring's arithmetic, the stand-in cost the
 	   CPU more than the program did) */
