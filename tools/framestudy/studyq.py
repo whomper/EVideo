@@ -49,7 +49,8 @@ def cells(rgb, upr):
     return rgb.reshape(h, upr, 4, 4, 3).astype(np.float32).mean(3).reshape(h, upr, 12)
 
 
-def run(clip, fmt, mode, thresh=8.0, bodies=None, feats=None):
+def run(clip, fmt, mode, thresh=8.0, bodies=None, feats=None, reset=0):
+    """reset: the book cleared each so many frames (the kept pictures' points)"""
     """bodies: a list each frame's vq body is put in (fsdump.py's VQ)"""
     n, h, w, _ = clip.shape
     upr, gb = w // 16, study.GB[fmt]
@@ -63,7 +64,10 @@ def run(clip, fmt, mode, thresh=8.0, bodies=None, feats=None):
     cb_rgb = np.zeros((K, 16, 3), np.int16)
     slot = 0
     total, errs, hits, lits = 0, [], 0, 0
-    for fr in clip:
+    for fi, fr in enumerate(clip):
+        if reset and fi and fi % reset == 0:
+            cb_feat[:] = 1e9
+            slot = 0
         px = videnc.reduce(fr, fmt, pal, lut, "ordered")
         if hyst and shown_px is not None:
             src = fr.astype(np.int16)
