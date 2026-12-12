@@ -68,8 +68,21 @@ def main():
         want = ta.screen(ta.packets(body), fmt, w, h)
         check(rc == 0 and pic == want and "end 0: The end" in out and "%d frames" % len(clip) in out,
               "%s: the stream read whole, the picture as aeravid sent it (%s)" % (fmt, out.strip().splitlines()[-1]))
+    # the codebook's Q frames (decided 12 Dec 2026): read to the picture aeravid --vq sent (f6's groups as
+    # the screen's 16: planes 6 and 7 set)
+    for fmt in ("st4", "f6", "f8", "tc16"):
+        w, h = 160, 96
+        clip = ta.videnc.frames(src, 0, 1, 12.5, w, h)
+        body = b"".join(pk(t, b, fl) for t, fl, b in ta.run(fmt, clip, 8, vq=True, clear=(6,)))
+        rc, out, err, pic = read(head(fmt, w, h) + body + pk("E", b"\0\0The end"))
+        want, _ = ta.screen_q(ta.packets(body), fmt, w, h)
+        if fmt == "f6":
+            want = b"".join(want[i:i + 12] + b"\xff" * 4 for i in range(0, len(want), 12))
+        check(rc == 0 and pic == want and "%d frames" % len(clip) in out,
+              "%s Q: the stream read whole, the picture as aeravid --vq sent it (%s)" % (fmt, (out or err).strip().splitlines()[-1]))
     clip = ta.videnc.frames(src, 0, 1, 12.5, 160, 96)
     good = head("st4", 160, 96) + frames_of("st4", clip)
+    goodq = head("st4", 160, 96) + b"".join(pk(t, b, fl) for t, fl, b in ta.run("st4", clip, 8, vq=True))
 
     def bad(data, what):
         rc, out, err, _ = read(data)
@@ -97,6 +110,14 @@ def main():
     bad(head("st4", 160, 96) + pk("V", v), "a frame longer than its runs")
     bad(head("st4", 160, 96) + pk("P", struct.pack(">HH", 250, 16) + bytes(48)), "a palette past pen 255")
     bad(head("st4", 160, 96) + pk("P", struct.pack(">HH", 0, 16) + bytes(10)), "a palette shorter than its count")
+    q = struct.pack(">LH", 0, 1) + struct.pack(">HH", 0, 1) + struct.pack(">H", 4096)
+    bad(head("st4", 160, 96) + pk("Q", q), "a Q group's number past the book")
+    q = struct.pack(">LH", 0, 1) + struct.pack(">HH", 0, 1) + struct.pack(">H", 0x8000 | 4096) + bytes(8)
+    bad(head("st4", 160, 96) + pk("Q", q), "a Q group's place past the book")
+    q = struct.pack(">LH", 0, 1) + struct.pack(">HH", 0, 2) + struct.pack(">H", 0x8000) + bytes(8)
+    bad(head("st4", 160, 96) + pk("Q", q), "a Q run longer than its packet")
+    q = struct.pack(">LH", 0, 1) + struct.pack(">HH", 9, 2) + struct.pack(">HH", 0, 0)
+    bad(head("st4", 160, 96) + pk("Q", q), "a Q run past its row's end")
     # the sound (the head's form and rate; 'A' packets of whole frames, their times going on)
     snd = pk("A", struct.pack(">L", 0) + bytes(1000)) + pk("A", struct.pack(">L", 40) + bytes(1000))
     rc, out, err, _ = read(head("st4", 160, 96, sound=4, rate=24585) + snd + frames_of("st4", clip[:2]))
@@ -127,6 +148,16 @@ def main():
         rc, out, err, _ = read(bytes(d))
         crashed += rc not in (0, 1)
     check(crashed == 0, "400 randomly damaged streams: each read or refused, none crashed (%d did)" % crashed)
+    crashed = 0
+    for i in range(400):
+        d = bytearray(goodq)
+        for _ in range(rnd.randint(1, 8)):
+            d[rnd.randrange(len(d))] = rnd.randrange(256)
+        if rnd.random() < 0.3:
+            d = d[:rnd.randrange(len(d))]
+        rc, out, err, _ = read(bytes(d))
+        crashed += rc not in (0, 1)
+    check(crashed == 0, "400 randomly damaged Q streams: each read or refused, none crashed (%d did)" % crashed)
     print("avs: %s" % ("all passed" if not failed else "%d FAILED" % failed))
     sys.exit(1 if failed else 0)
 

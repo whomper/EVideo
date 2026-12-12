@@ -71,8 +71,11 @@ int avs_head(const AVS_PKT *p, AVS_HEAD *h, const char **why);
    each): 0, or -1 */
 int avs_palette(const AVS_PKT *p, int *first, int *count, const unsigned char **rgb);
 
-/* a frame checked against the picture: every run inside it, the body's
-   length exactly its runs'. Its time in *ms. 0, or -1 */
+/* the codebook's groups (Q frames, decided 12 Dec 2026) */
+#define AVS_BOOK 4096
+/* a frame (V, or the codebook's Q) checked against the picture: every run
+   inside it, the body's length exactly its runs' (a Q's every number and
+   place inside the book). Its time in *ms. 0, or -1 */
 int avs_check_frame(const AVS_PKT *p, const AVS_HEAD *h, unsigned long *ms);
 
 /* a checked frame's runs into the picture's groups (H x upr x gbytes, row
@@ -82,6 +85,10 @@ void avs_apply(const AVS_PKT *p, const AVS_HEAD *h, unsigned char *pic, long str
 
 /* the same for f6, where the picture's groups are the screen's 16 bytes:
    each group's six planes, planes 6 and 7 all ones (pens 192-255) */
+/* a checked Q frame into the picture: each group the book's (AVS_BOOK
+   groups of the picture's bytes: f6's 16), or its bytes, put in the book
+   too. The host's copy; the Atari's is common's vid_frame_q */
+void avs_apply_q(const AVS_PKT *p, const AVS_HEAD *h, unsigned char *pic, long stride, unsigned char *book);
 void avs_apply6(const AVS_PKT *p, const AVS_HEAD *h, unsigned char *pic, long stride);
 
 /* the end packet: 0 ended, 1 failed; its text (up to n-1 characters) */

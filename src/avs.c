@@ -150,7 +150,7 @@ int avs_check_frame(const AVS_PKT *p, const AVS_HEAD *h, unsigned long *ms)
 	unsigned long at = 6, pos = 0, total = (unsigned long)h->upr * (unsigned long)h->h, col = 0;
 	unsigned long upr = h->upr;
 	unsigned runs, i;
-	if (p->type != 'V' || p->len < 6)
+	if ((p->type != 'V' && p->type != 'Q') || p->len < 6)
 		return -1;
 	*ms = be32(b);
 	runs = be16(b + 4);
@@ -170,7 +170,24 @@ int avs_check_frame(const AVS_PKT *p, const AVS_HEAD *h, unsigned long *ms)
 			col -= upr;
 		if (cnt == 0 || pos >= total || cnt > upr - col)
 			return -1;
-		at += 4 + cnt * (unsigned long)h->gbytes;
+		if (p->type == 'Q') {
+			/* (a u16 a group: the book's number, or 0x8000 | its place
+			   and its bytes; each inside the book) */
+			unsigned long k;
+			at += 4;
+			for (k = 0; k < cnt; k++) {
+				unsigned e;
+				if (at + 2 > p->len)
+					return -1;
+				e = be16(b + at);
+				at += 2;
+				if ((e & 0x7fff) >= AVS_BOOK)
+					return -1;
+				if (e & 0x8000)
+					at += (unsigned long)h->gbytes;
+			}
+		} else
+			at += 4 + cnt * (unsigned long)h->gbytes;
 		if (at > p->len)
 			return -1;
 		pos += cnt;
@@ -201,6 +218,34 @@ void avs_apply(const AVS_PKT *p, const AVS_HEAD *h, unsigned char *pic, long str
 			s += n * gb;
 			pos += n;
 			cnt -= n;
+		}
+	}
+}
+
+void avs_apply_q(const AVS_PKT *p, const AVS_HEAD *h, unsigned char *pic, long stride, unsigned char *book)
+{
+	const unsigned char *s = p->body + 6;
+	unsigned runs = be16(p->body + 4), i;
+	unsigned long pos = 0;
+	int gin = h->gbytes, gout = h->format == AVS_F6 ? 16 : gin;
+	for (i = 0; i < runs; i++) {
+		unsigned long cnt;
+		pos += be16(s);
+		cnt = be16(s + 2);
+		s += 4;
+		while (cnt--) {
+			unsigned long y = pos / (unsigned long)h->upr, x = pos % (unsigned long)h->upr;
+			unsigned e = be16(s);
+			unsigned char *d = pic + (long)y * stride + (long)x * gout, *b = book + (long)(e & 0x7fff) * gout;
+			s += 2;
+			if (e & 0x8000) {
+				memcpy(b, s, (size_t)gin);
+				if (gout > gin)
+					memset(b + gin, 0xff, (size_t)(gout - gin));	/* (f6: planes 6 and 7) */
+				s += gin;
+			}
+			memcpy(d, b, (size_t)gout);
+			pos++;
 		}
 	}
 }
