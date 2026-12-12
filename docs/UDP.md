@@ -146,7 +146,10 @@ Performance window (10).
 - the fallback within the session;
 - aeravid's refresh bit.
 
-videogate becomes 1.5. Without `udp=` it behaves as 1.4.
+videogate becomes 1.5. Without `udp=` it behaves as 1.4. (Built 12 Dec 2026: the lines the Atari writes
+are `R off got lost free`, `N off len`, `F`, `P`, `G` and `T off`, as videogate.py's head gives them;
+test_videogate.py's stand-in Atari checks the stream byte for byte against TCP's, with loss healed, the
+refresh, a pause, the fallback, and the end when the reports stop.)
 
 **EVideo on the Atari:**
 - the UDP endpoint: STinG's `UDP_open`, the local port read with `CNgetinfo`, and datagrams read one at a time

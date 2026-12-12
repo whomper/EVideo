@@ -45,8 +45,8 @@ def packets(data):
     return out
 
 
-def run(fmt, clip, thresh, pal=None, fps=12.5, vq=False, clear=()):
-    """clear: the frames whose head asks the book cleared (--vq)"""
+def run(fmt, clip, thresh, pal=None, fps=12.5, vq=False, clear=(), whole=()):
+    """clear: the frames whose head asks the book cleared (--vq); whole: a whole picture (the refresh)"""
     n, h, w, _ = clip.shape
     args = [AERAVID, fmt, str(w), str(h)] + (["--vq"] if vq else [])
     tmp = None
@@ -57,13 +57,32 @@ def run(fmt, clip, thresh, pal=None, fps=12.5, vq=False, clear=()):
         args += ["--pal", tmp.name]
     feed = b""
     for i, fr in enumerate(clip):
-        feed += b"F" + bytes([1 if i in clear else 0]) + struct.pack(">HL", int(round(thresh * 16)),
+        feed += b"F" + bytes([(1 if i in clear else 0) | (2 if i in whole else 0)]) + struct.pack(">HL", int(round(thresh * 16)),
                                                                      int(i * 1000 / fps)) + fr.tobytes()
     feed += b"Q"
     r = subprocess.run(args, input=feed, stdout=subprocess.PIPE, check=True)
     if tmp:
         os.unlink(tmp.name)
     return packets(r.stdout)
+
+
+def groups_in(p, gb):
+    """the groups a V or Q frame sends"""
+    t, _, body = p
+    runs = struct.unpack(">H", body[4:6])[0]
+    i = 6
+    n = 0
+    for _ in range(runs):
+        cnt = struct.unpack(">H", body[i + 2:i + 4])[0]
+        i += 4
+        n += cnt
+        if t == "V":
+            i += cnt * gb
+        else:
+            for _ in range(cnt):
+                e = struct.unpack(">H", body[i:i + 2])[0]
+                i += 2 + (gb if e & 0x8000 else 0)
+    return n
 
 
 def screen(pk, fmt, w, h):
@@ -232,6 +251,16 @@ def main():
         bq = sum(len(p[2]) + 8 for p in run(fmt, clip, 8, pal, vq=True))
         bv = sum(len(p[2]) + 8 for p in run(fmt, clip, 8, pal))
         check(bq < bv, "%s --vq: fewer bytes than V's (%d < %d)" % (fmt, bq, bv))
+    # the refresh (head bit 1): that frame whole, every group, its flag 1 set; with --vq the book cleared too
+    clip = videnc.frames(src, 0, 2, 12.5, 160, 96)
+    for vqm in (False, True):
+        pk = [p for p in run("st4", clip, 8, None if False else videnc.make_palette(clip, 16, 4), vq=vqm, whole=(12,))
+              if p[0] in "VQ"]
+        f = pk[12]
+        cnt = groups_in(f, GB["st4"])
+        check(f[1] & 1 and cnt == 10 * 96 and (not vqm or f[1] & 2) and
+              not (pk[11][1] & 1) and not (pk[13][1] & 1),
+              "the refresh (%s): frame 12 whole (flags %d, %d groups), its neighbours not" % ("Q" if vqm else "V", f[1], cnt))
     for fmt in ("mono", "c8", "st2"):
         r = subprocess.run([AERAVID, fmt, "160", "96", "--vq"], input=b"Q", capture_output=True)
         check(r.returncode == 2, "%s --vq: refused (no codebook for it)" % fmt)
