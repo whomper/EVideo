@@ -99,6 +99,9 @@ static long n_shown, n_late;		/* (the rigs: frames shown, and shown later than a
    no wait, and the processor would read as always full) */
 static unsigned long c_shown, c_late, c_bytes, c_busy;
 static unsigned long rd_last, rd_gap;	/* the last read of the network, the longest gap since the last look */
+/* the log's line each 10 s while it plays: its own counts (the Performance
+   window's are reset by its looks) */
+static unsigned long lg_at, lg_bytes, lg_shown, lg_late, lg_gap;
 static long rate_most;			/* the most come a second, this stream */
 static unsigned long c_var;		/* of c_busy, the part that grows with the picture: frames, reads, taking */
 /* Auto (auto_decide): its size and rate now (SIZE's and FPS's numbers) and what it measures */
@@ -2002,7 +2005,21 @@ static int header(void)
 		for (k = 0; k < i && k < (long)sizeof(st) - 1 && ring[k] != '\r'; k++)
 			st[k] = ring[k] >= 32 ? (char)ring[k] : '?';
 		st[k] = 0;
-		evlog("the Gateway answered: %s", st);	/* (its status line) */
+		{
+			/* (and its Server line: videogate's version, which says what
+			   the stream may hold, as "videogate/1.2"; an older one's 1.0) */
+			char sv[32];
+			long j, n = 0;
+			sv[0] = 0;
+			for (j = k; j + 9 < i; j++)
+				if (ring[j] == '\n' && !memcmp(ring + j + 1, "Server: ", 8)) {
+					for (j += 9; j < i && ring[j] != '\r' && n < (long)sizeof(sv) - 1; j++)
+						sv[n++] = ring[j] >= 32 ? (char)ring[j] : '?';
+					sv[n] = 0;
+					break;
+				}
+			evlog("the Gateway answered: %s%s%s%s", st, *sv ? " (" : "", sv, *sv ? ")" : "");
+		}
 	}
 	if (wr < 12 || memcmp(ring + 9, "200", 3)) {
 		/* the service's answer: "videogate: why", once the connection ends */
@@ -2056,6 +2073,8 @@ static long net_once(void)
 	long n;
 	if (g > rd_gap)
 		rd_gap = g;
+	if (g > lg_gap)
+		lg_gap = g;
 	n = net_read(sock, ring + wr, cap - wr);
 	rd_last = tos_ms();
 	return n;
@@ -2623,6 +2642,25 @@ void player_step(void)
 	if (last_turn && now - last_turn > 300 && state == PS_PLAYING)
 		base += now - last_turn - 20;	/* (a menu or a dialog held the turns: the video waited) */
 	last_turn = now;
+	/* each 10 s in the log: what came, the reads' longest gap, the frames
+	   shown and late, the video ready (a real machine has no NatFeats to
+	   say it: an owner's log to read, decided 10 Dec 2026) */
+	if (state != PS_PLAYING && state != PS_WAITING)
+		lg_at = 0;
+	else if (!lg_at) {
+		lg_at = now;
+		lg_bytes = c_bytes, lg_shown = c_shown, lg_late = c_late, lg_gap = 0;
+	} else if (now - lg_at >= 10000) {
+		unsigned long dt = now - lg_at;
+		long ready = any_frame && vc_last_ms() != VC_NONE && vc_last_ms() >= last_pts ?
+			(long)(vc_last_ms() - last_pts) : -1;
+		evlog("10 s: %lu KB/s, reads %lu ms apart at most; %lu.%lu frames a second, %lu late; "
+		      "%ld ms ready", (c_bytes - lg_bytes) * 1000UL / dt / 1024, lg_gap,
+		      (c_shown - lg_shown) * 10000UL / dt / 10, (c_shown - lg_shown) * 10000UL / dt % 10,
+		      c_late - lg_late, ready);
+		lg_at = now;
+		lg_bytes = c_bytes, lg_shown = c_shown, lg_late = c_late, lg_gap = 0;
+	}
 	/* the second's time on the info line and the strip: a turn of its own
 	   (55 ms on an 8 MHz ST, the AES drawing the info line) */
 	if (a_go && state == PS_PLAYING) {
