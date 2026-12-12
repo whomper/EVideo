@@ -80,7 +80,8 @@ These come from AERA-Atari's repo template and are the same in every app's CLAUD
 - **Messages to the owner** (decided 12 Dec 2026; the guidelines' "Messages to the owner"): only when a
   milestone is reached (a release out, a phase done, a body of work finished), an analysis has reached its
   conclusion, or the owner has a decision to make. No intermediate steps or progress logs; work between
-  milestones goes to the hub.
+  milestones goes to the hub. A turn that reaches none of these (a rig ended, a message read) ends with no
+  text at all: no "still running" or "nothing needs your decision" line, never the same status twice.
 - **Only the hub tests interdependency and the family** (decided 8 Nov 2026). An app's own tests run the
   app alone: no other AERA program or accessory loaded, started or fetched for it (`getrelease.py`,
   `machines.py accs()` and `acc_all.py` stop outside AERA-Atari). What it does with another program is
