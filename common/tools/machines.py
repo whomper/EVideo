@@ -93,6 +93,11 @@ import zipfile
 ERZ_MACHINE = "Falcon-4:256"
 
 
+
+def nvdi_asked():
+    """AERA_WITH_NVDI set to anything but empty or 0 (=0 used to turn NVDI on: any value did)"""
+    return os.environ.get("AERA_WITH_NVDI", "").strip() not in ("", "0")
+
 def nvdi_here(env=None):
     """True when the NVDI copy is on this computer (the folder Machine.nvdi() reads)"""
     e = os.environ if env is None else env
@@ -481,7 +486,7 @@ class Machine:
     def args(self):
         """Hatari's arguments; also writes the machine's own settings"""
         os.makedirs(self.hd, exist_ok=True)
-        if os.environ.get("AERA_WITH_NVDI") and self.nvdi_wanted() and not self.nvdi():
+        if nvdi_asked() and self.nvdi_wanted() and not self.nvdi():
             sys.exit("machines.py: AERA_WITH_NVDI, but no NVDI here")
         if os.environ.get("AERA_WITH_ACCS"):
             self.accs([a for a in os.environ["AERA_WITH_ACCS"].split(",") if a.strip()])
@@ -518,7 +523,7 @@ class Machine:
         """NVDI on this machine's C:, or coming at its boot (AERA_WITH_NVDI for it, NVDI here): describe() before
         args() says so too (EHypView, 17 Nov 2026)"""
         return os.path.exists(os.path.join(self.hd, "AUTO", "NVDI.PRG")) or \
-            bool(os.environ.get("AERA_WITH_NVDI") and self.nvdi_wanted() and nvdi_here())
+            bool(nvdi_asked() and self.nvdi_wanted() and nvdi_here())
 
     def nvdi_wanted(self):
         """AERA_WITH_NVDI's machines: the Falcons, or the families AERA_NVDI_ON names (\"Falcon,TT\": the gate's TT
@@ -602,9 +607,11 @@ class Machine:
         self.with_accs = done
         return done
 
-    def network(self, rate=None, hold_ms=None, block=False):
+    def network(self, rate=None, hold_ms=None, block=False, pool=None):
         """FAKESTNG and its bridge; Hatari's serial arguments. hold_ms (or
         AERA_FAKESTING_HOLDMS): interrupts held off that long a packet.
+        pool (or AERA_FAKESTING_POOL): the biggest output buffer TCP_open
+        gives, in bytes (E_NOMEM above it, as a small ALLOCMEM pool).
         block: the block transport (fakesting.c, at the top), through two
         files in C:\\AUTO instead of the serial port, for a rig that needs
         a real network card's speed (pace its server to the rate wanted);
@@ -616,10 +623,12 @@ class Machine:
         shutil.copy(prg, os.path.join(self.hd, "AUTO", "FAKESTNG.PRG"))
         if hold_ms is None and os.environ.get("AERA_FAKESTING_HOLDMS"):
             hold_ms = int(os.environ["AERA_FAKESTING_HOLDMS"])
+        if pool is None and os.environ.get("AERA_FAKESTING_POOL"):
+            pool = int(os.environ["AERA_FAKESTING_POOL"])
         inf = os.path.join(self.hd, "FAKESTNG.INF")
-        if hold_ms:
+        if hold_ms or pool:
             with open(inf, "w", newline="") as fh:
-                fh.write("HOLDMS=%d\r\n" % hold_ms)
+                fh.write(("HOLDMS=%d\r\n" % hold_ms if hold_ms else "") + ("POOL=%d\r\n" % pool if pool else ""))
         elif os.path.exists(inf):
             os.remove(inf)
         blk = [os.path.join(self.hd, "AUTO", n) for n in ("FAKESTNG.TX", "FAKESTNG.RX")]
