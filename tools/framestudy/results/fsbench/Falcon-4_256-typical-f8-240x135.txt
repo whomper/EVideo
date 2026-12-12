@@ -1,0 +1,12 @@
+FSBENCH on Falcon-4:256, TOS 4.04: typical f8 240x135, 5 s
+  TD              147.2 KB/s    11 ms a frame (worst 20)
+  TD (vid_frame)  147.2 KB/s     3 ms a frame (worst 10)
+  TD (fast C)     147.2 KB/s     4 ms a frame (worst 10)
+  MK              148.0 KB/s    16 ms a frame (worst 25)
+  TK              147.1 KB/s    11 ms a frame (worst 20)
+  TM              147.9 KB/s    16 ms a frame (worst 30)
+  DF              126.6 KB/s   123 ms a frame (worst 335)
+  L4              142.8 KB/s    18 ms a frame (worst 35)
+  VQ               71.7 KB/s    21 ms a frame (worst 50)
+  VQ (fast C)      71.7 KB/s     5 ms a frame (worst 15)
+  the screens after: DIFFER: ['1df9389b', '1e2efbc4']

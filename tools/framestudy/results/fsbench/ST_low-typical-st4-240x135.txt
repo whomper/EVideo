@@ -1,0 +1,12 @@
+FSBENCH on ST:low, TOS 1.04: typical st4 240x135, 5 s
+  TD               69.7 KB/s    38 ms a frame (worst 60)
+  TD (vid_frame)   69.7 KB/s    10 ms a frame (worst 20)
+  TD (fast C)      69.7 KB/s    12 ms a frame (worst 30)
+  MK               71.9 KB/s    43 ms a frame (worst 90)
+  TK               69.4 KB/s    39 ms a frame (worst 70)
+  TM               71.7 KB/s    43 ms a frame (worst 110)
+  DF               51.1 KB/s   343 ms a frame (worst 780)
+  L4               64.7 KB/s    65 ms a frame (worst 125)
+  VQ               40.5 KB/s    64 ms a frame (worst 160)
+  VQ (fast C)      40.5 KB/s    19 ms a frame (worst 45)
+  the screens after: DIFFER: ['0eb91698', '0ed5c92f', '0ed7da53', '0f296265']

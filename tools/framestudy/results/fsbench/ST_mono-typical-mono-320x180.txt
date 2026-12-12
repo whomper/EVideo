@@ -1,0 +1,12 @@
+FSBENCH on ST:mono, TOS 1.04: typical mono 320x180, 5 s
+  TD               39.4 KB/s    37 ms a frame (worst 50)
+  TD (vid_frame)   39.4 KB/s     8 ms a frame (worst 15)
+  TD (fast C)      39.4 KB/s    13 ms a frame (worst 25)
+  MK               56.0 KB/s    46 ms a frame (worst 75)
+  TK               41.5 KB/s    57 ms a frame (worst 90)
+  TM               55.5 KB/s    47 ms a frame (worst 80)
+  DF               22.3 KB/s   217 ms a frame (worst 335)
+  L4               34.9 KB/s    54 ms a frame (worst 90)
+  VQ               41.8 KB/s    81 ms a frame (worst 215)
+  VQ (fast C)      41.8 KB/s    21 ms a frame (worst 50)
+  the screens after: DIFFER: ['0655e902', '065835b8', '076c16ef']

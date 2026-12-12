@@ -256,7 +256,7 @@ static void one(const u8 *b, long n, int asm_td)
 		u8 *row = scr;
 		vid_frame(b + 4, row, stride, upr, gb == 2 ? 1 : gb == 8 ? 3 : gb == 16 ? 4 : gb == 32 ? 5 : 0);
 	} else
-		runs(b, way == 1 || way == 3);
+		runs(b, (way == 1 || way == 3) && gb != 32);	/* (tc16 has no planes: its MK and TM as TD and TK) */
 }
 
 static void bench(const char *name)

@@ -1,0 +1,199 @@
+# The frame-coding study
+
+The study was decided on 10 Dec 2026: measurements first, then a proposal with figures, nothing built before the
+owner's go. It asks one question: how the Gateway's frames could travel in fewer bytes, so that a stock Falcon
+on a 50-100 KB/s network plays the whole 12.5 frames a second instead of about 6.
+
+For each idea and each case of the corpus, it gives:
+- the bytes a second at 12.5 frames a second;
+- what unpacking a frame costs on a stock Falcon and an 8 MHz ST;
+- what an older EVideo and an older Gateway would see.
+
+The tools are in `tools/framestudy/`; each says in its header how to run it. Their output is in
+`tools/framestudy/results/` (FSBENCH's rows in `results/fsbench/`).
+
+## The corpus and the measure
+
+Three cases from [CORPUS.md](CORPUS.md), 20 s of each at 12.5 frames a second, at the Gateway's sizes:
+- **typical:** Big Buck Bunny from 2:00;
+- **heavy:** Big Buck Bunny from 6:00, the camera moving;
+- **zoom:** every pixel changing.
+
+**Today** means aeravid's frames: the 16-pixel groups that changed by more than its threshold (8), sent in runs.
+`study.py`'s "today" matches aeravid's own output to within 0.2 KB/s.
+
+**The error** is how far the screen is from the film itself, not from today's screen:
+- it is the mean difference of the average colour of each 4×4 cell (the dither's own cell), 0-255 a gun, over
+  every frame;
+- the dither alone, with every group sent, leaves about 2.7 in 256 colours.
+
+## 1. The same screen in fewer bytes
+
+These ideas change only how the bytes are packed; the screen is the same as today's.
+
+| Case | Today | Plane mask | Fill, rows above, moves | Change bitmap | LZ4 | Deflate |
+|---|---|---|---|---|---|---|
+| f8 240×135 typical | 75.3 | 75.8 | 75.3 | 71.5 | 73.2 | 65.3 |
+| f8 240×135 heavy | 143.7 | 146.3 | 143.4 | 137.2 | 141.3 | 129.4 |
+| f8 240×135 zoom | 122.4 | 119.4 | 122.2 | 112.8 | 117.1 | 100.8 |
+| f8 320×180 typical | 132.0 | 131.7 | 131.9 | 126.3 | 127.0 | 111.3 |
+| tc16 320×180 typical | 250.3 | (none) | 250.2 | 244.9 | 230.5 | 182.7 |
+| st4 240×135 typical | 40.2 | 41.4 | 40.1 | 36.1 | 38.2 | 31.0 |
+| mono 320×180 typical | 23.0 | 30.1 | 24.0 | 17.6 | 20.5 | 12.9 |
+
+All figures are KB/s. What the ideas are:
+- **Plane mask:** each sent group's changed planes only.
+- **Fill, rows above, moves:** a run of one group repeated; the groups 4 rows above; the old screen at the frame's
+  motion. Exact matches only.
+- **Change bitmap:** a bit for each group instead of the runs' 4-byte heads.
+
+What the table shows:
+- **The dither stops the picture repeating exactly,** so the plane mask, the fills and the moves save 0-4%, and
+  sometimes cost bytes.
+- **The change bitmap saves 4-8%,** and 24-34% in mono, where a group is only 2 bytes.
+- **Packing the whole frame:** deflate saves 10-27% (mono about 45%); LZ4 saves 2-9%.
+
+## 2. A screen near today's, judged against the film
+
+These ideas change the screen itself, so each is judged by its error against the film. The saving is against today
+at the same error, read off today's curve over thresholds 8-32.
+
+| Idea | Saving at the same error |
+|---|---|
+| Keep a pixel's old pen while it is as near the source | 3-28% **worse** than raising the threshold |
+| The change test on the cells' average colour (no other change) | 4-12% |
+| **A codebook of groups, at its threshold 8** | **23-56%** |
+| **A codebook of groups, at its threshold 12** | **34-78%** |
+
+**How the codebook works.** Both ends keep a book of the last 4096 groups sent; the oldest is replaced first.
+- A changed group near one in the book goes as that group's u16 number, and the Atari copies the group from its
+  book.
+- A group near none goes whole, and joins the book.
+- "Near" is the cells' average colour within the threshold.
+
+The codebook at its threshold 8, by case:
+
+| Case | Today, threshold 8 | Codebook, threshold 8 | Saving at the same error |
+|---|---|---|---|
+| f8 240×135 typical | 75.3 KB/s, err 3.3 | 36.0 KB/s, err 4.4 | 27% |
+| f8 240×135 heavy | 143.7, err 3.3 | 55.2, err 4.6 | 46% |
+| f8 240×135 zoom | 122.4, err 3.6 | 70.5, err 4.2 | 37% |
+| f6 240×135 typical | 56.9, err 5.8 | 29.4, err 6.6 | 23% |
+| f8 320×180 typical | 132.0, err 3.3 | 57.9, err 4.6 | 31% |
+| f8 320×180 heavy | 258.7, err 3.3 | 92.6, err 4.8 | 48% |
+| tc16 320×180 typical | 250.3, err 2.3 | 91.0, err 3.8 | 42% |
+| tc16 320×180 heavy | 502.3, err 2.7 | 150.4, err 4.4 | 56% |
+| f8 480×270 heavy | 588.4, err 3.5 | 192.8, err 5.4 | 50% |
+| st4 240×135 heavy | 72.3, err 11.6 | 33.8, err 12.5 | 33% |
+
+All 21 rows are in `results/studyq-*.txt`.
+
+**The trails on fast motion** come from today's threshold. When the link can't carry the frames, videogate raises the
+threshold up to 32, and moving parts then stay behind. On the heavy case at f8 240×135:
+- today at threshold 32 is 41 KB/s with an error of 10.5;
+- the codebook at 12 is 27.5 KB/s with an error of 6.1.
+
+That is a visibly better picture in fewer bytes.
+
+**Mono gains nothing** from the codebook: a group's number is as big as the group.
+
+## 3. Unpacking on the Atari
+
+FSBENCH unpacks each way's frames, held in memory, on the machine itself, timed on its 200 Hz clock. The table
+gives ms a frame, the average of 5 s of frames.
+
+| Machine, case | Today (vid_frame, EVideo's assembly) | Today (fast C) | Codebook (fast C) | LZ4 (C) | Deflate (C) |
+|---|---|---|---|---|---|
+| Falcon-4, f8 240×135 typical | 3 | 4 | 5 | 18 | 123 |
+| Falcon-4, f8 240×135 heavy | 6 | 6 | 8 | 25 | 193 |
+| Falcon-4, f8 240×135 zoom | 4 | 5 | 6 | 23 | 152 |
+| Falcon-4, f6 240×135 typical | (vid_frame6) | 3 | 7 | 16 | 107 |
+| Falcon-4, f8 320×180 typical | 6 | 7 | 9 | 31 | 216 |
+| Falcon-4, tc16 320×180 typical | 11 | 12 | 16 | (memory) | 489 |
+| Falcon-4, f8 480×270 typical | 14 | 15 | 20 | (memory) | 486 |
+| ST, st4 240×135 typical | 10 | 12 | 19 | 65 | 343 |
+| ST, st4 240×135 heavy | 14 | 21 | 30 | 92 | 591 |
+| ST mono, mono 320×180 typical | 8 | 13 | 21 | 54 | 217 |
+| ST mono, mono 320×180 heavy | 10 | 19 | 34 | 73 | 299 |
+
+"(memory)": LZ4's file of 5 s didn't fit in Falcon-4's 4 MB with the rest.
+
+"Fast C" means one function a format, the group's size a constant and its copy unrolled. On the Falcon it comes
+within a ms of EVideo's assembly. On the 68000 it is about 1.5× it, so in assembly the codebook should be about
+13-20 ms a frame on the ST.
+
+A frame has 80 ms at 12.5 frames a second.
+
+The codebook rows unpack fewer bytes than today's, but at the codebook's own threshold-8 screen (section 2), so
+their screens differ from today's by design.
+
+What this shows:
+- **The codebook adds 1-6 ms a frame on the Falcon** and about 5-10 ms on the ST, while sending half the bytes or
+  less.
+- **Deflate is too slow everywhere:** 107-489 ms a frame on the Falcon and 217-591 ms on the ST.
+- **LZ4 triples the unpacking** for a 2-9% saving.
+
+## 4. The Gateway's part
+
+**The search.** For each changed group, the Gateway finds the nearest group in the book (`vqsearch.c`, on the
+heavy f8 320×180 case, 1,400 changed groups a frame):
+
+| Search | Time a frame (2.1 GHz Xeon) | Groups found in the book |
+|---|---|---|
+| Every entry | 75 ms | 80.6% |
+| By bucket of average colour, ±1 | 3.4 ms | 79.7% |
+
+The bucketed search loses almost nothing. At 12.5 frames a second it is about 4% of this core. My estimate is
+13-21% of one Pi 4 core, to be measured on the Pi in the build phase.
+
+**The book on the Atari:** 4096 groups, which is 32 KB for st4, 48 KB for f6, 64 KB for f8 and 128 KB for tc16.
+
+## 5. What an older EVideo and an older Gateway see
+
+The codebook would come as a new packet kind, sent only to an EVideo that asks for it.
+- **An older EVideo never asks,** so it gets today's V packets from any Gateway.
+- **An older Gateway ignores the ask** and sends V packets; a newer EVideo plays them as today.
+
+The change test on the cells' average colour lives only in the Gateway, so any EVideo sees the same packets, in
+fewer bytes.
+
+**Jumps in memory replay from a kept picture.** With the codebook, the replay also needs the book as it was at that
+picture, either:
+- kept beside the picture: 64 KB for f8, more memory a picture; or
+- cleared by the Gateway at points the Atari keeps pictures, which costs some of the saving each time.
+
+This is to be chosen and measured in the build phase.
+
+## 6. The proposal
+
+1. **The codebook, for st4, f6, f8 and tc16** (not mono).
+   - It is asked for by EVideo and is a new packet kind, so older programs see no change.
+   - Its decoder goes in assembly beside vid_frame (common's vidcopy.S, through the hub).
+   - The bucketed search goes in aeravid.
+2. **The change test on the cells' average colour,** in aeravid, with or without the codebook: 4-12% at no cost to
+   the Atari.
+3. **The change bitmap,** for mono at least (24-34%): it is how the codebook's changed groups would be listed too.
+4. **Dropped:**
+   - the plane mask, fills, rows above and moves: the dither stops exact repeats;
+   - keeping old pens: worse than raising the threshold;
+   - LZ4 and deflate: too slow to unpack for what they save.
+
+**What it would mean for a stock Falcon on a 50-100 KB/s link, f8 240×144:**
+- **typical film:** today needs 75 KB/s at threshold 8, and so plays in bursts; the codebook needs 36 KB/s at
+  about today's threshold-16 picture.
+- **heavy film:** today needs 144 KB/s; the codebook needs 55 KB/s.
+
+Both fit the link at the full 12.5 frames a second.
+
+**The owner's decisions:**
+- whether to build it;
+- which threshold Auto starts the codebook at: 8 for the picture, or 12 for the bytes.
+
+**Its size:**
+- the encoder in aeravid and the ask in videogate;
+- a Gateway release through its session;
+- the decoder and the book's memory in EVideo;
+- rigs for the replay and for an older Gateway and EVideo;
+- the Pi's search time measured on the Pi.
+
+It would come as one release of EVideo with its Gateway.

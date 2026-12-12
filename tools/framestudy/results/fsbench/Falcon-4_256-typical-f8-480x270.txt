@@ -1,0 +1,12 @@
+FSBENCH on Falcon-4:256, TOS 4.04: typical f8 480x270, 5 s
+  TD              591.7 KB/s    39 ms a frame (worst 65)
+  TD (vid_frame)  591.7 KB/s    14 ms a frame (worst 35)
+  TD (fast C)     591.7 KB/s    15 ms a frame (worst 40)
+  MK              586.6 KB/s    56 ms a frame (worst 95)
+  TK              590.2 KB/s    40 ms a frame (worst 70)
+  TM              585.5 KB/s    57 ms a frame (worst 115)
+  DF              488.2 KB/s   486 ms a frame (worst 1210)
+  FSB C:\FS\L4.FSB: not enough memory (2892002)
+  VQ              233.4 KB/s    83 ms a frame (worst 175)
+  VQ (fast C)     233.4 KB/s    20 ms a frame (worst 50)
+  the screens after: DIFFER: ['76dca158', '76dd8149', '77324899']

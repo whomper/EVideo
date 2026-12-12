@@ -1,0 +1,4 @@
+heavy-f8-320.bin: 125 frames, threshold 8
+  brute          72.41 ms a frame (worst 171.11), 1400.7 groups a frame, 80.6% found in the book
+  buckets R1      3.19 ms a frame (worst   8.50), 1400.7 groups a frame, 79.7% found in the book
+  buckets R2      9.56 ms a frame (worst  24.78), 1400.7 groups a frame, 80.6% found in the book

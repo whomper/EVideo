@@ -1,0 +1,12 @@
+FSBENCH on Falcon-4:256, TOS 4.04: zoom f8 240x135, 5 s
+  TD              176.5 KB/s    16 ms a frame (worst 20)
+  TD (vid_frame)  176.5 KB/s     4 ms a frame (worst 10)
+  TD (fast C)     176.5 KB/s     5 ms a frame (worst 10)
+  MK              178.5 KB/s    21 ms a frame (worst 25)
+  TK              176.4 KB/s    16 ms a frame (worst 20)
+  TM              178.4 KB/s    21 ms a frame (worst 25)
+  DF              147.8 KB/s   152 ms a frame (worst 335)
+  L4              170.7 KB/s    23 ms a frame (worst 30)
+  VQ               97.3 KB/s    28 ms a frame (worst 45)
+  VQ (fast C)      97.3 KB/s     6 ms a frame (worst 15)
+  the screens after: DIFFER: ['1e20427c', '1f1cdfe6']
