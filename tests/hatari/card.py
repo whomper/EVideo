@@ -6,6 +6,7 @@ test card made here (play.py, speed.py). With EVIDEO_GATEWAY=1 in the
 environment, the service is the gateway/ copy (videogate.py and aeravid.c
 as AERA-Gateway installs them: its regression gate's step 2)."""
 import json
+import shutil
 import os
 import stat
 import subprocess
@@ -36,11 +37,11 @@ def slow_server(folder, delay):
     return srv, port
 
 
-def gateway(work, secs, delay=0, src=None, start=0, title="Test card", aeravid_src=None):
+def gateway(work, secs, delay=0, src=None, start=0, title="Test card", aeravid_src=None, videogate_src=None):
     """videogate serving a test card of secs seconds in work/gate (its gate.log there), its site
     delay seconds slow to answer; with src a film of the corpus instead (docs/CORPUS.md), secs of it
-    from start; with aeravid_src that aeravid.c in place of this repo's (an older Gateway's): (the
-    Gate, the video's address, the web server to shut down)"""
+    from start; with aeravid_src and videogate_src that aeravid.c and videogate.py in place of
+    this repo's (an older Gateway's): (the Gate, the video's address, the web server to shut down)"""
     gw = os.path.join(work, "gate")
     www = os.path.join(gw, "www")
     os.makedirs(www)
@@ -71,4 +72,9 @@ def gateway(work, secs, delay=0, src=None, start=0, title="Test card", aeravid_s
     else:
         subprocess.run(["make", "-s", "-C", ROOT, "build/host/aeravid"], check=True)
         tv.AERAVID = os.path.join(ROOT, "build", "host", "aeravid")
-    return tv.Gate(gw, ["--allow-local"]), page, srv
+    script = None
+    if videogate_src:
+        script = os.path.join(gw, "videogate.py")
+        shutil.copy(videogate_src, script)
+        shutil.copy(os.path.join(ROOT, "gateway", "aeragate.py"), gw)
+    return tv.Gate(gw, ["--allow-local"], script=script), page, srv

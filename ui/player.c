@@ -87,6 +87,14 @@ static unsigned long join_at;		/* where the joined stream starts, the video's ms
 static int play_size, play_fps;		/* the size and rate playing (SIZE's and FPS's numbers; 0 a file) */
 static int rq_size, rq_fps;		/* the last asked for */
 static unsigned char *off;		/* the picture off the screen, the screen's format */
+/* the codebook (Q frames, vq=1; decided 12 Dec 2026, docs/FRAMESTUDY.md):
+   its AVS_BOOK groups of the screen's bytes, and whether the frame being
+   applied is one of its */
+static unsigned char *book;
+static short book_gbs;
+static int qf;
+static int q_seen;			/* this stream's Q frames said in the log */
+static int vq_format(void);
 static long off_stride;
 static unsigned long base, last_pts, paused_at, last_turn, last_second;
 static int any_frame, ended;
@@ -677,6 +685,15 @@ static int start(int join)
 		ahead_ms = 10000;
 	}
 	n += snprintf(req + n, sizeof(req) - (size_t)n, "%s&tenc=utf8", vs_request());	/* (the title: UTF-8, Hebrew kept) */
+	/* the codebook's frames where the format has them and its book fits
+	   (32-128 KB): an older Gateway sends V all the same */
+	if (vq_format() && book_gbs != gbs) {
+		free(book);
+		book = malloc((size_t)AVS_BOOK * (size_t)gbs);
+		book_gbs = book ? gbs : 0;
+	}
+	if (vq_format() && book)
+		n += snprintf(req + n, sizeof(req) - (size_t)n, "&vq=1");
 	if (prefs_colours() == COL_GREY)
 		n += snprintf(req + n, sizeof(req) - (size_t)n, "&col=grey");
 	else if (prefs_colours() == COL_BW)
@@ -729,6 +746,7 @@ static int start(int join)
 	}
 	rd = wr = 0;
 	got_header = 0;
+	q_seen = 0;
 	have_head = 0;
 	rq_size = prefs_size() ? prefs_size() : a_size;
 	rq_fps = prefs_fps() ? prefs_fps() : a_fps;
@@ -1289,6 +1307,43 @@ static void got_palette(const AVS_PKT *p)
 }
 
 /* a checked frame: into the picture off the screen, and into the screen */
+/* the formats the codebook has (st4, f6, f8, tc16) */
+static int vq_format(void)
+{
+	return fmt == AVS_ST4 || fmt == AVS_F6 || fmt == AVS_F8 || fmt == AVS_TC16;
+}
+
+/* past a run's cnt groups in the stream (r at its first): a V's bytes
+   each, a Q's u16 each and the bytes of those that come whole */
+static const unsigned char *past(const unsigned char *r, unsigned long cnt)
+{
+	long gin = fmt == AVS_F6 ? 12 : gbs;	/* (f6: 12 bytes a group in the stream) */
+	if (!qf)
+		return r + cnt * gin;
+	while (cnt--) {
+		unsigned e = (unsigned)(r[0] << 8 | r[1]);
+		r += 2;
+		if (e & 0x8000)
+			r += gin;
+	}
+	return r;
+}
+
+/* a checked frame's runs (src at its run count) into a picture of the
+   screen's format, dst its first line, stride its bytes a line */
+static void apply(const unsigned char *src, unsigned char *dst, long stride)
+{
+	if (qf) {
+		if (fmt == AVS_F6)
+			vid_frame_q6(src, dst, stride, head.w / 16, book);
+		else
+			vid_frame_q(src, dst, stride, head.w / 16, shift, book);
+	} else if (fmt == AVS_F6)
+		vid_frame6(src, dst, stride, head.w / 16);
+	else
+		vid_frame(src, dst, stride, head.w / 16, shift);
+}
+
 /* a frame's runs (vid_frame's, from src: u16 runs, then each u16 the
    groups passed over, u16 its groups, the groups) walked: each row's piece
    from off made the screen's form in dpic, and with scr, from dpic to the
@@ -1303,7 +1358,7 @@ static void deep_runs(const unsigned char *src, unsigned char *scr, long bpl)
 		unsigned long cnt;
 		pos += (unsigned long)(r[0] << 8 | r[1]);
 		cnt = (unsigned long)(r[2] << 8 | r[3]);
-		r += 4 + cnt * 32;
+		r = past(r + 4, cnt);
 		while (cnt) {
 			unsigned long y = pos / upr, x = pos % upr, n = upr - x;
 			unsigned char *d = dpic + (long)y * dpic_stride + (long)x * px;
@@ -1331,7 +1386,7 @@ static void redraw_runs(const unsigned char *src)
 		unsigned long cnt;
 		pos += (unsigned long)(r[0] << 8 | r[1]);
 		cnt = (unsigned long)(r[2] << 8 | r[3]);
-		r += 4 + cnt * (unsigned long)(fmt == AVS_F6 ? 12 : gbs);	/* (f6: 12 bytes a group in the stream) */
+		r = past(r + 4, cnt);
 		if (!cnt)
 			continue;
 		if (pos / upr < y0)
@@ -1383,10 +1438,8 @@ static void show(const AVS_PKT *p)
 {
 	const unsigned char *src = p->body + 4;
 	short mx, my, mb, d;
-	if (fmt == AVS_F6)
-		vid_frame6(src, off, off_stride, head.w / 16);
-	else
-		vid_frame(src, off, off_stride, head.w / 16, shift);
+	qf = p->type == 'Q';
+	apply(src, off, off_stride);
 	if (deep) {
 		show_deep(src);
 		return;
@@ -1410,10 +1463,7 @@ static void show(const AVS_PKT *p)
 			wind_update(BEG_UPDATE);
 		if (hide)
 			graf_mouse(M_OFF, 0);
-		if (fmt == AVS_F6)
-			vid_frame6(src, scr, bytes_line(), head.w / 16);
-		else
-			vid_frame(src, scr, bytes_line(), head.w / 16, shift);
+		apply(src, scr, bytes_line());	/* (a Q's again: its book's places the same bytes) */
 		if (hide)
 			graf_mouse(M_ON, 0);
 		if (took)
@@ -1672,9 +1722,13 @@ static void take(void)
 				t[i - 2] = 0;
 				status(t);
 			}
-		} else if (p.type == 'V') {
+		} else if (p.type == 'V' || (p.type == 'Q' && book)) {
 			unsigned long ms;
 			unsigned char *t = ring + rd + 8;
+			if (p.type == 'Q' && !q_seen) {
+				q_seen = 1;
+				say("the codebook's frames (Q)");
+			}
 			if (avs_check_frame(&p, &rx_head, &ms)) {
 				fail("The video's stream is damaged.");
 				return;
@@ -1741,20 +1795,18 @@ static int replay(void)
 		long n = vc_get(play_pos, &b);
 		if (n <= 0 || avs_next(b, (unsigned long)n, (unsigned long)n, &p) != n)
 			return n == 0;	/* (n 0: not come yet; else gone: played from here) */
-		if (p.type != 'V' && p.type != 'E') {
+		if (p.type != 'V' && p.type != 'Q' && p.type != 'E') {
 			play_pos += n;	/* (the sound and the rest between the frames: passed over,
 					   the sound starting at the place itself) */
 			vc_playing(play_pos);
 			continue;
 		}
-		if (p.type != 'V' || be32(p.body) >= seek_to) {
+		if (p.type == 'E' || be32(p.body) >= seek_to) {
 			seeking = 0;	/* (the frame at the place, or the end: played as they come) */
 			break;
 		}
-		if (fmt == AVS_F6)
-			vid_frame6(p.body + 4, off, off_stride, head.w / 16);
-		else
-			vid_frame(p.body + 4, off, off_stride, head.w / 16, shift);
+		qf = p.type == 'Q';
+		apply(p.body + 4, off, off_stride);
 		deep_dirty = 1;		/* (deep: made the screen's whole when shown) */
 		play_pos += n;
 		vc_playing(play_pos);
@@ -1917,7 +1969,7 @@ static int packets(int did)
 			fail("The video kept in memory is damaged.");
 			return shown;
 		}
-		if (p.type == 'V') {
+		if (p.type == 'V' || p.type == 'Q') {
 			unsigned long ms = be32(p.body);
 			unsigned long clock;
 			/* (with sound: the first frame when half a second of the video
@@ -1945,6 +1997,11 @@ static int packets(int did)
 				break;		/* (the rest the next turn, 10 ms on: the events in between) */
 			if (clock > ms + 80)
 				n_late++, c_late++;
+			/* (a Q stream's picture kept before each frame that clears the
+			   book: a jump replays from there with the book as empty as the
+			   Gateway's, every number after it put after it) */
+			if (p.type == 'Q' && (p.flags & 2) && any_frame && last_pts)
+				vc_snap(play_pos, last_pts, off, off_need);
 			{
 				unsigned long t = tos_ms();
 				show(&p);
@@ -1958,8 +2015,9 @@ static int packets(int did)
 			last_pts = ms;
 			play_pos += n;
 			vc_playing(play_pos);
-			/* the picture kept each few seconds, for a jump back */
-			if (vc_snap_due(ms))
+			/* the picture kept each few seconds, for a jump back (a Q
+			   stream's before its cleared frames instead, below) */
+			if (p.type == 'V' && vc_snap_due(ms))
 				vc_snap(play_pos, ms, off, off_need);
 			continue;
 		}

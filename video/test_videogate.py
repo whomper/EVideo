@@ -189,9 +189,10 @@ json.dump(known[url], sys.stdout)
 
 
 class Gate:
-    def __init__(self, work, args, env=None):
+    def __init__(self, work, args, env=None, script=None):
+        """script: another videogate.py (an older Gateway's, with aeragate.py beside it)"""
         self.port = free_port()
-        self.p = subprocess.Popen([sys.executable, os.path.join(HERE, "videogate.py"), "--bind", "127.0.0.1",
+        self.p = subprocess.Popen([sys.executable, script or os.path.join(HERE, "videogate.py"), "--bind", "127.0.0.1",
                                    "--port", str(self.port), "--yt-dlp", os.path.join(work, "yt-dlp"),
                                    "--aeravid", AERAVID] + args, stderr=open(os.path.join(work, "gate.log"), "a"),
                                   env=env)
