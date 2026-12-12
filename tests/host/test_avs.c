@@ -16,7 +16,8 @@
 int main(int argc, char **argv)
 {
 	FILE *f;
-	unsigned char *buf, *pic = 0;
+	unsigned char *buf, *pic = 0, *qpic = 0, *book = 0;
+	int qout = 0;
 	long n, at = 0;
 	AVS_HEAD h;
 	int have_head = 0, frames = 0, ended = 0;
@@ -67,6 +68,21 @@ int main(int argc, char **argv)
 			}
 			avs_apply(&p, &h, pic, (long)h.upr * h.gbytes);
 			frames++;
+		} else if (p.type == 'Q') {
+			/* (the codebook's frames: the picture in the screen's groups, f6's 16) */
+			unsigned long ms;
+			if (!book) {
+				qout = h.format == AVS_F6 ? 16 : h.gbytes;
+				book = calloc(AVS_BOOK, (size_t)qout);
+				qpic = calloc((size_t)h.h * h.upr, (size_t)qout);
+			}
+			if (avs_check_frame(&p, &h, &ms)) {
+				fprintf(stderr, "frame %d damaged\n", frames);
+				free(buf), free(pic), free(qpic), free(book);
+				return 1;
+			}
+			avs_apply_q(&p, &h, qpic, (long)h.upr * qout, book);
+			frames++;
 		} else if (p.type == 'A') {
 			unsigned long ms;
 			const unsigned char *d;
@@ -93,10 +109,13 @@ int main(int argc, char **argv)
 	}
 	printf("%dx%d format %d, %d frames, sound %d at %lu: %ld bytes, \"%s\"\n", h.w, h.h, h.format, frames, h.sound, h.rate,
 	       sound, h.title);
-	if (pic && (f = fopen(argv[2], "wb"))) {
+	if (qpic && (f = fopen(argv[2], "wb"))) {
+		fwrite(qpic, (size_t)qout, (size_t)h.h * h.upr, f);
+		fclose(f);
+	} else if (pic && (f = fopen(argv[2], "wb"))) {
 		fwrite(pic, (size_t)h.gbytes, (size_t)h.h * h.upr, f);
 		fclose(f);
 	}
-	free(buf), free(pic);
+	free(buf), free(pic), free(qpic), free(book);
 	return 0;
 }

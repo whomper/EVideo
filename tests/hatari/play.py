@@ -43,8 +43,9 @@ ap.add_argument("--title", default="", help="the card's title (its window's titl
 ap.add_argument("--inf", default="", help="more INF lines, as KEY=VALUE;KEY=VALUE (with --auto: AUTO=2,1;FPS=1)")
 ap.add_argument("--perf", action="store_true", help="also: the Performance window (open from the INF): its figures while "
                 "it plays, a click to its small view, the INF's LOADWINDOW at the end")
-ap.add_argument("--old-aeravid", metavar="COMMIT", help="the Gateway's aeravid as it was at this EVideo commit "
-                "(an older Gateway's: f905a0da72, Gateway 1.89's, sends f8's palette as registers 0-255)")
+ap.add_argument("--old-aeravid", metavar="COMMIT", help="the Gateway's aeravid and videogate as they were at this "
+                "EVideo commit (an older Gateway's: f905a0da72, Gateway 1.89's and 1.90's, sends f8's palette as "
+                "registers 0-255, and V frames whatever vq asks)")
 a = ap.parse_args()
 if a.secs is None:
     a.secs = 40 if a.ui else 20 if a.perf else 8
@@ -55,10 +56,14 @@ old_src = None
 if a.old_aeravid:
     os.makedirs(work)
     old_src = os.path.join(work, "aeravid-%s.c" % a.old_aeravid)
-    with open(old_src, "wb") as f:
-        f.write(subprocess.run(["git", "-C", ROOT, "show", "%s:video/aeravid.c" % a.old_aeravid],
-                               stdout=subprocess.PIPE, check=True).stdout)
-gate, page, srv = card.gateway(work, a.secs, 3 if a.ui else 0, aeravid_src=old_src)
+    old_vg = os.path.join(work, "videogate-%s.py" % a.old_aeravid)
+    for name, dest in (("aeravid.c", old_src), ("videogate.py", old_vg)):
+        with open(dest, "wb") as f:
+            f.write(subprocess.run(["git", "-C", ROOT, "show", "%s:video/%s" % (a.old_aeravid, name)],
+                                   stdout=subprocess.PIPE, check=True).stdout)
+else:
+    old_vg = None
+gate, page, srv = card.gateway(work, a.secs, 3 if a.ui else 0, aeravid_src=old_src, videogate_src=old_vg)
 if a.title:
     # (another title for the card: Hebrew, right to left in the window's title, decided 7 Dec 2026)
     kj = os.path.join(work, "gate", "known.json")
@@ -170,6 +175,11 @@ try:
     check(wait_for("EVIDEO status: Playing", 120), "frames came and play")
     time.sleep(2)
     away()
+    # the codebook's frames (vq=1, decided 12 Dec 2026) for st4, f6, f8 and tc16 from this Gateway; an older
+    # one's V frames all the same
+    q = any("the codebook's frames" in l for l in lines())
+    want_q = r.m.screen in ("256", "16", "low", "ttmed", "65536") and not a.old_aeravid
+    check(q == want_q, "the stream's frames: %s" % ("the codebook's (Q)" if q else "V"))
     playing = r.shot("playing")
     print(playing)
     if menu0:
@@ -432,10 +442,12 @@ try:
             kinds += chr(data[i])
             i += 8 + int.from_bytes(data[i + 4:i + 8], "big")
         sound = struct.unpack(">H", data[18:20])[0] if len(data) > 20 else 0
-        check(i == len(data) and kinds[0] == "H" and kinds[-1] == "E" and "K" in kinds and set(kinds) <= set("HPVKAE") and
+        # (the frames V, or the codebook's Q: not both in one file)
+        check(i == len(data) and kinds[0] == "H" and kinds[-1] == "E" and "K" in kinds and set(kinds) <= set("HPVQKAE") and
+              not ("V" in kinds and "Q" in kinds) and (kinds.count("V") + kinds.count("Q")) > 0 and
               (("A" in kinds) == (sound != 0)),
-              "its packets whole: head, %d frames, %d pictures kept, %d of sound (%d), the end" %
-              (kinds.count("V"), kinds.count("K"), kinds.count("A"), sound))
+              "its packets whole: head, %d frames%s, %d pictures kept, %d of sound (%d), the end" %
+              (kinds.count("V") + kinds.count("Q"), " (Q)" if "Q" in kinds else "", kinds.count("K"), kinds.count("A"), sound))
         gate.stop()             # (the Gateway gone: the file plays on its own)
         nf, ne = count("EVIDEO file opened"), count("EVIDEO ended")
         menu_key("ctrl+o", "EVIDEO open dialog")
