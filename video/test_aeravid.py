@@ -45,9 +45,10 @@ def packets(data):
     return out
 
 
-def run(fmt, clip, thresh, pal=None, fps=12.5):
+def run(fmt, clip, thresh, pal=None, fps=12.5, vq=False, clear=()):
+    """clear: the frames whose head asks the book cleared (--vq)"""
     n, h, w, _ = clip.shape
-    args = [AERAVID, fmt, str(w), str(h)]
+    args = [AERAVID, fmt, str(w), str(h)] + (["--vq"] if vq else [])
     tmp = None
     if pal is not None:
         tmp = tempfile.NamedTemporaryFile(delete=False)
@@ -56,7 +57,8 @@ def run(fmt, clip, thresh, pal=None, fps=12.5):
         args += ["--pal", tmp.name]
     feed = b""
     for i, fr in enumerate(clip):
-        feed += b"F\0" + struct.pack(">HL", int(round(thresh * 16)), int(i * 1000 / fps)) + fr.tobytes()
+        feed += b"F" + bytes([1 if i in clear else 0]) + struct.pack(">HL", int(round(thresh * 16)),
+                                                                     int(i * 1000 / fps)) + fr.tobytes()
     feed += b"Q"
     r = subprocess.run(args, input=feed, stdout=subprocess.PIPE, check=True)
     if tmp:
@@ -82,6 +84,59 @@ def screen(pk, fmt, w, h):
             pos += cnt
         assert i == len(body), "a frame's length"
     return bytes(scr)
+
+
+def screen_q(pk, fmt, w, h):
+    """the frames played as the Atari plays a Q stream (--vq): each group the book's, or its
+    bytes put in the book; a number refers to a place put since the book was last cleared.
+    (the screen, the frames' flags)"""
+    upr, gb = w // 16, GB[fmt]
+    scr = bytearray(upr * h * gb)
+    book = {}
+    flags = []
+    for t, fl, body in pk:
+        if t != "Q":
+            continue
+        flags.append(fl)
+        if fl & 2:
+            book = {}
+        runs = struct.unpack(">H", body[4:6])[0]
+        i, pos = 6, 0
+        for _ in range(runs):
+            skip, cnt = struct.unpack(">HH", body[i:i + 4])
+            i += 4
+            pos += skip
+            assert pos + cnt <= upr * h, "a run past the picture"
+            for k in range(cnt):
+                e = struct.unpack(">H", body[i:i + 2])[0]
+                i += 2
+                if e & 0x8000:
+                    g = body[i:i + gb]
+                    i += gb
+                    assert (e & 0x7fff) < 4096, "a place past the book"
+                    book[e & 0x7fff] = g
+                else:
+                    assert e in book, "a number not in the book (cleared or never put)"
+                    g = book[e]
+                scr[(pos + k) * gb:(pos + k + 1) * gb] = g
+            pos += cnt
+        assert i == len(body), "a frame's length"
+    return bytes(scr), flags
+
+
+def colours_of(scr, fmt, w, h, pal):
+    """the screen as colours (h, w, 3)"""
+    if fmt == "tc16":
+        p = np.frombuffer(scr, ">u2").reshape(h, w).astype(np.int32)
+        return np.stack([(p >> 11) * 255 // 31, (p >> 5 & 63) * 255 // 63, (p & 31) * 255 // 31], -1)
+    return pal[pixels(scr, fmt, w, h)].astype(np.int32)
+
+
+def cell_err(a, b):
+    """the mean difference of 4 x 4 cells' average colour (docs/FRAMESTUDY.md's error)"""
+    h, w = a.shape[0] // 4 * 4, a.shape[1] // 4 * 4
+    f = lambda x: x[:h, :w].reshape(h // 4, 4, w // 4, 4, 3).astype(np.float32).mean((1, 3))
+    return float(np.abs(f(a) - f(b)).mean())
 
 
 def pixels(scr, fmt, w, h):
@@ -151,6 +206,32 @@ def main():
         check(ok and np.array_equal(v, ref), "%s: the screen after the last frame is its reduction, exactly" % fmt)
         means = np.abs(pal[ref - (192 if fmt == "c8" else 0)].astype(int) - clip[-1].astype(int)).mean()
         check(means < (45 if n == 4 else 30), "%s: the picture is near the frame (mean error %.1f a gun)" % (fmt, means))
+    # the codebook (--vq, decided 12 Dec 2026): what it sends plays as the Atari plays it, every
+    # number in the book since its last clearing; the picture near the frame; fewer bytes than V's
+    for fmt in ("st4", "f6", "f8", "tc16"):
+        w, h = 160, 96
+        clip = videnc.frames(src, 0, 2, 12.5, w, h)
+        pal = None if fmt == "tc16" else videnc.make_palette(clip, {"st4": 16, "f6": 64, "f8": 256}[fmt],
+                                                               4 if fmt == "st4" else 6)
+        try:
+            scr, flags = screen_q(run(fmt, clip, 8, pal, vq=True, clear=(10,)), fmt, w, h)
+            ok = True
+        except AssertionError as e:
+            ok, scr, flags = False, None, []
+            print("     ", e)
+        check(ok and len(flags) == len(clip), "%s --vq: %d frames, each group the book's or put in it" % (fmt, len(flags)))
+        check([i for i, f in enumerate(flags) if f & 2] == [0, 10] and flags[0] & 1,
+              "%s --vq: the book cleared at the first frame and where asked (frame 10)" % fmt)
+        if scr:
+            e = cell_err(colours_of(scr, fmt, w, h, pal), clip[-1])
+            ev = cell_err(colours_of(screen(run(fmt, clip, 8, pal), fmt, w, h), fmt, w, h, pal), clip[-1])
+            check(e < ev + 4, "%s --vq: the last picture near the frame (error %.1f; V's %.1f)" % (fmt, e, ev))
+        bq = sum(len(p[2]) + 8 for p in run(fmt, clip, 8, pal, vq=True))
+        bv = sum(len(p[2]) + 8 for p in run(fmt, clip, 8, pal))
+        check(bq < bv, "%s --vq: fewer bytes than V's (%d < %d)" % (fmt, bq, bv))
+    for fmt in ("mono", "c8", "st2"):
+        r = subprocess.run([AERAVID, fmt, "160", "96", "--vq"], input=b"Q", capture_output=True)
+        check(r.returncode == 2, "%s --vq: refused (no codebook for it)" % fmt)
     # a frame left out costs nothing: the next carries the change, and the screen ends the same
     clip = videnc.frames(src, 0, 2, 12.5, 160, 96)
     pal, lut = videnc.palette_for(clip, "st4")
