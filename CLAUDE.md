@@ -77,6 +77,10 @@ These come from AERA-Atari's repo template and are the same in every app's CLAUD
 
   How it is made is the team's, without asking: code, structure, shared code, tests, measurements,
   fixes, docs and releases inside an approved phase.
+- **Messages to the owner** (decided 12 Dec 2026; the guidelines' "Messages to the owner"): only when a
+  milestone is reached (a release out, a phase done, a body of work finished), an analysis has reached its
+  conclusion, or the owner has a decision to make. No intermediate steps or progress logs; work between
+  milestones goes to the hub.
 - **Only the hub tests interdependency and the family** (decided 8 Nov 2026). An app's own tests run the
   app alone: no other AERA program or accessory loaded, started or fetched for it (`getrelease.py`,
   `machines.py accs()` and `acc_all.py` stop outside AERA-Atari). What it does with another program is
