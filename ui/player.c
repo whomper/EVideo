@@ -2735,6 +2735,7 @@ void player_step(void)
 		      "%ld ms ready", (c_bytes - lg_bytes) * 1000UL / dt / 1024, lg_gap,
 		      (c_shown - lg_shown) * 10000UL / dt / 10, (c_shown - lg_shown) * 10000UL / dt % 10,
 		      c_late - lg_late, ready);
+		vs_log10();
 		lg_at = now;
 		lg_bytes = c_bytes, lg_shown = c_shown, lg_late = c_late, lg_gap = 0;
 	}

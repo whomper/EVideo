@@ -24,6 +24,7 @@
 #include "vsound.h"
 #include "g711.h"
 #include "avs.h"
+#include "evlog.h"
 
 static const struct {
 	int form;		/* snd.h's: also the head's sound kind */
@@ -66,6 +67,52 @@ static int said_busy;
 static int vol = SND_VOL_MAX;
 static long gain = 32768;		/* the samples' share of the volume (Q15) */
 static int form;
+
+/* ---- the log's lines on the sound (Write a log; decided 12 Dec 2026: what
+   the sound did, step by step, so that a machine that stays silent tells
+   which step) */
+static const char *route(void)
+{
+	if (SND_XB)
+		return "the XBIOS's sound calls alone (a FireBee's, a Milan's or a V4SA's)";
+	if (snd_dma8)
+		return "the STE's or TT's 8-bit DMA";
+	return "the Falcon's DMA and codec";
+}
+
+/* (the XBIOS's sound alone) where the XBIOS says it plays, Buffptr's
+   play pointer: -1 when it doesn't answer. Asked only from GEM's turn */
+static long xb_play_ptr(void)
+{
+	long p[4] = { 0, 0, 0, 0 };
+	if (!SND_XB || trap14_wl(141, (long)p))
+		return -1;
+	return p[0];
+}
+
+static long lg_written, lg_played, lg_silent, lg_under, lg_ptr = -1;
+
+static void log_counts(const char *when)
+{
+	long w = snd_written(), p = snd_played();
+	long ptr = playing ? xb_play_ptr() : -1;
+	char x[80] = "";
+	if (SND_XB && playing)
+		snprintf(x, sizeof(x), "; the XBIOS plays at $%lx%s", ptr,
+			 ptr < 0 ? " (no answer)" : lg_ptr < 0 ? "" : ptr == lg_ptr ? ", not moved" : ", moved");
+	evlog("sound %s: %ld frames written, %ld played (%ld ms ahead), %ld silent, short %ld times%s", when,
+	      w - lg_written, p - lg_played, rate && w > p ? (w - p) * 1000 / rate : 0, snd_silent - lg_silent,
+	      snd_underruns - lg_under, x);
+	lg_written = w, lg_played = p, lg_silent = snd_silent, lg_under = snd_underruns;
+	if (ptr >= 0)
+		lg_ptr = ptr;
+}
+
+void vs_log10(void)
+{
+	if (on)
+		log_counts("in 10 s");
+}
 
 void vs_setup(void)
 {
@@ -121,6 +168,15 @@ void vs_setup(void)
 	machine = 0;
 	for (q = 0; q < VQ_N; q++)
 		machine |= q_rate[q] != 0;
+	{
+		long mch = get_cookie(0x5F4D4348L), sndc = get_cookie(0x5F534E44L), cf = get_cookie(0x5F43465FL);
+		evlog("sound: _MCH $%lx, _SND $%lx%s; %s", mch, sndc, cf ? ", _CF_" : "",
+		      machine ? route() : why ? why : "no sound EVideo plays");
+		for (q = 0; q < VQ_N; q++)
+			if (q_rate[q])
+				evlog("sound: %s at %ld Hz offered%s", vs_label(q), q_rate[q],
+				      q_dev[q] != q_rate[q] ? " (each frame made more times: the device's own rate)" : "");
+	}
 }
 
 /* 12-bit or Compact: a form an older Gateway doesn't send */
@@ -229,10 +285,12 @@ int vs_open(int kind, long r, unsigned long from_ms)
 	if (mu || p12)
 		kind = SND_S16_STEREO;	/* (expanded or unpacked here into the DMA's 16-bit stereo) */
 	if (!(snd_formats() & kind)) {
+		evlog("sound: the stream's kind %d isn't one this machine plays (its forms $%x)", kind, snd_formats());
 		status("This Atari doesn't play this sound: the video plays without it.");
 		return 0;
 	}
 	if (!snd_take()) {
+		evlog("sound: Locksnd refused: another program has the sound system");
 		if (!said_busy)
 			status("Another program has the sound: the video plays without it.");
 		said_busy = 1;
@@ -264,6 +322,7 @@ int vs_open(int kind, long r, unsigned long from_ms)
 	if (frames * bpf > 131072L)
 		frames = 131072L / bpf;
 	if (!snd_open_raw(r, kind, frames)) {
+		evlog("sound: the ring of %ld frames at %ld Hz couldn't be opened (ST RAM, or the rate)", frames, r);
 		snd_give();
 		status("No sound: not enough ST RAM for it, or a rate this Atari doesn't play.");
 		return 0;
@@ -275,6 +334,11 @@ int vs_open(int kind, long r, unsigned long from_ms)
 	on = 1;
 	gain = snd_set_volume(vol);	/* (the sound taken: the hardware's share now) */
 	feed_on(tick, 250);
+	evlog("sound: opened through %s: the stream %ld Hz%s, the device %ld Hz%s, a ring of %ld frames "
+	      "(%ld ms), the volume %d of %d (the samples' gain %ld of 32768)", route(), srate,
+	      p12 ? " 12-bit" : mu ? " Compact" : "", rate, up > 1 ? " (each frame written more times)" : "",
+	      snd_ring_frames(), snd_ring_frames() * 1000 / rate, vol, SND_VOL_MAX, gain);
+	lg_written = lg_played = 0, lg_silent = snd_silent, lg_under = snd_underruns, lg_ptr = -1;
 	return 1;
 }
 
@@ -282,6 +346,7 @@ void vs_close(void)
 {
 	if (!on)
 		return;
+	log_counts("at its close");
 	playing = 0;
 	feed_off();
 	snd_close();
@@ -410,6 +475,10 @@ void vs_play(void)
 	silent0 = snd_silent;
 	snd_play();
 	playing = 1;
+	evlog("sound: playing from %lu.%lu s, %ld ms written ahead%s", from / 1000, from % 1000 / 100,
+	      rate ? (snd_written() - snd_played()) * 1000 / rate : 0, SND_XB ? "" : "");
+	if (SND_XB)
+		lg_ptr = xb_play_ptr(), evlog("sound: the XBIOS plays at $%lx at the start", lg_ptr);
 }
 
 unsigned long vs_ms(void)
@@ -434,25 +503,32 @@ long vs_ahead_ms(void)
 
 void vs_pause(void)
 {
-	if (on && playing && !snd_paused())
+	if (on && playing && !snd_paused()) {
 		snd_pause();
+		log_counts("paused");
+	}
 }
 
 int vs_resume(void)
 {
 	if (!on || !snd_paused())
 		return 1;
-	if (!snd_resume())
+	if (!snd_resume()) {
+		evlog("sound: not taken again on resuming: another program has it");
 		return 0;
+	}
 	gain = snd_set_volume(vol);
+	evlog("sound: resumed, the volume %d (gain %ld)", vol, gain);
 	return 1;
 }
 
 void vs_volume(int v)
 {
 	vol = v;
-	if (on && !snd_paused())
+	if (on && !snd_paused()) {
 		gain = snd_set_volume(v);	/* (what is in the ring plays at the old gain: two seconds at most) */
+		evlog("sound: the volume %d of %d (the samples' gain %ld of 32768)", v, SND_VOL_MAX, gain);
+	}
 }
 
 void vs_poll(void)
