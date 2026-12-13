@@ -93,7 +93,7 @@ with open(os.path.join(flop, "STING", "ROUTE.TAB"), "w") as f:
     f.write("0.0.0.0\t\t0.0.0.0\t\tEtherNet\t0.0.0.0\r\n")
 shutil.copy(a.prg, os.path.join(flop, "EVIDEO.PRG"))
 with open(os.path.join(flop, "EVIDEO.INF"), "w") as f:
-    f.write("NATFEATS=1\r\n\r\nLOG=1\r\n\r\nGATE=%s\r\n\r\nGATEPORT=%d\r\n\r\nADDRESS=%s\r\n\r\nSIZE=%d\r\n\r\nFPS=3\r\n" %
+    f.write("NATFEATS=1\r\n\r\n" + ("" if "LOG=0" in a.inf else "LOG=1\r\n\r\n") + "GATE=%s\r\n\r\nGATEPORT=%d\r\n\r\nADDRESS=%s\r\n\r\nSIZE=%d\r\n\r\nFPS=3\r\n" %
             (wire.PI, port, page, 3 if r.m.screen == "mono" else 2) +
             "".join("\r\n%s\r\n" % kv for kv in a.inf.split(";") if kv))
 mode = speed.machines.FALCON_MODE.get(r.m.screen, 0x1B)
