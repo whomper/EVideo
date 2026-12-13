@@ -72,8 +72,11 @@ beside this file). The Atari only copies. The protocol is EVideo's
                 P / G                 pause / go on
                 T off                 no more UDP: the rest over this TCP
                                       connection, from off
-              The Pi paces it (3 datagrams, then a pause; the rate up a
-              tenth with no loss, down a quarter past 2%), never more ahead
+              The Pi paces it (3 datagrams, then a pause; over each 40
+              datagrams the rate up a fifth with none lost, halved past a
+              tenth lost; 4 KB/s the
+              least; the last sent again when the Atari's place stands
+              1.2 s), never more ahead
               of off than the ring's free bytes. An older service ignores
               udp and sends over TCP
         pal   st2 and st4 only: the screen's own colours, 4 or 16 x RRGGBB
@@ -177,8 +180,9 @@ import aeragate  # noqa: E402
 # stream or its picture, 12 Dec 2026; 1.3: vq=1, the codebook's Q frames; 1.4: aeravid
 # finds a book's group only among those put on rows of its dither phase, and nearer,
 # 12 Dec 2026: no vertical lines)
-# 1.5: udp=, the stream as datagrams (docs/UDP.md)
-VERSION = "1.5"
+# 1.5: udp=, the stream as datagrams (docs/UDP.md); 1.6: UDP's rate halved past a tenth lost (as it is from 2%),
+# 4 KB/s the least, the tail sent again, an ask a burst at a time
+VERSION = "1.6"
 URL_MAX = 2048
 FORMATS = {"mono": 1, "st2": 2, "st4": 4, "f6": 6, "f8": 8, "tc16": 16, "c8": 108}
 PAL_SIZE = {"st2": 4, "st4": 16, "f6": 64, "f8": 256, "c8": 64}
@@ -204,7 +208,7 @@ UDP_HEAD = struct.Struct(">LLHH")   # token, offset, start, length
 UDP_DATA = 1456                     # stream bytes a datagram: 1468 with the head, one Ethernet frame
 UDP_KEEP = 2 << 20                  # sent bytes kept for the Atari's asks
 UDP_START = 64 * 1024               # bytes a second at the start (or the request's kbs)
-UDP_MIN, UDP_MAX = 16 * 1024, 290 * 1024
+UDP_MIN, UDP_MAX = 4 * 1024, 290 * 1024   # (1.6: 4, not 16: a slow link's Atari flooded, its asks lost)
 UDP_BURST = 3                       # datagrams back to back, then a pause (the card's ring: four frames)
 UDP_QUIET = 5.0                     # seconds with no report: the session ends
 UDP_FREE = 96 * 1024                # the Atari's ring's free bytes until its first report
@@ -233,6 +237,9 @@ class UdpSink:
         self.tcp_from = None            # the fallback: the rest over TCP from here
         self.refresh = False            # a whole picture asked for
         self.last_report = time.time()
+        self.ack_at = self.tail_at = time.time()
+        self.w_got = self.w_lost = 0
+        self.cut_at = 0                 # (the offset sent when the rate was last cut)
         self.datagrams = self.again = self.lost_said = 0
         self.ended = False
         threading.Thread(target=self.pace, daemon=True).start()
@@ -287,6 +294,13 @@ class UdpSink:
                 while not self.stop.is_set() and self.tcp_from is None and not (
                         self.resends or (not self.paused and self.sent < self.end)):
                     self.cv.wait(0.1)
+                    # (all sent, the Atari's place standing past two reports: its last datagrams lost, with nothing after
+                    # them to show it a gap: they go again, a burst at a time, 1.6)
+                    now = time.time()
+                    if (not self.paused and self.acked < self.sent and now - self.ack_at > 1.2 and
+                            now - self.tail_at > 1.2):
+                        self.tail_at = now
+                        self.resends.append((self.acked, min(self.sent - self.acked, UDP_BURST * UDP_DATA)))
                     if time.time() - self.last_report > UDP_QUIET:
                         self.stop.set()         # (no report for 5 s: the Atari has gone)
                 if time.time() - self.last_report > UDP_QUIET:
@@ -294,14 +308,19 @@ class UdpSink:
                 if self.stop.is_set() or self.tcp_from is not None:
                     break
                 while len(out) < UDP_BURST and self.resends:
+                    # (a burst at a time, what the Atari has meanwhile left out: a gap's whole asked
+                    # at once, stale asks queued behind it, starved a slow link's new ones, 1.6)
                     off, n = self.resends.pop(0)
-                    off, n = max(off, self.base), min(off + n, self.sent) - max(off, self.base)
-                    while n > 0:
+                    lo = max(off, self.base, self.acked)
+                    n, off = min(off + n, self.sent) - lo, lo
+                    while n > 0 and len(out) < UDP_BURST:
                         k = min(n, UDP_DATA)
                         out.append(self.datagram(off, k))
                         off += k
                         n -= k
                         self.again += 1
+                    if n > 0:
+                        self.resends.insert(0, (off, n))
                 while len(out) < UDP_BURST and not self.paused and self.sent < self.end:
                     k = min(UDP_DATA, self.end - self.sent)
                     out.append(self.datagram(self.sent, k))
@@ -356,16 +375,34 @@ class UdpSink:
                         off, got, lost, free = (int(x) for x in w[1:5])
                         self.acked = max(self.acked, min(off, self.sent))
                         self.free = max(0, free)
-                        if got + lost and lost * 50 > got + lost:      # past 2%: a quarter down
-                            self.rate = max(UDP_MIN, self.rate * 0.75)
-                        elif not lost:
-                            self.rate = min(UDP_MAX, self.rate * 1.1)
+                        # (judged over 40 datagrams or more: a report's few at a low rate, one lost
+                        # among three, halved the rate down to its least, 1.6)
+                        # (cut once a round trip: the losses reported until the Atari has what was
+                        # sent at the cut are the old rate's; a stand-in's start lost at 64 KB/s for
+                        # 2 s, and each report on its way halved it again, down to 8, 1.6)
+                        if self.acked < self.cut_at:
+                            got = lost = 0
+                        self.w_got += got
+                        self.w_lost += lost
+                        if self.w_got + self.w_lost >= 40:
+                            if self.w_lost * 10 > self.w_got + self.w_lost:    # past a tenth: halved
+                                self.rate = max(UDP_MIN, self.rate * 0.5)
+                                self.cut_at = self.sent
+                            elif not self.w_lost:
+                                self.rate = min(UDP_MAX, self.rate * 1.2)
+                            self.w_got = self.w_lost = 0
+                        # (2% to a tenth: as it is; 1.5 took a quarter off past 2%, and a network that
+                        # loses a datagram in fifteen whatever the rate fell to the least, 1.6)
+                        if off > self.acked:
+                            self.ack_at = time.time()
                         self.lost_said += lost
                         self.trim(self.acked)
                     elif w[:1] == ["N"] and len(w) >= 3:
                         off, n = int(w[1]), min(int(w[2]), 65536)
                         now = time.time()
-                        if off >= self.base and off < self.sent and n > 0 and now - self.asked.get((off, n), 0) >= 0.2:
+                        self.resends = [(o, k) for o, k in self.resends if o + k > self.acked]
+                        if (off >= self.base and off < self.sent and n > 0 and now - self.asked.get((off, n), 0) >= 0.2
+                                and not any(o <= off < o + k for o, k in self.resends)):
                             self.asked[(off, n)] = now
                             self.resends.append((off, n))
                             if len(self.asked) > 1000:
@@ -389,8 +426,9 @@ class UdpSink:
             r, self.refresh = self.refresh, False
             return r
 
-    def finish(self, wait=10.0):
-        """the end: until the Atari has it all (asks answered meanwhile), wait seconds at most"""
+    def finish(self, wait=300.0):
+        """the end: until the Atari has it all (asks answered meanwhile), while it reports, wait seconds
+        at most (1.5's 10 s closed the session on a slow link with a gap still open, its Atari stuck, 1.6)"""
         self.ended = True
         t = time.time() + wait
         with self.cv:

@@ -42,7 +42,7 @@ LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/ata
 
 OWN     := main draw prefs urldlg strip player about evlog vfile perfwin vsound vlib direct
 OWNA    := plat_tos hwpal
-OWNS    := avs vidcache autofit
+OWNS    := avs vidcache autofit udpring
 CSRC    := util futil conn charset bidi dirlist medialib libjf json http scrfmt inflate pic png jpegdc ovl resamp g711 urlhist
 CATARI  := libc tos gem crash net_tos sting vidcopy_cf bigbuf snd feed term sndvol tls_ovl dirread
 CUI     := mbar alert dialog field clip text settings dlgbuild popup click busy picpens eye av aboutbox aboutline help transport cpucheck filepick fsel loadwin libwin libgem tcpix tcyuv tcyuv8 urlrows
@@ -188,10 +188,14 @@ $(H)/test_avs: tests/host/test_avs.c src/avs.c src/avs.h | $(H)
 $(H)/test_vidcache: tests/host/test_vidcache.c src/vidcache.c src/vidcache.h | $(H)
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -o $@ tests/host/test_vidcache.c src/vidcache.c
 
+$(H)/test_udpring: tests/host/test_udpring.c src/udpring.c src/udpring.h | $(H)
+	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -o $@ tests/host/test_udpring.c src/udpring.c
+
 $(H)/test_autofit: tests/host/test_autofit.c src/autofit.c src/autofit.h | $(H)
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -o $@ tests/host/test_autofit.c src/autofit.c
-test: $(H)/aeravid $(H)/aeravid-asan $(H)/test_avs $(H)/test_vidcache $(H)/test_autofit
+test: $(H)/aeravid $(H)/aeravid-asan $(H)/test_avs $(H)/test_vidcache $(H)/test_autofit $(H)/test_udpring
 	$(H)/test_vidcache
+	$(H)/test_udpring
 	$(H)/test_autofit
 	python3 video/test_aeravid.py $(H)/aeravid-asan
 	python3 tests/host/test_avs.py $(H)/test_avs $(H)/aeravid

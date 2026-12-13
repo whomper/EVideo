@@ -45,7 +45,8 @@ static struct {
 	short sound, quality;		/* Sound: on; its Quality (vsound.h's VQ_*) */
 	short volume;			/* the strip's volume, 0 to SND_VOL_MAX */
 	short asize, afps;		/* what Auto found fits (AUTO=size,fps): 0 nothing measured yet */
-} o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 1, -1, SND_VOL_MAX, 0, 0 };
+	short udp;			/* UDP=0: never by UDP (decided 12 Dec 2026: no setting in the dialog) */
+} o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 1, -1, SND_VOL_MAX, 0, 0, 1 };
 
 /* the library (File > Library..., vlib.c): its platform (0 none, 1
    Jellyfin: ml_adapter's number), the account (EPlay's keys: LIBRARY,
@@ -127,6 +128,7 @@ void prefs_read(void)
 	o.log = (short)num("LOG", 0, 1, 0);
 	o.sysfsel = (short)num("SYSFSEL", 0, 1, 0);
 	o.sound = (short)num("SOUND", 0, 1, 1);
+	o.udp = (short)num("UDP", 0, 1, 1);
 	o.direct = (short)num("ROUTE", 0, 1, 0);
 	/* (SOUNDQUALITY in the list's order since 0.9, 12-bit first; 0.8's
 	   QUALITY not read: its default, 8-bit mono, was saved with every INF,
@@ -238,6 +240,8 @@ static const char *note(const char *key)
 		return "; The folder a video was last opened from or saved to";
 	if (!strcmp(key, "SOUND"))
 		return "; Sound: 1 on, 0 off";
+	if (!strcmp(key, "UDP"))
+		return "; The video by UDP where it works (else TCP): 1, the default; 0 TCP always";
 	if (!strcmp(key, "ROUTE"))
 		return "; Play through: 0 the Gateway, 1 Direct (an MP4's address decoded on this Atari)";
 	if (!strcmp(key, "SOUNDQUALITY"))
@@ -325,6 +329,7 @@ void prefs_flush(void)
 	PUTN("LOG", o.log);
 	PUTN("SYSFSEL", o.sysfsel);
 	PUTN("SOUND", o.sound);
+	PUTN("UDP", o.udp);
 	PUTN("ROUTE", o.direct);
 	if (o.quality >= 0)
 		PUTN("SOUNDQUALITY", o.quality);
@@ -384,6 +389,7 @@ const char *prefs_last(void) { return o.last; }
 int prefs_log(void) { return o.log; }
 int prefs_sysfsel(void) { return o.sysfsel; }
 int prefs_sound(void) { return o.sound; }
+int prefs_udp(void) { return o.udp; }
 int prefs_direct(void) { return o.direct; }
 int prefs_quality(void) { return o.quality; }
 int prefs_volume(void) { return o.volume; }

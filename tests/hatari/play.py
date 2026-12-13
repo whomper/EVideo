@@ -39,6 +39,8 @@ ap.add_argument("--ui", action="store_true", help="also: Settings' pages, Open U
 ap.add_argument("--files", action="store_true", help="also: Save as... once it has played whole, then Open... of that file, played")
 ap.add_argument("--auto", action="store_true", help="Size and Frames a second on Auto: measured, and changed once "
                 "(the other runs hold Auto's first size and rate)")
+ap.add_argument("--udp-drop", type=int, default=0, help="every Nth datagram lost at the bridge (1: all: the fallback to TCP)")
+ap.add_argument("--udp-swap", type=int, default=0, help="every Nth datagram behind the next")
 ap.add_argument("--title", default="", help="the card's title (its window's title shows it)")
 ap.add_argument("--inf", default="", help="more INF lines, as KEY=VALUE;KEY=VALUE (with --auto: AUTO=2,1;FPS=1)")
 ap.add_argument("--perf", action="store_true", help="also: the Performance window (open from the INF): its figures while "
@@ -49,6 +51,12 @@ ap.add_argument("--old-aeravid", metavar="COMMIT", help="the Gateway's aeravid a
 a = ap.parse_args()
 if a.secs is None:
     a.secs = 40 if a.ui else 20 if a.perf else 8
+if a.ui and "UDP=" not in a.inf:
+    # (--ui over TCP: its jumps take a stream faster than the video plays ("past what has come"),
+    # and the serial stand-in carries the UDP way at about 25 KB/s, its line's limit, the
+    # Gateway leaving frames out; UDP's pause is --perf's, its new sessions the library's and
+    # --udp-drop's, its rate the EtherNEC rig's, docs/UDP.md 1. UDP=1 runs it over UDP)
+    a.inf = (a.inf + ";" if a.inf else "") + "UDP=0"
 
 work = os.path.abspath(a.work)
 shutil.rmtree(work, ignore_errors=True)
@@ -73,7 +81,7 @@ if a.title:
 gw = os.path.join(work, "gate")
 
 r = speed.Rig(os.path.join(work, "atari"), a.machine, nvdi=a.nvdi, display=a.display)
-r.extra += r.m.network(a.rate)
+r.extra += r.m.network(a.rate, udp_drop=a.udp_drop, udp_swap=a.udp_swap)
 fifo = os.path.join(work, "cmd.fifo")
 r.extra += ["--cmd-fifo", fifo]
 r.put(os.path.join(ROOT, "binary", "evideo.prg"))
@@ -178,7 +186,9 @@ try:
     # the codebook's frames (vq=1, decided 12 Dec 2026) for st4, f6, f8 and tc16 from this Gateway; an older
     # one's V frames all the same
     q = any("the codebook's frames" in l for l in lines())
-    want_q = r.m.screen in ("256", "16", "low", "ttmed", "65536") and not a.old_aeravid
+    old_vg = subprocess.run(["git", "-C", ROOT, "show", "%s:video/videogate.py" % a.old_aeravid], stdout=subprocess.PIPE,
+                            check=True).stdout if a.old_aeravid else b""
+    want_q = r.m.screen in ("256", "16", "low", "ttmed", "65536") and (not a.old_aeravid or b"vq=1" in old_vg)
     check(q == want_q, "the stream's frames: %s" % ("the codebook's (Q)" if q else "V"))
     playing = r.shot("playing")
     print(playing)
@@ -194,11 +204,19 @@ try:
         # engine's own, the desk's bottom); its figures each second while the video plays
         check(any(l.startswith("EVIDEO load window") and l.endswith("full") for l in lines()),
               "the Performance window open from the INF, the regular view")
-        time.sleep(4)
+        # (its figures looked at while it plays: through the serial stand-in the UDP way builds its lead
+        # more slowly than TCP, the bridge's window losing a datagram in ten; the rate is the EtherNEC
+        # rig's to measure, docs/UDP.md 1)
+        # (held for a refill too, docs/DESIGN.md 4: up to 30 s for three looks with frames)
+        t_end = time.time() + 30
+        while True:
+            ld = [l.split() for l in lines() if l.startswith("EVIDEO load cpu")]
+            fig = [dict(zip(v[2::2], (int(x) for x in v[3::2]))) for v in ld]
+            play = [f for f in fig if f["frames"] > 0]
+            if len(play) >= 3 or time.time() > t_end:
+                break
+            time.sleep(0.5)
         print(r.shot("perf-regular"))
-        ld = [l.split() for l in lines() if l.startswith("EVIDEO load cpu")]
-        fig = [dict(zip(v[2::2], (int(x) for x in v[3::2]))) for v in ld]
-        play = [f for f in fig if f["frames"] > 0]
         print("  " + (" ".join(ld[-1]) if ld else "no figures"))
         check(len(play) >= 3, "its figures each second while it plays (%d looks, %d with frames)" % (len(fig), len(play)))
         if play:
@@ -512,6 +530,18 @@ try:
     text = open(os.path.join(r.hd, logs[0]), errors="replace").read() if logs else ""
     check(all(t in text for t in ("EVideo ", "to the Gateway", "the Gateway answered: HTTP/1.0 200", "the video: ",
                                   "ended", "quit")), "evideo.log written: the request, the answer, the video, the end")
+    # the way the stream came (docs/UDP.md): by UDP from videogate 1.5 on, TCP with UDP=0 or an older Gateway,
+    # TCP after UDP where no datagram comes (--udp-drop 1)
+    way = "tcp" if ("UDP=0" in a.inf or (a.old_aeravid and b"udp=" not in old_vg)) else \
+        "fallback" if a.udp_drop == 1 else "udp"
+    by_udp = "UDP: the stream by UDP" in text
+    fell = "on over TCP from byte" in text
+    got_way = "fallback" if by_udp and fell else "udp" if by_udp else "tcp"
+    # (an 8 MHz ST through the serial stand-in takes about 6 KB/s, and the bridge's window loses what comes
+    # faster: its stream falls back to TCP, as it should on such a link; the ST's UDP is measured on the
+    # EtherNEC rig, docs/UDP.md 1)
+    ok_way = got_way == way or (way == "udp" and got_way == "fallback" and a.machine.startswith("ST"))
+    check(ok_way, "the stream's way: %s (%s)" % (got_way, "expected " + way if got_way != way else way))
     if a.perf:
         infs = [n for n in os.listdir(r.hd) if n.lower() == "evideo.inf"]
         inf = open(os.path.join(r.hd, infs[0]), errors="replace").read() if infs else ""
