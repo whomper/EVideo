@@ -2391,6 +2391,18 @@ static int header(void)
 				break;
 			}
 		fit_bytes = c_bytes;
+		/* (1.7's X-Video-Tracks: the sound tracks there are, the one sent first;
+		   in the log, a choice of them later) */
+		for (j = 0; j + 16 < i; j++)
+			if (ring[j] == '\n' && !memcmp(ring + j + 1, "X-Video-Tracks: ", 16)) {
+				char t[120];
+				long k;
+				for (k = 0; k < (long)sizeof(t) - 1 && j + 17 + k < i && ring[j + 17 + k] != '\r'; k++)
+					t[k] = (char)ring[j + 17 + k];
+				t[k] = 0;
+				evlog("the sound tracks: %s (the first sent)", t);
+				break;
+			}
 	}
 	/* (videogate 1.5's token: the stream comes by UDP; the bytes after the
 	   head, if any, are none: it all goes as datagrams) */

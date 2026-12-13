@@ -53,6 +53,13 @@ beside this file). The Atari only copies. The protocol is EVideo's
         vq    1: the codebook's frames (Q) for st4, f6, f8 and tc16, the
               others' V as ever (decided 12 Dec 2026, docs/FRAMESTUDY.md);
               an older service ignores it and sends V
+        (1.7) The answer's X-Video-Tracks header, where the video has more
+              than one sound track: their names, "; " between them, the one
+              sent first (Jellyfin's default, else the site's original
+              language). A web source is read through the service's relay,
+              8 MB ahead of ffmpeg; a refused address (403, 410) is looked
+              up again, up to 3 times; yt-dlp's answer is kept 20 minutes.
+              ffmpeg stopping mid-video ends the stream with E and status 1.
         udp   (1.5; docs/UDP.md) the Atari's UDP port: the stream goes as
               datagrams from this service's port (UDP) to that port at the
               address the request came from; the answer's header
@@ -182,7 +189,7 @@ import aeragate  # noqa: E402
 # 12 Dec 2026: no vertical lines)
 # 1.5: udp=, the stream as datagrams (docs/UDP.md); 1.6: UDP's rate halved past a tenth lost (as it is from 2%),
 # 4 KB/s the least, the tail sent again, an ask a burst at a time
-VERSION = "1.6"
+VERSION = "1.7"
 URL_MAX = 2048
 FORMATS = {"mono": 1, "st2": 2, "st4": 4, "f6": 6, "f8": 8, "tc16": 16, "c8": 108}
 PAL_SIZE = {"st2": 4, "st4": 16, "f6": 64, "f8": 256, "c8": 64}
@@ -564,6 +571,7 @@ class Config:
     bind = "0.0.0.0"
     port = 8780
     udp = None                      # the UDP socket (udp=), made at the first ask
+    relay = None                    # Relay: web sources read ahead (1.7)
     udp_lock = threading.Lock()
 
 
@@ -693,6 +701,199 @@ class CheckedProxy:
                         pass
 
 
+RELAY_AHEAD = 8 << 20      # bytes a web source is read ahead of ffmpeg (1.7): a site's pause of a minute at a
+                           # video's rate ridden out, never the whole file
+RELAY_RESOLVE = 3          # fresh addresses from yt-dlp a session may take (a refusal, 403, or an address expired)
+
+
+class Relay:
+    """Between ffmpeg and a video site (1.7, decided 13 Dec 2026: enough buffer for the site's hiccups,
+    not the whole video): ffmpeg reads a web source from here, on the Gateway's loopback, with its
+    own ranges (a seek, an MP4's index at its end); each is read from the site RELAY_AHEAD ahead of
+    ffmpeg. A read that breaks, stalls STALL_S or ends short goes on from the byte it reached; a 403 or
+    410 (YouTube's address refused or expired, a FireBee's report of 13 Dec 2026) asks yt-dlp for a
+    fresh address first, up to RELAY_RESOLVE times a session. The site is reached through the checked
+    proxy, as ffmpeg's own reads were."""
+
+    def __init__(self):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(16)
+        self.port = self.sock.getsockname()[1]
+        self.lock = threading.Lock()
+        self.src = {}               # name -> [url, headers, fresh(), resolves left, a note of what happened]
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def add(self, url, headers, fresh):
+        """the address ffmpeg reads url at; fresh() gives a new (url, headers) from yt-dlp"""
+        name = secrets.token_hex(8)
+        with self.lock:
+            self.src[name] = [url, headers, fresh, RELAY_RESOLVE, []]
+        return "http://127.0.0.1:%d/%s" % (self.port, name)
+
+    def drop(self, addr):
+        """the session's end: its note (what the relay rode out), and the address forgotten"""
+        with self.lock:
+            e = self.src.pop(addr.rsplit("/", 1)[-1], None)
+        return ", ".join(e[4][-3:]) if e and e[4] else ""
+
+    def serve(self):
+        while True:
+            try:
+                c, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.one, args=(c,), daemon=True).start()
+
+    def opener(self):
+        if Config.proxy:
+            return urllib.request.build_opener(urllib.request.ProxyHandler(
+                {"http": Config.proxy.url, "https": Config.proxy.url}))
+        return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def open(self, e, start, end):
+        """the site's answer from byte start (end: the last wanted, or None), a fresh address
+        asked for on a refusal; None when there is none to be had"""
+        for _ in range(RELAY_RESOLVE + 2):
+            url, hdrs = e[0], dict(e[1])
+            hdrs["Range"] = "bytes=%d-%s" % (start, "" if end is None else end)
+            try:
+                return self.opener().open(urllib.request.Request(url, headers=hdrs), timeout=STALL_S)
+            except urllib.error.HTTPError as x:
+                code = x.code
+                if code == 416:
+                    return None
+                if code not in (403, 410) or e[3] <= 0:
+                    e[4].append("the site answered %d" % code)
+                    return None
+            except (urllib.error.URLError, OSError, ValueError):
+                time.sleep(1)
+                continue
+            # (refused or expired: a fresh address from yt-dlp)
+            e[3] -= 1
+            try:
+                e[0], e[1] = e[2]()
+                e[4].append("a fresh address after a %d" % code)
+            except Exception as y:      # noqa: BLE001 (yt-dlp's Refused, or anything else: no more)
+                e[4].append("no fresh address: %s" % str(y)[:40])
+                return None
+        return None
+
+    def one(self, c):
+        c.settimeout(STALL_S * 3)
+        try:
+            head = b""
+            while b"\r\n\r\n" not in head and len(head) < 16384:
+                b = c.recv(4096)
+                if not b:
+                    return
+                head += b
+            lines = head.split(b"\r\n")
+            parts = lines[0].decode("latin-1").split()
+            name = parts[1].lstrip("/") if len(parts) > 1 else ""
+            with self.lock:
+                e = self.src.get(name)
+            if not e or parts[0] != "GET":
+                c.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+                return
+            start, end = 0, None
+            for ln in lines[1:]:
+                m = re.match(rb"(?i)range:\s*bytes=(\d+)-(\d*)", ln)
+                if m:
+                    start, end = int(m.group(1)), int(m.group(2)) if m.group(2) else None
+            r = self.open(e, start, end)
+            if r is None:
+                c.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+                return
+            total = None
+            cr = r.headers.get("Content-Range")
+            m = re.match(r"bytes (\d+)-(\d+)/(\d+|\*)", cr or "")
+            if m:
+                total = int(m.group(3)) if m.group(3) != "*" else None
+                last = int(m.group(2))
+            else:
+                n = r.headers.get("Content-Length")
+                last = start + int(n) - 1 if n and n.isdigit() else None
+                if start and r.status == 200:
+                    start = 0       # (the site gave it all, from the start: so do we)
+            out = ["HTTP/1.1 %d %s" % ((206, "Partial Content") if m else (200, "OK"))]
+            if r.headers.get("Content-Type"):
+                out.append("Content-Type: " + r.headers["Content-Type"])
+            if last is not None:
+                out.append("Content-Length: %d" % (last - start + 1))
+            if m:
+                out.append("Content-Range: bytes %d-%d/%s" % (start, last, total if total is not None else "*"))
+            out.append("Accept-Ranges: bytes")
+            out.append("Connection: close")
+            c.sendall(("\r\n".join(out) + "\r\n\r\n").encode("latin-1"))
+            self.pump(e, r, c, start, last)
+        except OSError:
+            pass
+        finally:
+            try:
+                c.close()
+            except OSError:
+                pass
+
+    def pump(self, e, r, c, pos, last):
+        """the site's bytes to ffmpeg, read ahead by a thread of its own; a broken read goes on from the
+        byte it reached"""
+        buf, cv, state = bytearray(), threading.Condition(), {"done": False, "gone": False}
+
+        def reader(r, pos):
+            while not state["gone"]:
+                with cv:
+                    while len(buf) >= RELAY_AHEAD and not state["gone"]:
+                        cv.wait(0.5)
+                if state["gone"]:
+                    break
+                try:
+                    b = r.read(65536)
+                except (OSError, ValueError):
+                    b = None
+                if b:
+                    with cv:
+                        buf.extend(b)
+                        cv.notify_all()
+                    pos += len(b)
+                    if last is not None and pos > last:
+                        break
+                    continue
+                if last is None and b == b"":
+                    break               # (no length known: its end is the end)
+                if last is not None and pos > last:
+                    break
+                # (broken, stalled or short: on from the byte reached)
+                try:
+                    r.close()
+                except OSError:
+                    pass
+                e[4].append("read again from %d KB" % (pos // 1024))
+                r = self.open(e, pos, last)
+                if r is None:
+                    break
+            with cv:
+                state["done"] = True
+                cv.notify_all()
+
+        threading.Thread(target=reader, args=(r, pos), daemon=True).start()
+        try:
+            while True:
+                with cv:
+                    while not buf and not state["done"]:
+                        cv.wait(1.0)
+                    if not buf and state["done"]:
+                        return
+                    chunk = bytes(buf[:65536])
+                    del buf[:len(chunk)]
+                    cv.notify_all()
+                c.sendall(chunk)
+        finally:
+            state["gone"] = True
+            with cv:
+                cv.notify_all()
+
+
 class Refused(Exception):
     """a request or an answer this service doesn't take: (status, words)"""
 
@@ -794,8 +995,9 @@ def probe(url, height=0, stop=None, sound=False):
         sel = "bv*[height>=%d][protocol^=http]/bv*[protocol^=http]/b[protocol^=http]/bv*/b" % height
     else:
         sel = "b/bv*"
+    # (lang first: a video's own sound, not a dubbed one, where the site marks it; 1.7, decided 13 Dec 2026)
     args = [Config.ytdlp, "--no-config", "--no-playlist", "--playlist-items", "1", "--no-warnings", "-J",
-            "-f", sel, "-S", "+res,+br"]
+            "-f", sel, "-S", "lang,+res,+br"]
     if Config.proxy:
         args += ["--proxy", Config.proxy.url]
     args += ["--", url]
@@ -830,6 +1032,29 @@ def probe(url, height=0, stop=None, sound=False):
     if not isinstance(info, dict):
         raise Refused(502, "yt-dlp's answer unreadable")
     return the_video(info)
+
+
+PROBE_KEEP = 20 * 60        # seconds yt-dlp's answer is kept for the same video (1.7: a seek, Auto's step or a
+                            # setting asked again had waited 10-18 s each time for a lookup it had just made)
+_probed, _probed_lock = {}, threading.Lock()
+
+
+def probe_kept(url, height=0, stop=None, sound=False, fresh=False):
+    """probe's answer, kept PROBE_KEEP for the same url, height and sound (fresh: asked again)"""
+    k = (url, height, sound)
+    now = time.time()
+    with _probed_lock:
+        for old in [x for x, v in _probed.items() if now - v[0] > PROBE_KEEP]:
+            del _probed[old]
+        hit = None if fresh else _probed.get(k)
+    if hit:
+        return json.loads(hit[1])
+    info = probe(url, height, stop, sound)
+    with _probed_lock:
+        _probed[k] = (now, json.dumps(info))
+        while len(_probed) > 32:
+            del _probed[min(_probed, key=lambda x: _probed[x][0])]
+    return info
 
 
 def jf_auth(key):
@@ -890,6 +1115,11 @@ def jf_item(q):
         if isinstance(src, dict) and not streams:
             streams = src.get("MediaStreams") or []
     vs = next((s for s in streams if isinstance(s, dict) and s.get("Type") == "Video"), {})
+    # the sound: the one Jellyfin marks the default, else the first (1.7, decided 13 Dec 2026: the
+    # primary track; ffmpeg's 0:a:N counts the audio streams in the file's order)
+    auds = sorted((s for s in streams if isinstance(s, dict) and s.get("Type") == "Audio"),
+                  key=lambda s: num(s.get("Index")))
+    atrack = next((n for n, s in enumerate(auds) if s.get("IsDefault")), 0)
     ud = it.get("UserData") if isinstance(it.get("UserData"), dict) else {}
     name, series = str(it.get("Name") or ""), str(it.get("SeriesName") or "")
     return {"title": "%s: %s" % (series, name) if series and it.get("Type") == "Episode" else name,
@@ -899,7 +1129,9 @@ def jf_item(q):
             "series": series, "season": int(num(it.get("ParentIndexNumber"))) if series else 0,
             "episode": int(num(it.get("IndexNumber"))) if series else 0,
             "resume": int(num(ud.get("PlaybackPositionTicks")) / JF_TICKS), "_jf": (item, key),
-            "_audio": any(isinstance(s, dict) and s.get("Type") == "Audio" for s in streams)}
+            "_audio": bool(auds), "_atrack": atrack,
+            "_tracks": [str(a.get("DisplayTitle") or a.get("Language") or "track %d" % (n + 1))[:40]
+                        for n, a in enumerate(auds)]}
 
 
 def the_video(info):
@@ -949,6 +1181,32 @@ def sound_of(info, media):
         if isinstance(a, str) and a not in ("", "none"):
             return media
     return None
+
+
+def tracks_of(info):
+    """the sound tracks the video has, the one sent first (Jellyfin's streams, or yt-dlp's sound
+    formats by language), [] when there's one or none to tell"""
+    if "_jf" in info:
+        t = list(info.get("_tracks") or [])
+        a = info.get("_atrack", 0)
+        if len(t) > 1 and 0 <= a < len(t):
+            t.insert(0, t.pop(a))
+        return t if len(t) > 1 else []
+    langs, chosen = [], None
+    for f in info.get("formats") or []:
+        if isinstance(f, dict) and f.get("vcodec") == "none" and f.get("acodec") not in (None, "none"):
+            lg = str(f.get("language") or "")
+            note = str(f.get("format_note") or "")
+            if lg and lg not in langs:
+                langs.append(lg + (" (original)" if "original" in note.lower() else ""))
+    for f in info.get("requested_formats") or [info]:
+        if isinstance(f, dict) and f.get("vcodec") == "none" and f.get("language"):
+            chosen = str(f["language"])
+    langs = list(dict.fromkeys(langs))
+    if chosen:
+        first = [x for x in langs if x.split(" ")[0] == chosen]
+        langs = first[:1] + [x for x in langs if x not in first[:1]]
+    return langs if len(langs) > 1 else []
 
 
 def why_none(info):
@@ -1164,7 +1422,8 @@ class Handler(BaseHTTPRequestHandler):
                 lease = Config.proxy.lease(info["_jf"][1])
                 info["url"] = "http://%s/%s/Videos/%s/stream?static=true" % (JF_HOST, lease, info["_jf"][0])
             else:
-                info = probe(url, h, stop, snd is not None)
+                info = probe_kept(url, h, stop, snd is not None)
+                info["_fresh"] = lambda: probe_kept(url, h, None, snd is not None, fresh=True)
             why = self.stream(info, fmt, w, h, fps, at, kbs, par, sent, col, pal, ahead, stop, snd, tenc, vq, udp)
         except Refused:
             raise
@@ -1203,11 +1462,31 @@ class Handler(BaseHTTPRequestHandler):
                        if isinstance(k, str) and isinstance(v, str) and "\n" not in k + v and "\r" not in k + v)
         ff = [Config.ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
               "-protocol_whitelist", "http,https,tls,tcp,crypto,hls,httpproxy"]
-        if Config.proxy:
-            ff += ["-http_proxy", Config.proxy.url]
+        relayed = []
 
         def source(u, video=False):
-            o = ["-headers", hdrs] if hdrs else []
+            # a web file (not a live stream, not HLS's list, not Jellyfin's on the loopback): through the
+            # relay, read ahead, a refusal met with a fresh address (1.7)
+            if (Config.relay and "_fresh" in info and not live and urlsplit(u).scheme in ("http", "https")
+                    and ".m3u8" not in u and "manifest" not in u):
+                pick = (lambda i: media_of(i)) if video else (lambda i: sound_of(i, media_of(i)))
+
+                def fresh():
+                    i = info["_fresh"]()
+                    nu = pick(i)
+                    if not nu:
+                        raise Refused(502, "no stream for that video")
+                    checked_url(nu)
+                    return nu, i.get("http_headers") or {}
+                u = Config.relay.add(u, {k: v for k, v in (info.get("http_headers") or {}).items()
+                                         if isinstance(k, str) and isinstance(v, str)
+                                         and "\n" not in k + v and "\r" not in k + v}, fresh)
+                relayed.append(u)
+                o = []
+            else:
+                o = ["-headers", hdrs] if hdrs else []
+                if Config.proxy:
+                    o += ["-http_proxy", Config.proxy.url]
             # a read that gets nothing for STALL_S is an error, and ffmpeg asks again from the byte it
             # had reached: a video site's server that stops sending mid-file (YouTube's, 9 Dec 2026: a
             # long video's stream stood still, ffmpeg waited 732 s with the Gateway idle) costs a pause
@@ -1236,7 +1515,7 @@ class Handler(BaseHTTPRequestHandler):
         if sound:
             kind, ffmt, ch, bpf, quiet = SOUNDS[snd[0]]
             srd, swr = os.pipe()
-            ff += ["-map", "1:a:0" if sound != media else "0:a:0", "-vn", "-f", ffmt, "-ac", str(ch),
+            ff += ["-map", "1:a:0" if sound != media else "0:a:%d" % info.get("_atrack", 0), "-vn", "-f", ffmt, "-ac", str(ch),
                    "-ar", str(snd[1]), "pipe:%d" % swr]
         try:
             dec = subprocess.Popen(ff, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=child_env(),
@@ -1304,6 +1583,11 @@ class Handler(BaseHTTPRequestHandler):
         if udp:
             self.send_header("X-Video-UDP", "%08x" % token)
         self.send_header("X-Video-Fit", "1")    # (1.7: the Atari's K lines read)
+        tr = tracks_of(info)
+        if tr:
+            # (1.7: the sound tracks there are, the one sent first: for the log now, a choice later)
+            self.send_header("X-Video-Tracks", "; ".join(t.replace(";", ",") for t in tr)[:300].encode(
+                "ascii", "replace").decode("ascii"))
         self.end_headers()
         if udp:
             self.wfile.flush()
@@ -1455,7 +1739,15 @@ class Handler(BaseHTTPRequestHandler):
             if stop is not None and stop.is_set():
                 return "another video asked for, %d frames of %d" % (shown, i)
             dec.wait(timeout=5)
-            if not shown:
+            if shown and dec.returncode not in (0, None) and not (stop is not None and stop.is_set()):
+                # (1.7: ffmpeg stopped mid-video, the site's refusal past the relay's fresh addresses or its
+                # connection gone: said, in the log and to the Atari, not "the end")
+                e = re.sub(r"\w+://\S+", "the source", err[-1]) if err else "exit %d" % dec.returncode
+                aeragate.say("videogate: ffmpeg stopped: %s" % e[:100])     # (no address in the log)
+                send(packet("E", struct.pack(">H", 1) + ("The video stopped at the site: %s" % e[:60]).encode(
+                    "latin-1", "replace")))
+                why = "ffmpeg stopped: " + e[:60]
+            elif not shown:
                 e = err[-1] if err else "nothing came"
                 send(packet("E", struct.pack(">H", 1) + ("The video can't be played: %s" % e[:80]).encode("latin-1", "replace")))
                 why = "failed: " + e[:60]
@@ -1498,6 +1790,9 @@ class Handler(BaseHTTPRequestHandler):
                     os.unlink(palfile)
                 except OSError:
                     pass
+        rode = [n for n in (Config.relay.drop(u) for u in relayed) if n] if Config.relay else []
+        if rode:
+            why += " (the site: %s)" % "; ".join(rode)
         # frames left out behind real time, and where the time went: a slow Gateway (ffmpeg's decoding,
         # its load) or the Atari's reading (the network and the Atari)
         stepped = (", stepped to %d (%s)" % (step, ", ".join(steps_log[-6:]))) if steps_log else ""
@@ -1541,6 +1836,7 @@ def main(argv=None):
     Config.verbose = a.verbose
     Config.jf_port = a.jellyfin_port
     Config.proxy = CheckedProxy(a.allow_local)
+    Config.relay = Relay()
     srv = ThreadingHTTPServer((a.bind, a.port), Handler)
     Config.bind, Config.port = a.bind, srv.server_address[1]
     srv.daemon_threads = True
