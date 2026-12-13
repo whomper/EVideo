@@ -1556,6 +1556,33 @@ static void deep_runs(const unsigned char *src, unsigned char *scr, long bpl)
 	}
 }
 
+/* a Q frame's groups to the screen from off, where apply() put them: a Q
+   applied twice took its book's numbers the second time after the frame had
+   put its new groups in their places, and a group named before its place
+   was taken again later in the frame came out as the new one (the book full,
+   its oldest the background's: dashes over the still parts, 13 Dec 2026) */
+static void copy_runs(const unsigned char *src, unsigned char *scr, long bpl)
+{
+	unsigned runs = (unsigned)(src[0] << 8 | src[1]), i;
+	const unsigned char *r = src + 2;
+	unsigned long pos = 0, upr = (unsigned long)head.w / 16;
+	for (i = 0; i < runs; i++) {
+		unsigned long cnt;
+		pos += (unsigned long)(r[0] << 8 | r[1]);
+		cnt = (unsigned long)(r[2] << 8 | r[3]);
+		r = past(r + 4, cnt);
+		while (cnt) {
+			unsigned long y = pos / upr, x = pos % upr, n = upr - x;
+			if (n > cnt)
+				n = cnt;
+			memcpy(scr + (long)y * bpl + (long)x * gbs, off + (long)y * off_stride + (long)x * gbs,
+			       (size_t)((long)n * gbs));
+			pos += n;
+			cnt -= n;
+		}
+	}
+}
+
 /* through the VDI (no screen to write to: a graphics card under fVDI):
    the band of rows a frame's runs touched redrawn, not the whole picture */
 static void redraw_runs(const unsigned char *src)
@@ -1645,7 +1672,10 @@ static void show(const AVS_PKT *p)
 			wind_update(BEG_UPDATE);
 		if (hide)
 			graf_mouse(M_OFF, 0);
-		apply(src, scr, bytes_line());	/* (a Q's again: its book's places the same bytes) */
+		if (qf)
+			copy_runs(src, scr, bytes_line());
+		else
+			apply(src, scr, bytes_line());
 		if (hide)
 			graf_mouse(M_ON, 0);
 		if (took)
