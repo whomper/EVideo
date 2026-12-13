@@ -1681,7 +1681,6 @@ class Handler(BaseHTTPRequestHandler):
         step_at = top_since = None      # when it last stepped; since when it waits at its most ahead
         steps_log = []
         last_block = -1
-        window = []                     # (time, bytes) of what went out: the rate against kbs
         i = shown = late = 0
         start = None
         waited = [0.0, 0.0]             # seconds waiting on ffmpeg, and on the Atari: which was the limit
