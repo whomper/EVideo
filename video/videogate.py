@@ -192,6 +192,16 @@ BASE_THRESH = {"mono": 0}           # the rest 8: videnc.py's defaults
 LEAD = 2.0                          # seconds sent ahead: the preroll
 LATE = 0.25                         # a frame later than this behind real time is left out
 HELD = 1.0                          # a send held this long: the Atari stopped reading (the clock waits)
+SNDBUF = 32 * 1024                  # the Atari's connection's send buffer (1.7: the kernel's own, megabytes on a
+                                    # slow link, held tens of seconds: the Gateway thought the Atari kept up)
+# the steps down a stream takes where the link can't carry it (1.7): the threshold over the format's own, and
+# the share of the frames kept, evenly; a step down where the time ahead of the picture runs out, up where
+# the Gateway has waited at its most ahead for a while
+STEPS = [(0, 1.0), (4, 1.0), (8, 1.0), (12, 0.8), (16, 0.8), (20, 2 / 3), (24, 0.5), (24, 0.4), (24, 1 / 3),
+         (24, 0.25)]
+STEP_DOWN_LEAD = 1.5                # seconds ahead of the picture, falling, under which it steps down
+STEP_EVERY = 2.0                    # seconds between steps down
+STEP_UP_AFTER = 8.0                 # seconds at its most ahead before a step up
 # snd's forms: the head's number, ffmpeg's format, channels, the bytes a frame, silence's byte
 SOUNDS = {"s8m": (1, "s8", 1, 1, 0), "s8s": (2, "s8", 2, 2, 0), "s16s": (4, "s16be", 2, 4, 0),
           # G.711 u-law (FFmpeg's mulaw), a byte a sample: 16-bit stereo's range at a quarter of its bytes
@@ -1198,6 +1208,10 @@ class Handler(BaseHTTPRequestHandler):
         threading.Thread(target=lambda: err.extend(dec.stderr.read().decode("utf-8", "replace").splitlines()[-3:]),
                          daemon=True).start()
         self.connection.settimeout(PAUSE_MAX)
+        try:
+            self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, SNDBUF)
+        except OSError:
+            pass
 
         held = [0.0]                    # seconds the Atari didn't read: the clock stopped
         sink = None
@@ -1265,7 +1279,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
         frame = pw * ph * 3
         base = BASE_THRESH.get(fmt, 8)
-        thresh, skip_every = base, 1
+        thresh = base
+        step, keep_acc = 0, 0.0         # STEPS' place; the frames kept, evenly
+        lead_at = []                    # (time, seconds ahead of the picture) each half second
+        step_at = top_since = None      # when it last stepped; since when it waits at its most ahead
+        steps_log = []
         last_block = -1
         window = []                     # (time, bytes) of what went out: the rate against kbs
         i = shown = late = 0
@@ -1299,8 +1317,36 @@ class Handler(BaseHTTPRequestHandler):
                 if el - pts > LATE + LEAD and shown:      # behind real time: left out
                     late += 1
                     continue
-                if skip_every > 1 and i % skip_every and shown:
+                # the stream fitted to the link (1.7): the time ahead of the picture watched; falling
+                # under STEP_DOWN_LEAD, a step down (a higher threshold, then fewer frames, evenly);
+                # STEP_UP_AFTER at the most ahead, a step up
+                lead = pts - el
+                if not lead_at or now - lead_at[-1][0] >= 0.5:
+                    lead_at.append((now, lead, sent[0]))
+                    del lead_at[:-8]
+                    falling = len(lead_at) >= 4 and lead < lead_at[-4][1] - 0.1
+                    # (kbs asked: over it the last 2 s is a step down too, under 0.6 of it at the most
+                    # ahead a step up)
+                    rate = ((sent[0] - lead_at[-4][2]) / (now - lead_at[-4][0]) / 1024
+                            if len(lead_at) >= 4 and now > lead_at[-4][0] else 0)
+                    if kbs and rate > kbs:
+                        falling, lead = True, min(lead, STEP_DOWN_LEAD - 0.01)
+                    if lead >= ahead - 0.3:
+                        top_since = top_since or now
+                    else:
+                        top_since = None
+                    if (shown and lead < STEP_DOWN_LEAD and falling and step < len(STEPS) - 1 and
+                            (step_at is None or now - step_at >= STEP_EVERY)):
+                        step, step_at = step + 1, now
+                        steps_log.append("%.0f s: %d" % (pts, step))
+                    elif step and top_since and now - top_since >= STEP_UP_AFTER and now - (step_at or 0) >= STEP_UP_AFTER:
+                        step, step_at, top_since = step - 1, now, now
+                        steps_log.append("%.0f s: %d" % (pts, step))
+                    thresh = base + STEPS[step][0]
+                keep_acc += STEPS[step][1]
+                if keep_acc < 1 and shown:
                     continue
+                keep_acc -= 1
                 t0 = time.time()
                 # (vq: the book cleared at each 5 s of the video, where the Atari keeps a picture)
                 block = int((at + pts) // VQ_CLEAR_S)
@@ -1323,25 +1369,6 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.flush()
                 waited[1] += time.time() - t0
                 shown += 1
-                if kbs:
-                    t = time.time()
-                    window.append((t, sent[0]))
-                    while window and window[0][0] < t - 2:
-                        window.pop(0)
-                    if len(window) > 4 and t - window[0][0] > 1:
-                        rate = (window[-1][1] - window[0][1]) / (t - window[0][0]) / 1024
-                        if rate > kbs:
-                            if thresh < base + 24:
-                                thresh += 4
-                            elif skip_every < 4:
-                                skip_every *= 2
-                            window = window[-1:]
-                        elif rate < kbs * 0.6 and (skip_every > 1 or thresh > base):
-                            if skip_every > 1:
-                                skip_every //= 2
-                            else:
-                                thresh -= 4
-                            window = window[-1:]
             if stop is not None and stop.is_set():
                 return "another video asked for, %d frames of %d" % (shown, i)
             dec.wait(timeout=5)
@@ -1387,14 +1414,15 @@ class Handler(BaseHTTPRequestHandler):
                     pass
         # frames left out behind real time, and where the time went: a slow Gateway (ffmpeg's decoding,
         # its load) or the Atari's reading (the network and the Atari)
+        stepped = (", stepped to %d (%s)" % (step, ", ".join(steps_log[-6:]))) if steps_log else ""
         if late:
             try:
                 load = " %.1f" % os.getloadavg()[0]
             except OSError:
                 load = ""
             return "%s, %d frames of %d; %d left out late, %d s waiting on ffmpeg (the Gateway's load%s), %d s on aeravid " \
-                   "and the Atari" % (why, shown, i, late, waited[0], load, waited[1])
-        return "%s, %d frames of %d" % (why, shown, i)
+                   "and the Atari%s" % (why, shown, i, late, waited[0], load, waited[1], stepped)
+        return "%s, %d frames of %d%s" % (why, shown, i, stepped)
 
 
 def parser():
