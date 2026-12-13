@@ -126,6 +126,7 @@ void prefs_read(void)
 	if (!inf)
 		return;
 	nf_on = num("NATFEATS", 0, 1, 0);	/* (the rigs' alone: guidelines 1.2) */
+	nf_log = num("NFLOG", 0, 1, 0);		/* (the EtherNEC rig's: the log's lines on the console, not its floppy) */
 	o.size = (short)inf_size(num("SIZE", 0, 5, SIZE_AUTO));
 	o.colours = (short)num("COLOURS", 0, 2, COL_SCREEN);
 	o.fps = (short)num("FPS", 0, 4, FPS_AUTO);
@@ -405,6 +406,7 @@ int prefs_sound(void) { return o.sound; }
 int prefs_udp(void) { return o.udp; }
 int prefs_codebook(void) { return o.codebook; }
 int prefs_sound_auto(void) { return o.sauto; }
+int nf_log;
 int prefs_direct(void) { return o.direct; }
 int prefs_quality(void) { return o.quality; }
 int prefs_volume(void) { return o.volume; }

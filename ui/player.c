@@ -1173,8 +1173,20 @@ static int seek_kept(unsigned long ms)
 	long pos;
 	unsigned long at;
 	const unsigned char *pic;
-	if (!have_head || !off || vc_find(ms, &pos, &at, &pic))
+	if (!have_head || !off)
 		return 0;
+	if (vc_find(ms, &pos, &at, &pic)) {
+		unsigned long f = vc_first_ms(), l = vc_last_ms();
+		char t[100];
+		if (f == VC_NONE || l == VC_NONE)
+			snprintf(t, sizeof(t), "a jump to %lu.%lu s: nothing in memory: from the Gateway", ms / 1000,
+				 ms % 1000 / 100);
+		else
+			snprintf(t, sizeof(t), "a jump to %lu.%lu s: not in memory (it holds %lu.%lu s to %lu.%lu s)",
+				 ms / 1000, ms % 1000 / 100, f / 1000, f % 1000 / 100, l / 1000, l % 1000 / 100);
+		say(t);
+		return 0;
+	}
 	if (pic) {
 		memcpy(off, pic, (size_t)off_need);
 		deep_dirty = 1;

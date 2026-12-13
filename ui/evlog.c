@@ -14,6 +14,7 @@
 #include "crash.h"
 #include "plat.h"
 #include "evlog.h"
+#include "prefs.h"
 
 extern const char app_version[];
 
@@ -47,7 +48,7 @@ void evlog(const char *fmt, ...)
 {
 	char line[300];
 	va_list ap;
-	if (!on && !nf_on)
+	if (!on && !(nf_on && nf_log))
 		return;
 	va_start(ap, fmt);
 	vsnprintf(line, sizeof(line) - 1, fmt, ap);

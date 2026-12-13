@@ -303,11 +303,23 @@ try:
         time.sleep(1)
         # the video kept in memory (0.4, decided 6 Dec 2026): 10 s back from 0:05 goes to the start
         # from memory, at once, without asking the Gateway again
-        wait_for("EVIDEO status: Playing: 0:05", 60)
+        # (0:05 or after: a turn held by a hold for the network can pass over a second's line; waiting for
+        # 0:05 alone then waited a minute, and Left came from where the video had got to, 0.14's NVDI row)
+        end = time.time() + 60
+        while time.time() < end and not any(l.startswith("EVIDEO status: Playing: 0:0") and l[27:28] in "56789"
+                                            for l in lines()):
+            time.sleep(0.2)
         n, nm, npl = count("request sent"), count("jump in memory"), count("status: Playing")
+        nn = count("not in memory")
         r.key("Left")
-        check(wait_count("jump in memory", nm, 10) and wait_count("status: Playing", npl, 10) and
-              count("request sent") == n, "Left from 0:05: from memory, no new request, playing on")
+        # (from memory where it holds the place; a 4 MB machine with NVDI keeps 379 KB, the last 5 s at
+        # 1.7's fuller quality: then from the Gateway, as its log says, 0.14)
+        mem = wait_count("jump in memory", nm, 10)
+        held_not = not mem and count("not in memory") > nn
+        check((mem and wait_count("status: Playing", npl, 10) and count("request sent") == n) or
+              (held_not and wait_count("status: Playing", npl, 30)),
+              "Left from 0:05: from memory, no new request, playing on%s" %
+              (" (not held: the Gateway's, as the log says)" if held_not else ""))
         time.sleep(2)
         away()
         print(r.shot("after-left-memory"))
