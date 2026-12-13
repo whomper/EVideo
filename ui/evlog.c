@@ -47,11 +47,20 @@ void evlog(const char *fmt, ...)
 {
 	char line[300];
 	va_list ap;
-	if (!on)
+	if (!on && !nf_on)
 		return;
 	va_start(ap, fmt);
-	vsnprintf(line, sizeof(line), fmt, ap);
+	vsnprintf(line, sizeof(line) - 1, fmt, ap);
 	va_end(ap);
+	if (!on) {
+		/* (the rigs' with LOG=0: the lines on the emulator's console, not
+		   written to a disk; the EtherNEC rig's floppy stalled a turn up to
+		   2 s at each write) */
+		char nl[310];
+		snprintf(nl, sizeof(nl), "EVLOG %s\n", line);
+		nf_debug(nl);
+		return;
+	}
 	start();
 	conn_log("EVideo", " -- ", line, (long)strlen(line));
 }

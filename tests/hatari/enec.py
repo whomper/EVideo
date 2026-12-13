@@ -173,6 +173,10 @@ finally:
     srv.shutdown()
 subprocess.run(["mcopy", "-n", "-i", img, "::EVIDEO.LOG", os.path.join(work, "evideo.log")], env=menv, capture_output=True)
 text = open(os.path.join(work, "evideo.log"), errors="replace").read() if os.path.exists(os.path.join(work, "evideo.log")) else ""
+if not text:
+    # (LOG=0: the lines came on the console, "EVLOG ..."; as the log's, after its 13-character time)
+    text = "\n".join("00:00:00.00 EVideo -- " + l[6:] for l in open(r.log, errors="replace").read().splitlines()
+                      if l.startswith("EVLOG "))
 glog = open(os.path.join(gw, "gate.log")).read().strip().splitlines()
 way = "UDP" if "UDP: the stream by UDP" in text else "TCP"
 if way == "UDP" and "on over TCP from byte" in text:
@@ -180,7 +184,7 @@ if way == "UDP" and "on over TCP from byte" in text:
 print("EtherNEC rig, %s, STinG 1.26 + AERANEC, receive window %s%s: the stream by %s" %
       (a.machine, a.rcv_wnd, ", every %dth frame lost" % a.drop if a.drop else "", way))
 for l in text.splitlines():
-    if "10 s:" in l or "frames shown" in l or "UDP:" in l:
+    if "10 s" in l or "frames shown" in l or "UDP:" in l:
         print("  " + l[13:])
 for l in glog[-3:]:
     print("  gateway: " + l)

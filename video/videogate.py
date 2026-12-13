@@ -220,7 +220,9 @@ UDP_HEAD = struct.Struct(">LLHH")   # token, offset, start, length
 UDP_DATA = 1456                     # stream bytes a datagram: 1468 with the head, one Ethernet frame
 UDP_KEEP = 2 << 20                  # sent bytes kept for the Atari's asks
 UDP_START = 64 * 1024               # bytes a second at the start (or the request's kbs)
-UDP_MIN, UDP_MAX = 4 * 1024, 290 * 1024   # (1.6: 4, not 16: a slow link's Atari flooded, its asks lost)
+# (1.6: 4, not 16: a slow link's Atari flooded, its asks lost; 1.7: 800, not 290, the losses' halving the
+# guard: STinG took 400 KB/s on the bench, and 290 was a ceiling whatever the link took)
+UDP_MIN, UDP_MAX = 4 * 1024, 800 * 1024
 UDP_BURST = 3                       # datagrams back to back, then a pause (the card's ring: four frames)
 UDP_QUIET = 5.0                     # seconds with no report: the session ends
 UDP_FREE = 96 * 1024                # the Atari's ring's free bytes until its first report
@@ -304,6 +306,8 @@ class UdpSink:
         self.ack_at = self.tail_at = time.time()
         self.w_got = self.w_lost = 0
         self.cut_at = 0                 # (the offset sent when the rate was last cut)
+        self.climb = 2.0                # (1.7: doubled until the first cut, then a fifth: 64 to 400 in 3 rounds)
+        self.sec_at, self.sec_sent, self.most = time.time(), 0, 0   # (the most sent in a second, for the log)
         self.datagrams = self.again = self.lost_said = 0
         self.ended = False
         self.fit = None                 # the Atari's K lines go here (1.7: Fit)
@@ -397,6 +401,11 @@ class UdpSink:
                     self.sock.sendto(d, self.addr)
                 except OSError:
                     pass
+            now = time.time()
+            self.sec_sent += sum(len(d) for d in out)
+            if now - self.sec_at >= 1.0:
+                self.most = max(self.most, int(self.sec_sent / (now - self.sec_at)))
+                self.sec_at, self.sec_sent = now, 0
             time.sleep(sum(len(d) for d in out) / rate)
 
     def lines(self):
@@ -456,8 +465,9 @@ class UdpSink:
                             if self.w_lost * 10 > self.w_got + self.w_lost:    # past a tenth: halved
                                 self.rate = max(UDP_MIN, self.rate * 0.5)
                                 self.cut_at = self.sent
+                                self.climb = 1.2
                             elif not self.w_lost:
-                                self.rate = min(UDP_MAX, self.rate * 1.2)
+                                self.rate = min(UDP_MAX, self.rate * self.climb)
                             self.w_got = self.w_lost = 0
                         # (2% to a tenth: as it is; 1.5 took a quarter off past 2%, and a network that
                         # loses a datagram in fifteen whatever the rate fell to the least, 1.6)
@@ -1467,8 +1477,10 @@ class Handler(BaseHTTPRequestHandler):
             fit_stop.set()
             if sink:
                 sink.stop.set()
-                aeragate.say("videogate: %s by UDP: %d datagrams, %d sent again, %d lost said, %d KB/s at the end%s" %
+                aeragate.say("videogate: %s by UDP: %d datagrams, %d sent again, %d lost said, %d KB/s at the end, "
+                             "%d KB/s the most sent in a second%s" %
                              (self.client_address[0], sink.datagrams, sink.again, sink.lost_said, sink.rate // 1024,
+                              sink.most // 1024,
                               ", then TCP" if sink.tcp_from is not None else ""))
             for p in (dec, enc):
                 try:

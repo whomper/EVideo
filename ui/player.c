@@ -108,7 +108,8 @@ static long n_shown, n_late;		/* (the rigs: frames shown, and shown later than a
    isn't counted: while the stream comes the turns follow each other with
    no wait, and the processor would read as always full) */
 static unsigned long c_shown, c_late, c_bytes, c_busy;
-unsigned long tm[TM_N], tm_turn_max;
+unsigned long tm[TM_N], tm_mx[TM_N + 1], tm_turn_max, tm_evnt_mx;
+short tm_evnt_which, tm_evnt_msg;
 /* a pause after which the Gateway's connection is taken as gone: its
    PAUSE_MAX is 600 s, a little before it */
 #define PAUSE_DROPPED 570000UL
@@ -657,21 +658,45 @@ static long udp_once(void)
 		unsigned n;
 		if (i && tos_ms() - t0 >= UDP_CHEAP)
 			break;
-		k = net_udp_recv(udp, u_dg, sizeof(u_dg));
-		if (k <= 0)
+		unsigned char *d = u_dg, keep[12];
+		/* (in order, nothing held past a gap, room for a whole one: STinG's
+		   copy straight into the ring, its 12-byte head over the ring's last
+		   12 bytes, kept and put back: no copy of EVideo's at all) */
+		int in = !ur.np && wr + took >= 12 && cap - wr - took >= (long)sizeof(u_dg) - 12;
+		if (in) {
+			d = ring + wr + took - 12;
+			memcpy(keep, d, 12);
+		}
+		k = net_udp_recv(udp, d, sizeof(u_dg));
+		if (k <= 0) {
+			if (in)
+				memcpy(d, keep, 12);
 			break;
-		tok = (unsigned long)u_dg[0] << 24 | (unsigned long)u_dg[1] << 16 | (unsigned long)u_dg[2] << 8 | u_dg[3];
-		off = (unsigned long)u_dg[4] << 24 | (unsigned long)u_dg[5] << 16 | (unsigned long)u_dg[6] << 8 | u_dg[7];
-		n = (unsigned)u_dg[10] << 8 | u_dg[11];
+		}
+		tok = (unsigned long)d[0] << 24 | (unsigned long)d[1] << 16 | (unsigned long)d[2] << 8 | d[3];
+		off = (unsigned long)d[4] << 24 | (unsigned long)d[5] << 16 | (unsigned long)d[6] << 8 | d[7];
+		n = (unsigned)d[10] << 8 | d[11];
 		if (k < 12 || tok != udp_token || (long)n != k - 12) {
+			if (in)
+				memcpy(d, keep, 12);
 			u_bad++;
 			continue;
 		}
 		u_got++, u_n++, u_c_got++;
 		u_any = 1;
-		/* (in order, nothing held past a gap: straight into the ring, one copy, not two) */
-		if (off == ur.next && !ur.np && (long)n <= cap - wr - took) {
-			memcpy(ring + wr + took, u_dg + 12, n);
+		if (in && off == ur.next) {
+			memcpy(d, keep, 12);	/* (its bytes are in place after them) */
+			took += (long)n;
+			ur.next += n;
+			continue;
+		}
+		if (in) {
+			/* (out of order: to the window, from a copy, and the ring's bytes put back) */
+			memcpy(u_dg, d, (size_t)k);
+			memcpy(d, keep, 12);
+			d = u_dg;
+		} else if (off == ur.next && !ur.np && (long)n <= cap - wr - took) {
+			memcpy(ring + wr + took, d + 12, n);
 			took += (long)n;
 			ur.next += n;
 			continue;
@@ -681,7 +706,7 @@ static long udp_once(void)
 			wr += took, c_bytes += (unsigned long)took;
 			took = 0;
 		}
-		ur_put(&ur, off, u_dg + 12, (long)n);
+		ur_put(&ur, off, d + 12, (long)n);
 	}
 	if (took)
 		return took;
@@ -736,8 +761,13 @@ static void udp_tick(unsigned long now)
 		}
 	} else
 		u_gap_at = 0;
-	if (now - u_report >= 500) {	/* (twice a second: the Gateway's rate follows sooner) */
-		snprintf(l, sizeof(l), "R %lu %lu %lu %ld\n", ur.next, u_got, u_asks, UDP_WINDOW - 2048);
+	/* (ten times a second while it comes, twice when not: the Gateway sends
+	   no further than the free bytes past what is acknowledged, and twice a
+	   second with 62 KB free held it near 124 KB/s, whatever the link took,
+	   13 Dec 2026) */
+	if (now - u_report >= (u_got ? 100 : 500)) {
+		long fr = cap - wr < UDP_WINDOW - ur_held(&ur) ? cap - wr : UDP_WINDOW - ur_held(&ur);
+		snprintf(l, sizeof(l), "R %lu %lu %lu %ld\n", ur.next, u_got, u_asks, fr > 2048 ? fr - 2048 : 0);
 		udp_say(l);
 		u_report = now;
 		u_got = u_asks = 0;
@@ -2253,7 +2283,7 @@ static int packets(int did)
 				unsigned long t = tos_ms();
 				show(&p);
 				frame_ms = tos_ms() - t;	/* (the next frame's time guessed by this one's) */
-				tm[TM_FRAMES] += frame_ms;
+				TM_ADD(TM_FRAMES, frame_ms);
 				c_busy += frame_ms;
 				c_var += frame_ms;
 			}
@@ -2440,7 +2470,7 @@ static long net_once(void)
 		lg_gap = g;
 	n = udp_on ? udp_once() : net_read(sock, ring + wr, cap - wr);
 	rd_last = tos_ms();
-	tm[TM_READ] += rd_last - t;
+	TM_ADD(TM_READ, rd_last - t);
 	return n;
 }
 
@@ -3033,7 +3063,13 @@ void player_step(void)
 			evlog("10 s time: GEM's event call %lu ms, reads %lu, frames %lu, sound %lu, windows %lu, "
 			      "the rest %lu; the longest turn %lu ms", tm[TM_GEM], tm[TM_READ], tm[TM_FRAMES], tm[TM_SOUND],
 			      tm[TM_WINDOWS], dt > known ? dt - known : 0, tm_turn_max);
+			evlog("10 s longest once: GEM's event call %lu ms, a read %lu, a frame %lu, the sound %lu, "
+			      "windows %lu, the player's step %lu; the event call alone %lu (events %x, message %d)",
+			      tm_mx[TM_GEM], tm_mx[TM_READ], tm_mx[TM_FRAMES], tm_mx[TM_SOUND], tm_mx[TM_WINDOWS], tm_mx[TM_N],
+			      tm_evnt_mx, tm_evnt_which, tm_evnt_msg);
+			tm_evnt_mx = 0;
 			memset(tm, 0, sizeof(tm));
+			memset(tm_mx, 0, sizeof(tm_mx));
 			tm_turn_max = 0;
 		}
 		if (udp_on)
@@ -3088,7 +3124,7 @@ void player_step(void)
 		unsigned long t = tos_ms();
 		feed_sound();
 		c_busy += tos_ms() - t;
-		tm[TM_SOUND] += tos_ms() - t;
+		TM_ADD(TM_SOUND, tos_ms() - t);
 		pump();
 	}
 	/* the network fallen behind: held until it has caught up */
