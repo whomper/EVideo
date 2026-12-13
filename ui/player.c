@@ -108,6 +108,7 @@ static long n_shown, n_late;		/* (the rigs: frames shown, and shown later than a
    isn't counted: while the stream comes the turns follow each other with
    no wait, and the processor would read as always full) */
 static unsigned long c_shown, c_late, c_bytes, c_busy;
+unsigned long tm[TM_N], tm_turn_max;
 /* a pause after which the Gateway's connection is taken as gone: its
    PAUSE_MAX is 600 s, a little before it */
 #define PAUSE_DROPPED 570000UL
@@ -644,10 +645,11 @@ static void udp_fallback(const char *why)
    its bytes. Up to 32, while the call stays within UDP_CHEAP ms: a stack
    that does its work in the call (the rigs' FAKESTNG, through a serial
    line) gave turns of 1.4 s with 32 at a time (the speed rig, 13 Dec 2026) */
-#define UDP_CHEAP 5		/* (READ_CHEAP: pump() reads between a turn's parts too) */
+#define UDP_CHEAP 20		/* (0.13's 5, the stand-in's: an Atari with STinG read 20 KB/s, every
+				   datagram come and waiting, decided 13 Dec 2026) */
 static long udp_once(void)
 {
-	long k;
+	long k, took = 0;
 	int i;
 	unsigned long t0 = tos_ms();
 	for (i = 0; i < 32; i++) {
@@ -667,8 +669,22 @@ static long udp_once(void)
 		}
 		u_got++, u_n++, u_c_got++;
 		u_any = 1;
+		/* (in order, nothing held past a gap: straight into the ring, one copy, not two) */
+		if (off == ur.next && !ur.np && (long)n <= cap - wr - took) {
+			memcpy(ring + wr + took, u_dg + 12, n);
+			took += (long)n;
+			ur.next += n;
+			continue;
+		}
+		if (took) {
+			/* (the rest through the window, after what went straight in) */
+			wr += took, c_bytes += (unsigned long)took;
+			took = 0;
+		}
 		ur_put(&ur, off, u_dg + 12, (long)n);
 	}
+	if (took)
+		return took;
 	return ur_take(&ur, ring + wr, cap - wr);
 }
 
@@ -853,12 +869,12 @@ static int start(int join)
 	n += snprintf(req + n, sizeof(req) - (size_t)n, "%s&tenc=utf8", vs_request());	/* (the title: UTF-8, Hebrew kept) */
 	/* the codebook's frames where the format has them and its book fits
 	   (32-128 KB): an older Gateway sends V all the same */
-	if (vq_format() && book_gbs != gbs) {
+	if (prefs_codebook() && vq_format() && book_gbs != gbs) {
 		free(book);
 		book = malloc((size_t)AVS_BOOK * (size_t)gbs);
 		book_gbs = book ? gbs : 0;
 	}
-	if (vq_format() && book)
+	if (prefs_codebook() && vq_format() && book)
 		n += snprintf(req + n, sizeof(req) - (size_t)n, "&vq=1");
 	if (prefs_colours() == COL_GREY)
 		n += snprintf(req + n, sizeof(req) - (size_t)n, "&col=grey");
@@ -1038,8 +1054,8 @@ static void stop_quiet(void)
 
 static long settings_sig(void)
 {
-	return (((((long)prefs_size() * 8 + prefs_fps()) * 8 + prefs_colours()) * 2 + prefs_own_colours()) * 2 +
-		prefs_sound()) * 16 + vs_quality(prefs_quality());
+	return ((((((long)prefs_size() * 8 + prefs_fps()) * 8 + prefs_colours()) * 2 + prefs_own_colours()) * 2 +
+		 prefs_sound()) * 16 + vs_quality(prefs_quality())) * 4 + prefs_codebook() * 2 + prefs_udp();
 }
 
 static int settings_changed(void)
@@ -1858,6 +1874,25 @@ static void snd_watch(void)
 	}
 }
 
+/* the video ready, said to the Gateway each second (videogate 1.7's Fit):
+   "K ready_ms kbs" on the TCP connection; the Gateway raises its threshold,
+   then leaves frames out evenly, where it runs low (decided 13 Dec 2026:
+   the stream fitted to the link, not 2 s holds) */
+static int fit_on;
+static unsigned long fit_bytes;
+
+static void fit_say(unsigned long now)
+{
+	char l[40];
+	unsigned long last = vc_last_ms(), c = clock_ms(now);
+	long ready = last == VC_NONE || last < c ? 0 : (long)(last - c);
+	if (!fit_on || sock < 0)
+		return;
+	snprintf(l, sizeof(l), "K %ld %lu\n", ready, (c_bytes - fit_bytes) / 1024);
+	fit_bytes = c_bytes;
+	net_write(sock, l, (long)strlen(l));
+}
+
 static void second(void)
 {
 	char s[80];
@@ -2218,6 +2253,7 @@ static int packets(int did)
 				unsigned long t = tos_ms();
 				show(&p);
 				frame_ms = tos_ms() - t;	/* (the next frame's time guessed by this one's) */
+				tm[TM_FRAMES] += frame_ms;
 				c_busy += frame_ms;
 				c_var += frame_ms;
 			}
@@ -2314,6 +2350,18 @@ static int header(void)
 		/* the service's answer: "videogate: why", once the connection ends */
 		return -1;
 	}
+	/* (videogate 1.7's X-Video-Fit: the video ready said each second, the
+	   Gateway's steps down and up by it) */
+	{
+		long j;
+		fit_on = 0;
+		for (j = 0; j + 13 < i; j++)
+			if (ring[j] == '\n' && !memcmp(ring + j + 1, "X-Video-Fit: ", 13)) {
+				fit_on = 1;
+				break;
+			}
+		fit_bytes = c_bytes;
+	}
 	/* (videogate 1.5's token: the stream comes by UDP; the bytes after the
 	   head, if any, are none: it all goes as datagrams) */
 	udp_on = udp_was = 0;
@@ -2392,6 +2440,7 @@ static long net_once(void)
 		lg_gap = g;
 	n = udp_on ? udp_once() : net_read(sock, ring + wr, cap - wr);
 	rd_last = tos_ms();
+	tm[TM_READ] += rd_last - t;
 	return n;
 }
 
@@ -2976,6 +3025,14 @@ void player_step(void)
 		      (c_shown - lg_shown) * 10000UL / dt / 10, (c_shown - lg_shown) * 10000UL / dt % 10,
 		      c_late - lg_late, ready);
 		vs_log10();
+		{
+			unsigned long known = tm[TM_GEM] + tm[TM_READ] + tm[TM_FRAMES] + tm[TM_SOUND] + tm[TM_WINDOWS];
+			evlog("10 s time: GEM's event call %lu ms, reads %lu, frames %lu, sound %lu, windows %lu, "
+			      "the rest %lu; the longest turn %lu ms", tm[TM_GEM], tm[TM_READ], tm[TM_FRAMES], tm[TM_SOUND],
+			      tm[TM_WINDOWS], dt > known ? dt - known : 0, tm_turn_max);
+			memset(tm, 0, sizeof(tm));
+			tm_turn_max = 0;
+		}
 		if (udp_on)
 			evlog("UDP: %lu datagrams, %lu gaps asked again, %lu not ours; %ld bytes held past a gap", u_n,
 			      u_all_asks, u_bad, ur_held(&ur)), u_n = u_all_asks = u_bad = 0;
@@ -3000,6 +3057,7 @@ void player_step(void)
 		last_second = now;
 		second();
 		auto_second(now);
+		fit_say(now);
 		c_busy += tos_ms() - now;
 		return;
 	}
@@ -3027,6 +3085,7 @@ void player_step(void)
 		unsigned long t = tos_ms();
 		feed_sound();
 		c_busy += tos_ms() - t;
+		tm[TM_SOUND] += tos_ms() - t;
 		pump();
 	}
 	/* the network fallen behind: held until it has caught up */

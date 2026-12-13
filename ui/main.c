@@ -672,13 +672,22 @@ int app_main(void)
 		/* (the library window open: its turns every 20 ms, not each
 		   second, and between the Performance window's, which took
 		   every one of a second's: its rows never came, 0.6) */
-		unsigned long w = player_wait();
-		if (lib_is_open() && w > 20)
-			w = 20;
-		if (!turn(w) && !(player_quiet() && perf_step())) {
+		unsigned long w = player_wait(), t0 = tos_ms(), t1, t2;
+		int on;
+		if (lib_is_open() && w > 20 && player_state() != PS_PLAYING && player_state() != PS_WAITING)
+			w = 20;		/* (the library's turns, not while a video plays: lib_step) */
+		on = turn(w);
+		t1 = tos_ms();
+		tm[TM_GEM] += t1 - t0;
+		if (!on && !(player_quiet() && perf_step())) {
 			lib_step();	/* (the library's rows it waits for, then a picture) */
+			t2 = tos_ms();
 			player_step();
-		}
+		} else
+			t2 = tos_ms();
+		tm[TM_WINDOWS] += t2 - t1;
+		if (tos_ms() - t0 > tm_turn_max)
+			tm_turn_max = tos_ms() - t0;
 	}
 	av_window(wh, 0);
 	av_exit();

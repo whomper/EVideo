@@ -45,8 +45,10 @@ static struct {
 	short sound, quality;		/* Sound: on; its Quality (vsound.h's VQ_*) */
 	short volume;			/* the strip's volume, 0 to SND_VOL_MAX */
 	short asize, afps;		/* what Auto found fits (AUTO=size,fps): 0 nothing measured yet */
-	short udp;			/* UDP=0: never by UDP (decided 12 Dec 2026: no setting in the dialog) */
-} o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 1, -1, SND_VOL_MAX, 0, 0, 1 };
+	short udp;			/* UDP: by UDP where it works, else TCP; Settings' Network (decided 13 Dec 2026) */
+	short codebook;			/* CODEBOOK: the codebook's frames; Settings' Frames, Original the default
+					   (decided 13 Dec 2026: the original looked more natural) */
+} o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 1, -1, SND_VOL_MAX, 0, 0, 1, 0 };
 
 /* the library (File > Library..., vlib.c): its platform (0 none, 1
    Jellyfin: ml_adapter's number), the account (EPlay's keys: LIBRARY,
@@ -129,6 +131,7 @@ void prefs_read(void)
 	o.sysfsel = (short)num("SYSFSEL", 0, 1, 0);
 	o.sound = (short)num("SOUND", 0, 1, 1);
 	o.udp = (short)num("UDP", 0, 1, 1);
+	o.codebook = (short)num("CODEBOOK", 0, 1, 0);
 	o.direct = (short)num("ROUTE", 0, 1, 0);
 	/* (SOUNDQUALITY in the list's order since 0.9, 12-bit first; 0.8's
 	   QUALITY not read: its default, 8-bit mono, was saved with every INF,
@@ -241,7 +244,9 @@ static const char *note(const char *key)
 	if (!strcmp(key, "SOUND"))
 		return "; Sound: 1 on, 0 off";
 	if (!strcmp(key, "UDP"))
-		return "; The video by UDP where it works (else TCP): 1, the default; 0 TCP always";
+		return "; Network: 1 UDP where it works (else TCP), the default; 0 TCP always";
+	if (!strcmp(key, "CODEBOOK"))
+		return "; Frames: 0 Original, the default; 1 Codebook (fewer bytes)";
 	if (!strcmp(key, "ROUTE"))
 		return "; Play through: 0 the Gateway, 1 Direct (an MP4's address decoded on this Atari)";
 	if (!strcmp(key, "SOUNDQUALITY"))
@@ -330,6 +335,7 @@ void prefs_flush(void)
 	PUTN("SYSFSEL", o.sysfsel);
 	PUTN("SOUND", o.sound);
 	PUTN("UDP", o.udp);
+	PUTN("CODEBOOK", o.codebook);
 	PUTN("ROUTE", o.direct);
 	if (o.quality >= 0)
 		PUTN("SOUNDQUALITY", o.quality);
@@ -390,6 +396,7 @@ int prefs_log(void) { return o.log; }
 int prefs_sysfsel(void) { return o.sysfsel; }
 int prefs_sound(void) { return o.sound; }
 int prefs_udp(void) { return o.udp; }
+int prefs_codebook(void) { return o.codebook; }
 int prefs_direct(void) { return o.direct; }
 int prefs_quality(void) { return o.quality; }
 int prefs_volume(void) { return o.volume; }
@@ -523,6 +530,8 @@ static const char *const size_l[] = { "Auto", "160 x 96", "240 x 144", "320 x 20
 static const char *const col_l[] = { "The screen's", "Grey", "Black and white" };
 static const char *const fps_l[] = { "Auto", "6.25", "10", "12.5", "25" };
 static const char *const route_l[] = { "Gateway", "Direct" };
+static const char *const net_l[] = { "TCP", "UDP" };
+static const char *const frames_l[] = { "Original", "Codebook" };
 static short f_port;
 
 static void page_picture(SETTINGS *s, short x, short y, void *user)
@@ -539,6 +548,8 @@ static void page_picture(SETTINGS *s, short x, short y, void *user)
 	set_popup(s, (short)(x + 18), set_y(s, 1), 17, col_l, 3, &o.colours);
 	set_text(s, x, set_y(s, 2), "Frames a second:");
 	set_popup(s, (short)(x + 18), set_y(s, 2), 8, fps_l, 5, &o.fps);
+	set_text(s, x, set_y(s, 3), "Frames:");
+	set_radio(s, (short)(x + 18), set_y(s, 3), 10, frames_l, 2, &o.codebook);
 	set_tick(s, x, set_y(s, 4), "The video's own colours", &o.own);
 	set_tick(s, x, set_y(s, 6), "Use the system file selector", &o.sysfsel);
 }
@@ -637,6 +648,8 @@ static void page_gateway(SETTINGS *s, short x, short y, void *user)
 	set_long(s, (short)(x + 10), set_y(s, 3), o.gate, 30, (short)(sizeof(o.gate) - 1), 0);
 	set_text(s, x, set_y(s, 4), "Port:");
 	f_port = set_field(s, (short)(x + 10), set_y(s, 4), o.port, 5, '9');
+	set_text(s, x, set_y(s, 5), "Network:");
+	set_radio(s, (short)(x + 10), set_y(s, 5), 6, net_l, 2, &o.udp);
 }
 
 static int check(SETTINGS *s, void *user)

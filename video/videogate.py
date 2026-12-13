@@ -202,6 +202,8 @@ STEPS = [(0, 1.0), (4, 1.0), (8, 1.0), (12, 0.8), (16, 0.8), (20, 2 / 3), (24, 0
 STEP_DOWN_LEAD = 1.5                # seconds ahead of the picture, falling, under which it steps down
 STEP_EVERY = 2.0                    # seconds between steps down
 STEP_UP_AFTER = 8.0                 # seconds at its most ahead before a step up
+FIT_LOW, FIT_EMPTY, FIT_HIGH = 3.0, 1.0, 6.0   # the Atari's video ready (K): falling under, a step down;
+                                    # under, a step down; over, room for a step up
 # snd's forms: the head's number, ffmpeg's format, channels, the bytes a frame, silence's byte
 SOUNDS = {"s8m": (1, "s8", 1, 1, 0), "s8s": (2, "s8", 2, 2, 0), "s16s": (4, "s16be", 2, 4, 0),
           # G.711 u-law (FFmpeg's mulaw), a byte a sample: 16-bit stereo's range at a quarter of its bytes
@@ -222,6 +224,58 @@ UDP_MIN, UDP_MAX = 4 * 1024, 290 * 1024   # (1.6: 4, not 16: a slow link's Atari
 UDP_BURST = 3                       # datagrams back to back, then a pause (the card's ring: four frames)
 UDP_QUIET = 5.0                     # seconds with no report: the session ends
 UDP_FREE = 96 * 1024                # the Atari's ring's free bytes until its first report
+
+
+class Fit:
+    """what the Atari says of the video it has ready (1.7): "K ready_ms kbs" each second on the
+    TCP connection, the stream's or the UDP session's; the steps down and up go by it, where it
+    comes (the Gateway's own sends can't tell: the kernel's buffers, the Pi's and a stand-in's,
+    held seconds of the stream and hid an Atari that had fallen behind)"""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.hist = []                  # (time, ready seconds, kbs)
+
+    def said(self, w):
+        try:
+            ready, kbs = int(w[1]) / 1000.0, int(w[2]) if len(w) > 2 else 0
+        except (ValueError, IndexError):
+            return
+        with self.lock:
+            self.hist.append((time.time(), ready, kbs))
+            del self.hist[:-12]
+
+    def now(self):
+        """(ready seconds, falling, kbs) if the Atari spoke in the last 3 s, else None"""
+        with self.lock:
+            if not self.hist or time.time() - self.hist[-1][0] > 3:
+                return None
+            t, ready, kbs = self.hist[-1]
+            old = [h for h in self.hist if t - h[0] >= 1.8]
+            falling = bool(old) and ready < old[-1][1] - 0.2
+            return ready, falling, kbs
+
+    def read(self, conn, stop):
+        """the Atari's lines over TCP (no UDP session to read them)"""
+        part = b""
+        while not stop.is_set():
+            try:
+                r, _, _ = select.select([conn], [], [], 0.5)
+                if not r:
+                    continue
+                c = conn.recv(512)
+            except (OSError, ValueError):
+                return
+            if not c:
+                return
+            part += c
+            while b"\n" in part:
+                line, part = part.split(b"\n", 1)
+                w = line.decode("ascii", "replace").split()
+                if w[:1] == ["K"]:
+                    self.said(w)
+            if len(part) > 200:
+                part = b""
 
 
 class UdpSink:
@@ -252,6 +306,7 @@ class UdpSink:
         self.cut_at = 0                 # (the offset sent when the rate was last cut)
         self.datagrams = self.again = self.lost_said = 0
         self.ended = False
+        self.fit = None                 # the Atari's K lines go here (1.7: Fit)
         threading.Thread(target=self.pace, daemon=True).start()
         threading.Thread(target=self.listen, daemon=True).start()
 
@@ -378,6 +433,9 @@ class UdpSink:
                     self.cv.notify_all()
                 return
             w = line.decode("ascii", "replace").split()
+            if w[:1] == ["K"] and self.fit:
+                self.fit.said(w)
+                continue
             with self.cv:
                 self.last_report = time.time()
                 try:
@@ -1213,6 +1271,8 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             pass
 
+        told_by = Fit()                 # (1.7: the Atari's K lines)
+        fit_stop = threading.Event()
         held = [0.0]                    # seconds the Atari didn't read: the clock stopped
         sink = None
         token = secrets.randbits(32) if udp else 0
@@ -1233,11 +1293,15 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache")
         if udp:
             self.send_header("X-Video-UDP", "%08x" % token)
+        self.send_header("X-Video-Fit", "1")    # (1.7: the Atari's K lines read)
         self.end_headers()
         if udp:
             self.wfile.flush()
             sink = UdpSink(udp_socket(Config.port), (self.client_address[0], udp), token,
                            kbs * 1024 if kbs else UDP_START, self.connection, self.wfile, threading.Event())
+            sink.fit = told_by
+        else:
+            threading.Thread(target=told_by.read, args=(self.connection, fit_stop), daemon=True).start()
         send(packet("H", struct.pack(">HHHHHHLLH", 1, FORMATS[fmt], pw, ph, int(round(fps * 100)),
                                      SOUNDS[snd[0]][0] if snd else 0, snd[1] if snd else 0, dur, len(title)) + title,
                     1 if tenc == "utf8" else 0))
@@ -1331,6 +1395,15 @@ class Handler(BaseHTTPRequestHandler):
                             if len(lead_at) >= 4 and now > lead_at[-4][0] else 0)
                     if kbs and rate > kbs:
                         falling, lead = True, min(lead, STEP_DOWN_LEAD - 0.01)
+                    told = told_by.now()
+                    if told:
+                        # (the Atari's own: its video ready, falling, under FIT_LOW a step down,
+                        # under FIT_EMPTY one whatever; FIT_HIGH ready counts as the most ahead)
+                        ready, rfall, _ = told
+                        falling = (rfall and ready < FIT_LOW) or ready < FIT_EMPTY
+                        lead = STEP_DOWN_LEAD - 0.01 if falling else ahead
+                        if ready < FIT_HIGH:
+                            lead = min(lead, ahead - 1)
                     if lead >= ahead - 0.3:
                         top_since = top_since or now
                     else:
@@ -1391,6 +1464,7 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
         finally:
+            fit_stop.set()
             if sink:
                 sink.stop.set()
                 aeragate.say("videogate: %s by UDP: %d datagrams, %d sent again, %d lost said, %d KB/s at the end%s" %

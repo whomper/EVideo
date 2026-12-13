@@ -116,7 +116,17 @@ void lib_open(void) { mlg_open(); }
 int lib_message(short *msg) { return mlg_message(msg); }
 int lib_key(const AEVENT *ev) { return mlg_key(ev); }
 int lib_button(const AEVENT *ev, void (*idle)(void), void (*msg)(short *m)) { return mlg_button(ev, idle, msg); }
-void lib_step(void) { mlg_step(); }
+/* the library's rows and pictures fetched and drawn only while no video plays
+   (decided 13 Dec 2026: the library window still while a video plays, open
+   or not; its fetches took the video's network and turns): paused, stopped
+   or ended, it goes on */
+void lib_step(void)
+{
+	int st = player_state();
+	if (st == PS_PLAYING || st == PS_WAITING)
+		return;
+	mlg_step();
+}
 int lib_is_open(void) { return mlg_is_open(); }
 void lib_quitting(void) { mlg_quitting(); }
 void lib_palette(void) { mlg_palette_changed(); }
