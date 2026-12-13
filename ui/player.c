@@ -3005,7 +3005,10 @@ void player_step(void)
 	turn_t0 = now;
 	if (sock >= 0 && udp_on)
 		udp_tick(now);		/* (paused too: the reports keep the session) */
-	if (last_turn && now - last_turn > 300 && state == PS_PLAYING)
+	/* (not while held for the network: refill_end moves the clock by the
+	   whole hold, and a long turn within it counted twice put the clock
+	   behind its start: "held at 4294967.1 s" and a hold again at once) */
+	if (last_turn && now - last_turn > 300 && state == PS_PLAYING && refill != 1)
 		base += now - last_turn - 20;	/* (a menu or a dialog held the turns: the video waited) */
 	last_turn = now;
 	/* each 10 s in the log: what came, the reads' longest gap, the frames
