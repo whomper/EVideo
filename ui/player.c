@@ -610,6 +610,8 @@ static int u_any;			/* a datagram of this session has come */
 static int u_bad5;			/* the 5 s spells running that lost more than a tenth */
 static int u_spoilt;			/* this spell not judged: the start, a pause, a turn of 0.5 s or more */
 static unsigned long u_tick;		/* the last udp_tick */
+static unsigned long u_fill;		/* how long a gap asked for took to fill lately, ms */
+static unsigned long u_first;		/* when the gap was first asked for */
 static unsigned long u_ask_wait;	/* the wait before a gap is asked for again, ms */
 static unsigned long u_since, u_report, u_gap_at, u_gap_off, u_asked_at, u_check;
 static unsigned long u_got, u_asks, u_n, u_all_asks, u_bad, u_c_got, u_c_asks;
@@ -685,9 +687,19 @@ static void udp_tick(unsigned long now)
 		return;
 	}
 	g = ur_gap(&ur, &off);
+	/* (a gap asked for and filled: how long that took, the asks again waiting
+	   twice that; the stand-in's stack held 0.8 s of datagrams, and asks again
+	   after 200 ms made most of what the Gateway sent resends, 13 Dec 2026) */
+	if (u_gap_at && u_asked_at && (g <= 0 || off != u_gap_off)) {
+		unsigned long f = now - u_first;
+		u_fill = u_fill ? (u_fill * 3 + f) / 4 : f;
+		if (u_fill > 2000)
+			u_fill = 2000;
+	}
 	if (g > 0) {
 		if (!u_gap_at || off != u_gap_off)
-			u_gap_at = now, u_gap_off = off, u_ask_wait = 200, u_asked_at = 0;
+			u_gap_at = now, u_gap_off = off, u_asked_at = 0,
+			u_ask_wait = u_fill * 2 > 200 ? u_fill * 2 : 200;
 		/* (a gap asked for once counts as a loss; asked again, it waits twice
 		   as long each time, up to 2 s: a slow link's answers on their way,
 		   the asks again counted as losses, slowed the Gateway to nothing) */
@@ -700,6 +712,7 @@ static void udp_tick(unsigned long now)
 				   as one, and the Gateway's rate stayed where the bridge lost
 				   a third, 13 Dec 2026; the fallback's count by gaps) */
 				long d = (g + 1455) / 1456;
+				u_first = now;
 				u_asks += (unsigned long)(d < 64 ? d : 64);
 				u_c_asks++;
 			}
@@ -2282,7 +2295,7 @@ static int header(void)
 			udp_on = udp_was = 1;
 			u_since = tos_ms(), u_report = u_check = u_since;
 			u_any = u_bad5 = 0;
-			u_spoilt = 1, u_tick = 0;
+			u_spoilt = 1, u_tick = 0, u_fill = 0, u_gap_at = 0;
 			u_gap_at = u_asked_at = 0;
 			u_got = u_asks = u_n = u_all_asks = u_bad = u_c_got = u_c_asks = 0;
 			evlog("UDP: the stream by UDP to port %u (token %08lx)", net_udp_port(udp), udp_token);

@@ -51,6 +51,12 @@ ap.add_argument("--old-aeravid", metavar="COMMIT", help="the Gateway's aeravid a
 a = ap.parse_args()
 if a.secs is None:
     a.secs = 40 if a.ui else 20 if a.perf else 8
+if a.ui and "UDP=" not in a.inf:
+    # (--ui over TCP: its jumps take a stream faster than the video plays ("past what has come"),
+    # and the serial stand-in carries the UDP way at about 25 KB/s, its line's limit, the
+    # Gateway leaving frames out; UDP's pause is --perf's, its new sessions the library's and
+    # --udp-drop's, its rate the EtherNEC rig's, docs/UDP.md 1. UDP=1 runs it over UDP)
+    a.inf = (a.inf + ";" if a.inf else "") + "UDP=0"
 
 work = os.path.abspath(a.work)
 shutil.rmtree(work, ignore_errors=True)
