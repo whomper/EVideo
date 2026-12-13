@@ -950,7 +950,10 @@ long fake_install(long *basepage)
 	Rsconf(-1, 0, -1, -1, -1, -1);
 	io = Iorec(0);
 	Supexec(sup_install);
-	if (!blk) {
+	/* (not on a 68060, the CT63 and FireBee stand-ins on EmuTOS: there the
+	   background's bytes never left, and EVideo's Direct request (an HTTP
+	   Range) timed out; Bconout as before, 13 Dec 2026) */
+	if (!blk && get_cookie(0x5f435055L) < 60) {
 		txio = io + 1;		/* (the output record follows the input one) */
 		if (get_cookie(0x5f435055L) >= 20)	/* '_CPU' */
 			tx_most = 1024;
