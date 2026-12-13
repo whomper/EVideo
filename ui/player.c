@@ -608,6 +608,8 @@ static unsigned char *ur_mem;
 static unsigned char u_dg[1500];
 static int u_any;			/* a datagram of this session has come */
 static int u_bad5;			/* the 5 s spells running that lost more than a tenth */
+static int u_spoilt;			/* this spell not judged: the start, a pause, a turn of 0.5 s or more */
+static unsigned long u_tick;		/* the last udp_tick */
 static unsigned long u_ask_wait;	/* the wait before a gap is asked for again, ms */
 static unsigned long u_since, u_report, u_gap_at, u_gap_off, u_asked_at, u_check;
 static unsigned long u_got, u_asks, u_n, u_all_asks, u_bad, u_c_got, u_c_asks;
@@ -640,19 +642,23 @@ static void udp_fallback(const char *why)
    that does its work in the call (the rigs' FAKESTNG, through a serial
    line) gave turns of 1.4 s with 32 at a time (the speed rig, 13 Dec 2026) */
 #define UDP_CHEAP 10
+static int u_more;			/* the last read stopped with datagrams perhaps still waiting */
 static long udp_once(void)
 {
 	long k;
 	int i;
 	unsigned long t0 = tos_ms();
+	u_more = 1;
 	for (i = 0; i < 32; i++) {
 		unsigned long tok, off;
 		unsigned n;
 		if (i && tos_ms() - t0 >= UDP_CHEAP)
 			break;
 		k = net_udp_recv(udp, u_dg, sizeof(u_dg));
-		if (k <= 0)
+		if (k <= 0) {
+			u_more = 0;
 			break;
+		}
 		tok = (unsigned long)u_dg[0] << 24 | (unsigned long)u_dg[1] << 16 | (unsigned long)u_dg[2] << 8 | u_dg[3];
 		off = (unsigned long)u_dg[4] << 24 | (unsigned long)u_dg[5] << 16 | (unsigned long)u_dg[6] << 8 | u_dg[7];
 		n = (unsigned)u_dg[10] << 8 | u_dg[11];
@@ -688,8 +694,15 @@ static void udp_tick(unsigned long now)
 		if (now - u_gap_at >= 30 && (!u_asked_at || now - u_asked_at >= u_ask_wait)) {
 			snprintf(l, sizeof(l), "N %lu %ld\n", off, g);
 			udp_say(l);
-			if (!u_asked_at)
-				u_asks++, u_c_asks++;
+			if (!u_asked_at) {
+				/* (the report's losses as datagrams, docs/UDP.md 4: a gap
+				   counted once whatever its length, a burst of ten lost read
+				   as one, and the Gateway's rate stayed where the bridge lost
+				   a third, 13 Dec 2026; the fallback's count by gaps) */
+				long d = (g + 1455) / 1456;
+				u_asks += (unsigned long)(d < 64 ? d : 64);
+				u_c_asks++;
+			}
 			else if (u_ask_wait < 2000)
 				u_ask_wait *= 2;
 			u_asked_at = now;
@@ -703,10 +716,19 @@ static void udp_tick(unsigned long now)
 		u_report = now;
 		u_got = u_asks = 0;
 	}
+	/* (a spell with the start, a pause or a long turn in it (a dialog, a
+	   menu held) isn't judged: the Gateway's rate finding its level, and
+	   what came while nothing read lost at the stack, are no loss of the
+	   network's; the stand-in's --ui row fell back so, 13 Dec 2026) */
+	if (state == PS_PAUSED || (u_tick && now - u_tick >= 500))
+		u_spoilt = 1;
+	u_tick = now;
 	if (now - u_check >= 5000) {
 		/* (more than a tenth asked again, 15 s running: the Gateway's rate has come down to its
 		   least by then, 16 KB/s, and the network still loses too much) */
-		u_bad5 = u_c_got > 20 && u_c_asks * 10 > u_c_got ? u_bad5 + 1 : 0;
+		if (!u_spoilt)
+			u_bad5 = u_c_got > 20 && u_c_asks * 10 > u_c_got ? u_bad5 + 1 : 0;
+		u_spoilt = 0;
 		u_check = now, u_c_got = u_c_asks = 0;
 		if (u_bad5 >= 3) {
 			udp_fallback("more than a tenth lost for 15 s");
@@ -2260,6 +2282,7 @@ static int header(void)
 			udp_on = udp_was = 1;
 			u_since = tos_ms(), u_report = u_check = u_since;
 			u_any = u_bad5 = 0;
+			u_spoilt = 1, u_tick = 0;
 			u_gap_at = u_asked_at = 0;
 			u_got = u_asks = u_n = u_all_asks = u_bad = u_c_got = u_c_asks = 0;
 			evlog("UDP: the stream by UDP to port %u (token %08lx)", net_udp_port(udp), udp_token);
@@ -2378,6 +2401,8 @@ static int reading(unsigned long now, int busy)
 		read_ms = t > read_ms ? t : read_ms - (read_ms + 7) / 8;
 		if (n > 0)
 			wr += n, c_bytes += (unsigned long)n, c_busy += t;	/* (a call's cost: not the picture's) */
+		else if (!n && udp_on && u_more)
+			continue;	/* (datagrams still coming behind a gap: read on while the turn has room) */
 		else {
 			if (n < 0) {
 				close_sock();

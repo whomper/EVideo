@@ -239,6 +239,7 @@ class UdpSink:
         self.last_report = time.time()
         self.ack_at = self.tail_at = time.time()
         self.w_got = self.w_lost = 0
+        self.cut_at = 0                 # (the offset sent when the rate was last cut)
         self.datagrams = self.again = self.lost_said = 0
         self.ended = False
         threading.Thread(target=self.pace, daemon=True).start()
@@ -376,11 +377,17 @@ class UdpSink:
                         self.free = max(0, free)
                         # (judged over 40 datagrams or more: a report's few at a low rate, one lost
                         # among three, halved the rate down to its least, 1.6)
+                        # (cut once a round trip: the losses reported until the Atari has what was
+                        # sent at the cut are the old rate's; a stand-in's start lost at 64 KB/s for
+                        # 2 s, and each report on its way halved it again, down to 8, 1.6)
+                        if self.acked < self.cut_at:
+                            got = lost = 0
                         self.w_got += got
                         self.w_lost += lost
                         if self.w_got + self.w_lost >= 40:
                             if self.w_lost * 10 > self.w_got + self.w_lost:    # past a tenth: halved
                                 self.rate = max(UDP_MIN, self.rate * 0.5)
+                                self.cut_at = self.sent
                             elif not self.w_lost:
                                 self.rate = min(UDP_MAX, self.rate * 1.2)
                             self.w_got = self.w_lost = 0
