@@ -221,9 +221,46 @@ int vs_quality(int q)
 
 static int no_compact;			/* the Gateway refused it: 16-bit stereo asked instead */
 
+/* Auto sound (0.14, decided 13 Dec 2026: the picture comes before the
+   sound): a quality taken down from Settings' when the network is short,
+   kept while Settings' stays the same */
+static int q_auto = -1, q_auto_of = -2;
+
+static int cur_q(void)
+{
+	if (q_auto >= 0 && q_auto_of == prefs_quality() && prefs_sound_auto())
+		return q_auto;
+	return vs_quality(prefs_quality());
+}
+
+/* half-bytes a frame on the wire, by quality (p12m 1.5, p12s 3, m8m and s8m 1, s8s 2, s16s 4) */
+static const unsigned char q_half[VQ_N] = { 3, 3, 6, 2, 2, 2, 4, 4, 8, 8, 8 };
+
+static long q_bps(int q)
+{
+	return (long)q_half[q] * q_rate[q] / 2;
+}
+
+int vs_lower(void)
+{
+	int c = cur_q(), q, best = -1;
+	if (!machine || !prefs_sound() || !prefs_sound_auto())
+		return 0;
+	for (q = 0; q < VQ_N; q++)
+		if (vs_offered(q) && q_bps(q) < q_bps(c) && (best < 0 || q_bps(q) > q_bps(best)))
+			best = q;
+	if (best < 0)
+		return 0;
+	evlog("Auto sound: the network short: %s (%ld KB/s) down to %s (%ld KB/s)", vs_label(c), q_bps(c) / 1024,
+	      vs_label(best), q_bps(best) / 1024);
+	q_auto = best;
+	q_auto_of = prefs_quality();
+	return 1;
+}
+
 int vs_compact_asked(void)
 {
-	return machine && prefs_sound() && !no_compact && compact(vs_quality(prefs_quality()));
+	return machine && prefs_sound() && !no_compact && compact(cur_q());
 }
 
 int vs_compact_refused(void)
@@ -238,7 +275,7 @@ const char *vs_request(void)
 	int q;
 	if (!machine || !prefs_sound())
 		return "";
-	q = vs_quality(prefs_quality());
+	q = cur_q();
 	if (compact(q) && no_compact) {
 		/* (an older Gateway: 16-bit stereo at 12.5 kHz, 49 KB/s; at
 		   25 kHz its 98 KB/s took more than a Falcon's link carries,
@@ -255,7 +292,7 @@ long vs_rate16(void)
 	int q, i;
 	if (!machine || !prefs_sound())
 		return 0;
-	q = vs_quality(prefs_quality());
+	q = cur_q();
 	if (qual[q].form == SND_S16_STEREO && q_rate[q])
 		return q_rate[q];
 	for (i = 0; i < 3; i++)

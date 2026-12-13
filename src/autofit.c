@@ -60,6 +60,8 @@ int af_step(const AF_IN *in, int *size, int *fps, long *ceiling)
 			c = af_cost(s, f);
 			if (fix + in->var * c / c0 > AF_CPU * 100L)
 				continue;
+			if (in->kbs > 0 && in->link > 0 && in->kbs * c / c0 > in->link * 4 / 5)
+				continue;	/* (its stream more than the network brings) */
 			if (!bc || c < bc) {
 				bs = s, bf = f, bc = c;
 			}

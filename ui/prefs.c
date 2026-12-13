@@ -48,7 +48,10 @@ static struct {
 	short udp;			/* UDP: by UDP where it works, else TCP; Settings' Network (decided 13 Dec 2026) */
 	short codebook;			/* CODEBOOK: the codebook's frames; Settings' Frames, Original the default
 					   (decided 13 Dec 2026: the original looked more natural) */
-} o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 1, -1, SND_VOL_MAX, 0, 0, 1, 0 };
+	short sauto;			/* SOUNDAUTO: the quality taken down when the network is short (decided
+					   13 Dec 2026: the picture comes before the sound), on */
+} o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 1, -1, SND_VOL_MAX, 0, 0, 1, 0,
+	1 };
 
 /* the library (File > Library..., vlib.c): its platform (0 none, 1
    Jellyfin: ml_adapter's number), the account (EPlay's keys: LIBRARY,
@@ -132,6 +135,7 @@ void prefs_read(void)
 	o.sound = (short)num("SOUND", 0, 1, 1);
 	o.udp = (short)num("UDP", 0, 1, 1);
 	o.codebook = (short)num("CODEBOOK", 0, 1, 0);
+	o.sauto = (short)num("SOUNDAUTO", 0, 1, 1);
 	o.direct = (short)num("ROUTE", 0, 1, 0);
 	/* (SOUNDQUALITY in the list's order since 0.9, 12-bit first; 0.8's
 	   QUALITY not read: its default, 8-bit mono, was saved with every INF,
@@ -247,6 +251,8 @@ static const char *note(const char *key)
 		return "; Network: 1 UDP where it works (else TCP), the default; 0 TCP always";
 	if (!strcmp(key, "CODEBOOK"))
 		return "; Frames: 0 Original, the default; 1 Codebook (fewer bytes)";
+	if (!strcmp(key, "SOUNDAUTO"))
+		return "; The sound's quality lowered when the network is short: 1 yes, the default; 0 no";
 	if (!strcmp(key, "ROUTE"))
 		return "; Play through: 0 the Gateway, 1 Direct (an MP4's address decoded on this Atari)";
 	if (!strcmp(key, "SOUNDQUALITY"))
@@ -336,6 +342,7 @@ void prefs_flush(void)
 	PUTN("SOUND", o.sound);
 	PUTN("UDP", o.udp);
 	PUTN("CODEBOOK", o.codebook);
+	PUTN("SOUNDAUTO", o.sauto);
 	PUTN("ROUTE", o.direct);
 	if (o.quality >= 0)
 		PUTN("SOUNDQUALITY", o.quality);
@@ -397,6 +404,7 @@ int prefs_sysfsel(void) { return o.sysfsel; }
 int prefs_sound(void) { return o.sound; }
 int prefs_udp(void) { return o.udp; }
 int prefs_codebook(void) { return o.codebook; }
+int prefs_sound_auto(void) { return o.sauto; }
 int prefs_direct(void) { return o.direct; }
 int prefs_quality(void) { return o.quality; }
 int prefs_volume(void) { return o.volume; }
@@ -561,7 +569,7 @@ static const char *q_l[VQ_N];
 
 static void page_sound(SETTINGS *s, short x, short y, void *user)
 {
-	short t, p;
+	short t, p, a;
 	int i;
 	(void)y, (void)user;
 	for (i = 0; i < VQ_N; i++)
@@ -570,11 +578,13 @@ static void page_sound(SETTINGS *s, short x, short y, void *user)
 	t = set_tick(s, x, set_y(s, 0), "Sound", &o.sound);
 	set_text(s, x, set_y(s, 1), "Quality:");
 	p = set_popup(s, (short)(x + 10), set_y(s, 1), 25, q_l, VQ_N, &o.quality);
+	a = set_tick(s, x, set_y(s, 2), "Lower it when the network is short", &o.sauto);
 	for (i = 0; i < VQ_N; i++)
 		if (!vs_offered(i))
 			set_popup_enable(s, p, (short)i, 0);
 	if (!vs_machine()) {
 		set_tick_enable(s, t, 0);
+		set_tick_enable(s, a, 0);
 		for (i = 0; i < VQ_N; i++)
 			set_popup_enable(s, p, (short)i, 0);
 	}

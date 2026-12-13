@@ -128,7 +128,8 @@ static int a_secs;			/* seconds of this stream played, measuring */
 static int a_settled;			/* this video's best reached: no more steps */
 static long a_ceiling;			/* a step's cost too much in this video (autofit.h) */
 static int a_go;			/* the change to make, the next turn */
-static unsigned long a_t, a_busy, a_var, a_shown, a_late;
+static unsigned long a_t, a_busy, a_var, a_shown, a_late, a_bytes;
+static unsigned long a_link, a_lbytes, a_lat;	/* the fastest KB a second the network brought this video (0.14) */
 static long a_under;			/* the sound's underruns at the start */
 static unsigned long a_refill;		/* the holds for the network at the start */
 static unsigned long a_wait0;		/* Auto waiting for the Gateway's lead to be here: since */
@@ -1033,6 +1034,7 @@ void player_play(const char *u, unsigned long from)
 		total_ms = 0;		/* (another video: its length not known yet; Auto measures it) */
 		a_settled = 0;
 		a_ceiling = 0;
+		a_link = 0;
 	}
 	file_name[0] = 0;
 	snprintf(url, sizeof(url), "%s", u);
@@ -1762,6 +1764,31 @@ static int a_on(void)
 	return (!prefs_size() || !prefs_fps()) && url[0] && fh < 0 && !direct;
 }
 
+/* Auto sound (0.14, decided 13 Dec 2026: the picture comes before the
+   sound): in a 10 s spell, a hold for the network, or a fifth of the
+   frames not come with the processor not the cause (the Gateway leaving
+   them out for the link): the sound one quality lower, from where the video
+   is (as a setting changed); at most once a half minute */
+static unsigned long ss_shown, ss_refill, ss_at, ss_busy;
+
+static void snd_short_check(unsigned long now, unsigned long dt)
+{
+	unsigned long shown = c_shown - ss_shown, holds = n_refill - ss_refill;
+	unsigned long busy = dt ? (c_busy - ss_busy) * 100UL / dt : 0;	/* (the processor's %) */
+	unsigned long due = head.fps100 ? dt * (unsigned long)head.fps100 / 100000UL : 0;
+	int short_ = state == PS_PLAYING && !seeking && !joining && vs_on() && url[0] && fh < 0 && !direct &&
+		     ss_at && (holds > 0 || (due > 10 && shown * 5 < due * 4 && busy < 80));
+	ss_shown = c_shown, ss_refill = n_refill, ss_busy = c_busy;
+	if (!ss_at)
+		ss_at = now;
+	if (!short_ || now - ss_at < 30000)
+		return;
+	if (vs_lower()) {
+		ss_at = now;
+		player_play(url, player_pos_ms());	/* (the Gateway asked again with the sound lower) */
+	}
+}
+
 static void auto_decide(unsigned long now)
 {
 	unsigned long dt = now - a_t;
@@ -1779,13 +1806,16 @@ static void auto_decide(unsigned long now)
 	in.fixed_size = prefs_size();
 	in.fixed_fps = prefs_fps();
 	in.ceiling = a_ceiling;
+	in.kbs = dt ? (long)((c_bytes - a_bytes) * 1000UL / dt / 1024) : 0;	/* (the lead here: what arrives, the stream) */
+	in.link = (long)a_link;
 	for (s = 0; s < AF_SIZES; s++)
 		in.fits[s] = s && a_fits(s);
 	over = af_step(&in, &bs, &bf, &ceil);
 	a_ceiling = ceil;
 	evlog("Auto: the processor %ld%% (the picture's %ld%%), %ld frames shown of %ld due, %ld late, the sound short "
-	      "%ld times, at %d x %d, %s a second: %s %d x %d, %s a second", in.cpu / 100, in.var / 100, in.shown, in.due,
-	      in.late, in.underruns, af_w[in.size], af_h[in.size], af_fps_words[in.fps],
+	      "%ld times, the stream %ld KB/s of the network's %ld, at %d x %d, %s a second: %s %d x %d, %s a second",
+	      in.cpu / 100, in.var / 100, in.shown, in.due, in.late, in.underruns, in.kbs, in.link,
+	      af_w[in.size], af_h[in.size], af_fps_words[in.fps],
 	      bs == in.size && bf == in.fps ? "stays at" : over ? "down to" : "up to", af_w[bs], af_h[bs], af_fps_words[bf]);
 	if (!prefs_size())
 		a_size = bs;
@@ -1829,6 +1859,7 @@ static void auto_second(unsigned long now)
 		a_var = c_var;
 		a_shown = c_shown;
 		a_late = c_late;
+		a_bytes = c_bytes;
 		a_under = vs_on() ? vs_underruns() : 0;
 		a_refill = n_refill;
 	} else if (a_secs == AUTO_WARM + AUTO_SECS) {
@@ -3070,6 +3101,7 @@ void player_step(void)
 		      (c_shown - lg_shown) * 10000UL / dt / 10, (c_shown - lg_shown) * 10000UL / dt % 10,
 		      c_late - lg_late, ready);
 		vs_log10();
+		snd_short_check(now, dt);
 		{
 			unsigned long known = tm[TM_GEM] + tm[TM_READ] + tm[TM_FRAMES] + tm[TM_SOUND] + tm[TM_WINDOWS];
 			evlog("10 s time: GEM's event call %lu ms, reads %lu, frames %lu, sound %lu, windows %lu, "
@@ -3107,6 +3139,14 @@ void player_step(void)
 	if (state == PS_PLAYING && now - last_second >= 1000) {
 		last_second = now;
 		second();
+		{
+			/* (the network's fastest second, for Auto: the Gateway sends its first
+			   seconds and its refills as fast as the link takes them) */
+			unsigned long d = (c_bytes - a_lbytes) / 1024;
+			if (a_lat && now - a_lat <= 1500 && d > a_link)
+				a_link = d;	/* (a second of its own, not one across a wait or a pause) */
+			a_lbytes = c_bytes, a_lat = now;
+		}
 		auto_second(now);
 		fit_say(now);
 		c_busy += tos_ms() - now;
