@@ -60,7 +60,7 @@ def gateway(work, secs, delay=0, src=None, start=0, title="Test card", aeravid_s
         json.dump(known, f)
     yt = os.path.join(gw, "yt-dlp")
     with open(yt, "w") as f:
-        f.write(tv.STANDIN % os.path.join(gw, "known.json"))
+        f.write(tv.STANDIN % (os.path.join(gw, "known.json"), os.path.join(gw, "lookups")))
     os.chmod(yt, os.stat(yt).st_mode | stat.S_IEXEC)
     if aeravid_src:
         tv.AERAVID = os.path.join(work, "aeravid")
