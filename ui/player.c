@@ -612,6 +612,7 @@ static int u_spoilt;			/* this spell not judged: the start, a pause, a turn of 0
 static unsigned long u_tick;		/* the last udp_tick */
 static unsigned long u_fill;		/* how long a gap asked for took to fill lately, ms */
 static unsigned long u_first;		/* when the gap was first asked for */
+static unsigned long u_endchk;		/* when the TCP connection's end was last looked for */
 static unsigned long u_ask_wait;	/* the wait before a gap is asked for again, ms */
 static unsigned long u_since, u_report, u_gap_at, u_gap_off, u_asked_at, u_check;
 static unsigned long u_got, u_asks, u_n, u_all_asks, u_bad, u_c_got, u_c_asks;
@@ -643,7 +644,7 @@ static void udp_fallback(const char *why)
    its bytes. Up to 32, while the call stays within UDP_CHEAP ms: a stack
    that does its work in the call (the rigs' FAKESTNG, through a serial
    line) gave turns of 1.4 s with 32 at a time (the speed rig, 13 Dec 2026) */
-#define UDP_CHEAP 10
+#define UDP_CHEAP 5		/* (READ_CHEAP: pump() reads between a turn's parts too) */
 static long udp_once(void)
 {
 	long k;
@@ -744,9 +745,15 @@ static void udp_tick(unsigned long now)
 			return;
 		}
 	}
-	r = net_read(sock, t, sizeof(t));	/* (nothing comes on it but its end) */
-	if (r < 0)
-		udp_close();	/* (the Gateway ended the session: the ring has what came) */
+	/* (the TCP connection's end looked for with the report, twice a second:
+	   a call to the stack each turn (the stand-in's does its serial work in
+	   it) made the Falcon-4's turns 25 ms longer, 13 Dec 2026) */
+	if (now - u_endchk >= 500) {
+		u_endchk = now;
+		r = net_read(sock, t, sizeof(t));	/* (nothing comes on it but its end) */
+		if (r < 0)
+			udp_close();	/* (the Gateway ended the session: the ring has what came) */
+	}
 }
 
 static void close_sock(void)

@@ -652,6 +652,16 @@ int app_main(void)
 	lib_init();		/* (its window too, open at the end before) */
 	av_init("EVIDEO");	/* (VA_START: the desktop hands EVideo a video, guidelines 4.1) */
 	av_window(wh, 1);
+#ifdef AES_PROFILE
+	{
+		/* (the profiled build: where TOS put the text, for tests/hatari/gemprof.py's
+		   breaks and names: the PRG carries no symbols) */
+		extern void player_step(void);
+		char l[48];
+		snprintf(l, sizeof(l), "EVIDEO text at %lx\n", (unsigned long)player_step);
+		nf_debug(l);
+	}
+#endif
 	nf_debug("EVIDEO ready\n");
 	if (av_command()[0])
 		open_handed(av_command());	/* (started with a video: a file dropped on it) */
