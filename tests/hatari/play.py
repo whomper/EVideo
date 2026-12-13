@@ -183,12 +183,13 @@ try:
     check(wait_for("EVIDEO status: Playing", 120), "frames came and play")
     time.sleep(2)
     away()
-    # the codebook's frames (vq=1, decided 12 Dec 2026) for st4, f6, f8 and tc16 from this Gateway; an older
-    # one's V frames all the same
+    # the codebook's frames (vq=1) for st4, f6, f8 and tc16 from this Gateway, only with Settings' Frames on
+    # Codebook (CODEBOOK=1; Original the default, decided 13 Dec 2026); an older Gateway's V frames all the same
     q = any("the codebook's frames" in l for l in lines())
     old_vg = subprocess.run(["git", "-C", ROOT, "show", "%s:video/videogate.py" % a.old_aeravid], stdout=subprocess.PIPE,
                             check=True).stdout if a.old_aeravid else b""
-    want_q = r.m.screen in ("256", "16", "low", "ttmed", "65536") and (not a.old_aeravid or b"vq=1" in old_vg)
+    want_q = ("CODEBOOK=1" in a.inf and r.m.screen in ("256", "16", "low", "ttmed", "65536") and
+              (not a.old_aeravid or b"vq=1" in old_vg))
     check(q == want_q, "the stream's frames: %s" % ("the codebook's (Q)" if q else "V"))
     playing = r.shot("playing")
     print(playing)

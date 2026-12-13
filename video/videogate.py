@@ -318,6 +318,7 @@ class UdpSink:
         self.datagrams = self.again = self.lost_said = 0
         self.ended = False
         self.fit = None                 # the Atari's K lines go here (1.7: Fit)
+        self.also = None                # the request's stop: another video asked for (1.7)
         threading.Thread(target=self.pace, daemon=True).start()
         threading.Thread(target=self.listen, daemon=True).start()
 
@@ -325,12 +326,14 @@ class UdpSink:
         """one packet; held while the Atari's ring has no room for it (or paused), as a full
         TCP socket holds; over TCP once the Atari fell back"""
         with self.cv:
-            while (not self.stop.is_set() and self.tcp_from is None and
+            while (not self.stop.is_set() and not (self.also and self.also.is_set()) and self.tcp_from is None and
                    (self.end - self.acked + len(b) > max(self.free, UDP_DATA * 4) or self.paused)):
                 if time.time() - self.last_report > UDP_QUIET:
                     self.stop.set()
                     break
                 self.cv.wait(0.1)
+            if self.also and self.also.is_set():
+                raise OSError("another video asked for")
             if self.stop.is_set() and self.tcp_from is None:
                 raise OSError("the Atari stopped reporting")
             self.starts.append(self.end)
@@ -838,7 +841,7 @@ class Relay:
     def pump(self, e, r, c, pos, last):
         """the site's bytes to ffmpeg, read ahead by a thread of its own; a broken read goes on from the
         byte it reached"""
-        buf, cv, state = bytearray(), threading.Condition(), {"done": False, "gone": False}
+        buf, cv, state = bytearray(), threading.Condition(), {"done": False, "gone": False, "r": r}
 
         def reader(r, pos):
             while not state["gone"]:
@@ -870,8 +873,16 @@ class Relay:
                     pass
                 e[4].append("read again from %d KB" % (pos // 1024))
                 r = self.open(e, pos, last)
+                state["r"] = r
                 if r is None:
                     break
+            # (the site's connection closed as soon as ffmpeg has gone: one left open after a seek held a
+            # server that answers one at a time, and the next sessions waited, 1.7's ST rows)
+            if r is not None:
+                try:
+                    r.close()
+                except OSError:
+                    pass
             with cv:
                 state["done"] = True
                 cv.notify_all()
@@ -892,6 +903,11 @@ class Relay:
             state["gone"] = True
             with cv:
                 cv.notify_all()
+            try:
+                if state["r"] is not None:
+                    state["r"].close()      # (a read waiting on the site ends at once)
+            except (OSError, AttributeError):
+                pass
 
 
 class Refused(Exception):
@@ -1550,6 +1566,18 @@ class Handler(BaseHTTPRequestHandler):
             os.close(fd)
             args += ["--pal", palfile]
         enc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        if stop is not None:
+            # (another video asked for: ffmpeg stopped at once, so that a read waiting on it (its first
+            # frame from a slow site, 12 s on the rigs' stand-in) ends and the session gives its place up)
+            def watch():
+                while dec.poll() is None:
+                    if stop.wait(0.5):
+                        try:
+                            dec.kill()
+                        except OSError:
+                            pass
+                        return
+            threading.Thread(target=watch, daemon=True).start()
         low(enc)
         err = []
         threading.Thread(target=lambda: err.extend(dec.stderr.read().decode("utf-8", "replace").splitlines()[-3:]),
@@ -1571,7 +1599,16 @@ class Handler(BaseHTTPRequestHandler):
             if sink:
                 sink.write(b)
             else:
-                self.wfile.write(b)
+                # (a full send waits in steps, the request's stop looked at between them: 1.7's 32 KB send
+                # buffer kept a session whose Atari had gone to another video waiting on its connection,
+                # holding a place, and the next requests were refused, too many at once (ST:mono's jumps))
+                mv = memoryview(b)
+                while mv:
+                    if stop is not None and stop.is_set():
+                        raise OSError("another video asked for")
+                    if not select.select([], [self.connection], [], 0.5)[1]:
+                        continue
+                    mv = mv[self.connection.send(mv):]
             sent[0] += len(b)
             t = time.time() - t
             if t >= HELD:
@@ -1594,6 +1631,7 @@ class Handler(BaseHTTPRequestHandler):
             sink = UdpSink(udp_socket(Config.port), (self.client_address[0], udp), token,
                            kbs * 1024 if kbs else UDP_START, self.connection, self.wfile, threading.Event())
             sink.fit = told_by
+            sink.also = stop
         else:
             threading.Thread(target=told_by.read, args=(self.connection, fit_stop), daemon=True).start()
         send(packet("H", struct.pack(">HHHHHHLLH", 1, FORMATS[fmt], pw, ph, int(round(fps * 100)),
@@ -1669,7 +1707,13 @@ class Handler(BaseHTTPRequestHandler):
                     start = now
                 el = now - start - held[0]
                 if pts - el > ahead:    # ahead: wait for its time
-                    time.sleep(pts - el - ahead)
+                    # (in steps, the request's stop looked at: a slow Atari's held clock made this wait
+                    # seconds long, and a session the Atari had left kept its place, 1.7's ST:mono rows)
+                    end_at = time.time() + pts - el - ahead
+                    while time.time() < end_at and not (stop is not None and stop.is_set()):
+                        time.sleep(min(0.2, max(0.0, end_at - time.time())))
+                    if stop is not None and stop.is_set():
+                        return "another video asked for, %d frames of %d" % (shown, i)
                     el = time.time() - start - held[0]
                 send_sound(pts + 1 / fps)       # (the sound first: never left out, DESIGN.md 3.4)
                 if el - pts > LATE + LEAD and shown:      # behind real time: left out
@@ -1757,8 +1801,23 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
             if sink:
                 sink.finish()
+            # (1.7: the Atari's K and R lines come on this connection; closed with some of them unread,
+            # the kernel resets it, and the stream's last bytes still in the send buffer never reach the
+            # Atari: its video stood a moment before its end, ST:mono's rows. Our side shut, what comes
+            # read and dropped until the Atari closes, or 10 s)
+            fit_stop.set()
+            if sink:
+                sink.stop.set()
+            try:
+                self.connection.shutdown(socket.SHUT_WR)
+                end_at = time.time() + 10
+                while time.time() < end_at:
+                    if select.select([self.connection], [], [], 0.5)[0] and not self.connection.recv(4096):
+                        break
+            except OSError:
+                pass
         except (OSError, socket.timeout):
-            why = "the Atari closed it"
+            why = "another video asked for" if stop is not None and stop.is_set() else "the Atari closed it"
         except Refused as e:
             why = e.words
             try:
