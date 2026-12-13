@@ -86,14 +86,18 @@ The Pi sends at a rate, not a window:
 - **A start:** 64 KB/s, or what the last video measured on this connection (the request says, `kbs` as today).
 - **Bursts:** at most 3 datagrams back to back, then a pause, so the card's ring (4 frames on the NetUSBee) is never
   overrun between two of STinG's polls. 3 datagrams every 15 ms is 290 KB/s, the ceiling.
-- **The Atari's report**, over the TCP connection every second, and at once on a gap: the stream's offset up to
-  which everything is here, the bytes received in the last second, the datagrams lost, the ring's free
-  bytes and the picture's time.
-- **Adapting:** with no loss the rate rises by a tenth each report, up to what the video needs; with loss over 2%
-  it falls by a quarter; the bytes sent never run further ahead of the Atari's offset than its ring's free
-  space, or than `ahead` seconds of the picture (as today).
+- **The Atari's report** (`R off got lost free`), over the TCP connection twice a second: the stream's offset up
+  to which everything is here, the datagrams received since the last, the datagrams lost (a gap's length in
+  datagrams, counted once when first asked for) and the ring's free bytes. A gap is asked for (`N off len`)
+  30 ms after it shows, and again after twice the time the last gap took to fill (200 ms at least), doubling
+  up to 2 s.
+- **Adapting:** judged over 40 datagrams or more: none lost, the rate rises by a fifth; more than a tenth lost,
+  it halves, at most once a round trip (the losses reported until the Atari has what was sent at the cut are
+  the old rate's); between, it holds. 4 KB/s at least, 290 at most. The bytes sent never run further ahead of
+  the Atari's offset than its ring's free space. The unacknowledged tail goes again when the Atari's offset
+  has stood 1.2 s with nothing after it to show a gap.
 - **A slow Atari** shows as loss and a ring that doesn't empty: the rate falls to what it takes. When even the
-  lowest rate (16 KB/s) can't carry the frames, the Pi leaves frames out (DESIGN.md 3.4), as it does today.
+  lowest rate (4 KB/s) can't carry the frames, the Pi leaves frames out (DESIGN.md 3.4), as it does today.
 
 ## 5. Control
 
@@ -118,8 +122,11 @@ session, with nothing lost and nothing played twice:
 
 - **No UDP at all:** STinG's `UDP_open` fails (GlueSTiK, an old STiK) or the Gateway is older: TCP from the start,
   as today.
-- **Nothing comes:** no datagram within 2 s of the answer. EVideo sends `tcp`, and the Pi goes on over TCP.
-- **Loss over a limit:** over 10% for 5 s once the rate has come down to its lowest. EVideo sends `tcp`.
+- **Nothing comes:** no datagram within 2 s of the answer. EVideo sends `T off`, and the Pi goes on over TCP from
+  there.
+- **Loss over a limit:** more than a tenth of the datagrams asked for again in three 5 s spells running. A spell
+  with the start, a pause or a turn of 0.5 s or more in it (a dialog, a menu held) isn't judged: what came while
+  nothing read is lost at the stack, not on the network. EVideo sends `T off`.
 - **The Pi's side:** EVideo's reports stop for 5 s. The Pi ends the session, as a closed TCP connection does today.
 
 EVideo logs each step: UDP or TCP at the start, and why it fell back. The user sees it in the

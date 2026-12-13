@@ -255,7 +255,7 @@ service: `aera-gateway install video --allow ATARI_IP`. To check it: `aera-gatew
 Then in EVideo, **Options > Settings..., Gateway**: its Address (the Gateway's address on your
 network, such as 192.168.1.20) and Port 8780.
 
-**UDP:** with an AERA Gateway whose video service is 1.5 or later, the video comes as UDP datagrams, and the TCP connection only
+**UDP:** with AERA Gateway 1.93 or later, the video comes as UDP datagrams, and the TCP connection only
 carries EVideo's short reports. On a network that loses a frame now and then, a lost datagram is asked for
 again while the video plays on from what is ready, where TCP stops for a quarter of a second each time,
 and it takes about half the processor TCP does. Where no datagram comes (a firewall, an older stack) or the
