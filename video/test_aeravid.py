@@ -146,6 +146,64 @@ def screen_q(pk, fmt, w, h):
     return bytes(scr), flags
 
 
+def screen_q_twice(pk, fmt, w, h):
+    """as 0.12's player drew a Q stream: each frame applied to the picture in memory (and
+    the book), then again to the screen, its numbers read from the book as the frame had
+    left it (the screen)"""
+    upr, gb = w // 16, GB[fmt]
+    scr = bytearray(upr * h * gb)
+    book = {}
+    for t, fl, body in pk:
+        if t != "Q":
+            continue
+        if fl & 2:
+            book = {}
+        for second in (False, True):
+            runs = struct.unpack(">H", body[4:6])[0]
+            i, pos = 6, 0
+            for _ in range(runs):
+                skip, cnt = struct.unpack(">HH", body[i:i + 4])
+                i += 4
+                pos += skip
+                for k in range(cnt):
+                    e = struct.unpack(">H", body[i:i + 2])[0]
+                    i += 2
+                    if e & 0x8000:
+                        g = body[i:i + gb]
+                        i += gb
+                        book[e & 0x7fff] = g
+                    else:
+                        g = book[e]
+                    if second:
+                        scr[(pos + k) * gb:(pos + k + 1) * gb] = g
+                pos += cnt
+    return bytes(scr)
+
+
+def named_then_taken(pk, gb):
+    """the groups a Q frame names by a place the same frame then puts a new group in"""
+    n = 0
+    for t, _, body in pk:
+        if t != "Q":
+            continue
+        runs = struct.unpack(">H", body[4:6])[0]
+        i, seq = 6, []
+        for _ in range(runs):
+            cnt = struct.unpack(">H", body[i + 2:i + 4])[0]
+            i += 4
+            for _ in range(cnt):
+                e = struct.unpack(">H", body[i:i + 2])[0]
+                i += 2 + (gb if e & 0x8000 else 0)
+                seq.append(e)
+        put_later = set()
+        for e in reversed(seq):
+            if e & 0x8000:
+                put_later.add(e & 0x7fff)
+            elif e in put_later:
+                n += 1
+    return n
+
+
 def colours_of(scr, fmt, w, h, pal):
     """the screen as colours (h, w, 3)"""
     if fmt == "tc16":
@@ -251,6 +309,30 @@ def main():
         bq = sum(len(p[2]) + 8 for p in run(fmt, clip, 8, pal, vq=True))
         bv = sum(len(p[2]) + 8 for p in run(fmt, clip, 8, pal))
         check(bq < bv, "%s --vq: fewer bytes than V's (%d < %d)" % (fmt, bq, bv))
+    # a busy picture that fills the book of 4096 within a block (decided 13 Dec 2026: dashes over
+    # the still parts, 0.12): two patterns of noise over a gradient, the first again with its bands
+    # of 4 rows the other way up, so that a frame names groups the book put last and, further down,
+    # puts new ones in their places. The player draws the screen from the picture in memory
+    # (player.c copy_runs), not by reading the book a second time
+    w, h = 320, 192
+    rng = np.random.default_rng(13)
+    grad = np.zeros((h, w, 3), np.uint8)
+    grad[:] = np.linspace(40, 220, w, dtype=np.uint8)[None, :, None]
+    pats = []
+    for k in range(2):
+        f = grad.copy()
+        f[h // 3:, :] = rng.integers(0, 256, (h - h // 3, w, 3), dtype=np.uint8)
+        pats.append(f)
+    flipped = pats[0].reshape(h // 4, 4, w, 3)[::-1].reshape(h, w, 3)
+    clip = np.stack([pats[0], pats[1], flipped, pats[1]] * 3)
+    pal = videnc.make_palette(clip, 256, 6)
+    pk = run("f8", clip, 8, pal, vq=True)
+    named = named_then_taken(pk, GB["f8"])
+    q3 = [p for p in pk if p[0] == "Q"][:3]     # (up to the frame with its bands the other way up)
+    one, _ = screen_q(q3, "f8", w, h)
+    two = screen_q_twice(q3, "f8", w, h)
+    check(named > 0, "f8 --vq, the book full: frames name places they then take again (%d groups)" % named)
+    check(one != two, "f8 --vq, the book full: read twice, the screen comes out otherwise (0.12's dashes)")
     # the refresh (head bit 1): that frame whole, every group, its flag 1 set; with --vq the book cleared too
     clip = videnc.frames(src, 0, 2, 12.5, 160, 96)
     for vqm in (False, True):
