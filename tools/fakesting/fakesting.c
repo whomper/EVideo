@@ -393,16 +393,43 @@ static void hold(void)
    (15-20 ms): filing a byte costs about 0.2 ms on an 8 MHz ST, so 2 KB
    held a Mega ST for 450 ms (ECal's bgsync_test.py); a Falcon files
    far more in the same time */
+static volatile int pumping;		/* (a call's pump runs: the timer's takes nothing meanwhile) */
+
+static int rx_some(int most, u32 start);
+
 static void pump(void)
 {
 	u32 start = tos_hz200();
-	int n = 0;
+	pumping = 1;
 	if (blk) {
 		blk_flush();
 		blk_fill();
 	} else if (!tx_on)
 		flush(16);
-	while (n < (blk ? RXSIZE : 2048) && in_ready()) {
+	rx_some(blk ? RXSIZE : 2048, start);
+	pumping = 0;
+}
+
+/* (the system timer's, 50 times a second over the serial line, as real
+   STinG's interrupt files what comes while the program is busy elsewhere:
+   a datagram that came while the program drew was lost at the bridge, its
+   window full, EVideo's UDP, 12 Dec 2026) at most a few hundred bytes */
+void rx_tick(void);
+void rx_tick(void)
+{
+	if (blk || !io || pumping || hold_ms || tx_most < 1024)
+		return;		/* (not on a 68000: its timer, filing what came, held an ST from its own turns) */
+
+	rx_some(tx_most, 0);
+
+}
+
+/* what has come, up to most bytes; with start, at most four ticks of the
+   200 Hz clock from it (0: the timer's, no clock) */
+static int rx_some(int most, u32 start)
+{
+	int n = 0;
+	while (n < most && in_ready()) {
 		/* a data frame's bytes in a run, straight into its ring: byte by
 		   byte through rx_byte they cost a Falcon-4 some 450 cycles each,
 		   a 128 kbit/s station over http 67 % of the music's rate (the
@@ -451,14 +478,15 @@ static void pump(void)
 			rx_left -= run;
 			rx_pos += run;
 			n += run;
-			if (tos_hz200() - start >= 4)
+			if (start && tos_hz200() - start >= 4)
 				break;
 			continue;
 		}
 		rx_byte(in_byte());
-		if ((++n & 63) == 0 && tos_hz200() - start >= 4)
+		if ((++n & 63) == 0 && start && tos_hz200() - start >= 4)
 			break;
 	}
+	return n;
 }
 
 long c_unsupported(const short *a) { (void)a; return -32; }
