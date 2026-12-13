@@ -636,14 +636,20 @@ static void udp_fallback(const char *why)
 }
 
 /* the datagrams come, put in order; what follows in order into the ring:
-   its bytes */
+   its bytes. Up to 32, while the call stays within UDP_CHEAP ms: a stack
+   that does its work in the call (the rigs' FAKESTNG, through a serial
+   line) gave turns of 1.4 s with 32 at a time (the speed rig, 13 Dec 2026) */
+#define UDP_CHEAP 10
 static long udp_once(void)
 {
 	long k;
 	int i;
+	unsigned long t0 = tos_ms();
 	for (i = 0; i < 32; i++) {
 		unsigned long tok, off;
 		unsigned n;
+		if (i && tos_ms() - t0 >= UDP_CHEAP)
+			break;
 		k = net_udp_recv(udp, u_dg, sizeof(u_dg));
 		if (k <= 0)
 			break;
