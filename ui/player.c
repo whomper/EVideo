@@ -108,6 +108,8 @@ static long n_shown, n_late;		/* (the rigs: frames shown, and shown later than a
    isn't counted: while the stream comes the turns follow each other with
    no wait, and the processor would read as always full) */
 static unsigned long c_shown, c_late, c_bytes, c_busy;
+unsigned long tm[TM_N], tm_mx[TM_N + 1], tm_turn_max, tm_evnt_mx;
+short tm_evnt_which, tm_evnt_msg;
 /* a pause after which the Gateway's connection is taken as gone: its
    PAUSE_MAX is 600 s, a little before it */
 #define PAUSE_DROPPED 570000UL
@@ -126,7 +128,8 @@ static int a_secs;			/* seconds of this stream played, measuring */
 static int a_settled;			/* this video's best reached: no more steps */
 static long a_ceiling;			/* a step's cost too much in this video (autofit.h) */
 static int a_go;			/* the change to make, the next turn */
-static unsigned long a_t, a_busy, a_var, a_shown, a_late;
+static unsigned long a_t, a_busy, a_var, a_shown, a_late, a_bytes;
+static unsigned long a_link, a_lbytes, a_lat;	/* the fastest KB a second the network brought this video (0.14) */
 static long a_under;			/* the sound's underruns at the start */
 static unsigned long a_refill;		/* the holds for the network at the start */
 static unsigned long a_wait0;		/* Auto waiting for the Gateway's lead to be here: since */
@@ -644,10 +647,11 @@ static void udp_fallback(const char *why)
    its bytes. Up to 32, while the call stays within UDP_CHEAP ms: a stack
    that does its work in the call (the rigs' FAKESTNG, through a serial
    line) gave turns of 1.4 s with 32 at a time (the speed rig, 13 Dec 2026) */
-#define UDP_CHEAP 5		/* (READ_CHEAP: pump() reads between a turn's parts too) */
+#define UDP_CHEAP 20		/* (0.13's 5, the stand-in's: an Atari with STinG read 20 KB/s, every
+				   datagram come and waiting, decided 13 Dec 2026) */
 static long udp_once(void)
 {
-	long k;
+	long k, took = 0;
 	int i;
 	unsigned long t0 = tos_ms();
 	for (i = 0; i < 32; i++) {
@@ -655,20 +659,58 @@ static long udp_once(void)
 		unsigned n;
 		if (i && tos_ms() - t0 >= UDP_CHEAP)
 			break;
-		k = net_udp_recv(udp, u_dg, sizeof(u_dg));
-		if (k <= 0)
+		unsigned char *d = u_dg, keep[12];
+		/* (in order, nothing held past a gap, room for a whole one: STinG's
+		   copy straight into the ring, its 12-byte head over the ring's last
+		   12 bytes, kept and put back: no copy of EVideo's at all) */
+		int in = !ur.np && wr + took >= 12 && cap - wr - took >= (long)sizeof(u_dg) - 12;
+		if (in) {
+			d = ring + wr + took - 12;
+			memcpy(keep, d, 12);
+		}
+		k = net_udp_recv(udp, d, sizeof(u_dg));
+		if (k <= 0) {
+			if (in)
+				memcpy(d, keep, 12);
 			break;
-		tok = (unsigned long)u_dg[0] << 24 | (unsigned long)u_dg[1] << 16 | (unsigned long)u_dg[2] << 8 | u_dg[3];
-		off = (unsigned long)u_dg[4] << 24 | (unsigned long)u_dg[5] << 16 | (unsigned long)u_dg[6] << 8 | u_dg[7];
-		n = (unsigned)u_dg[10] << 8 | u_dg[11];
+		}
+		tok = (unsigned long)d[0] << 24 | (unsigned long)d[1] << 16 | (unsigned long)d[2] << 8 | d[3];
+		off = (unsigned long)d[4] << 24 | (unsigned long)d[5] << 16 | (unsigned long)d[6] << 8 | d[7];
+		n = (unsigned)d[10] << 8 | d[11];
 		if (k < 12 || tok != udp_token || (long)n != k - 12) {
+			if (in)
+				memcpy(d, keep, 12);
 			u_bad++;
 			continue;
 		}
 		u_got++, u_n++, u_c_got++;
 		u_any = 1;
-		ur_put(&ur, off, u_dg + 12, (long)n);
+		if (in && off == ur.next) {
+			memcpy(d, keep, 12);	/* (its bytes are in place after them) */
+			took += (long)n;
+			ur.next += n;
+			continue;
+		}
+		if (in) {
+			/* (out of order: to the window, from a copy, and the ring's bytes put back) */
+			memcpy(u_dg, d, (size_t)k);
+			memcpy(d, keep, 12);
+			d = u_dg;
+		} else if (off == ur.next && !ur.np && (long)n <= cap - wr - took) {
+			memcpy(ring + wr + took, d + 12, n);
+			took += (long)n;
+			ur.next += n;
+			continue;
+		}
+		if (took) {
+			/* (the rest through the window, after what went straight in) */
+			wr += took, c_bytes += (unsigned long)took;
+			took = 0;
+		}
+		ur_put(&ur, off, d + 12, (long)n);
 	}
+	if (took)
+		return took;
 	return ur_take(&ur, ring + wr, cap - wr);
 }
 
@@ -720,8 +762,13 @@ static void udp_tick(unsigned long now)
 		}
 	} else
 		u_gap_at = 0;
-	if (now - u_report >= 500) {	/* (twice a second: the Gateway's rate follows sooner) */
-		snprintf(l, sizeof(l), "R %lu %lu %lu %ld\n", ur.next, u_got, u_asks, UDP_WINDOW - 2048);
+	/* (ten times a second while it comes, twice when not: the Gateway sends
+	   no further than the free bytes past what is acknowledged, and twice a
+	   second with 62 KB free held it near 124 KB/s, whatever the link took,
+	   13 Dec 2026) */
+	if (now - u_report >= (u_got ? 100 : 500)) {
+		long fr = cap - wr < UDP_WINDOW - ur_held(&ur) ? cap - wr : UDP_WINDOW - ur_held(&ur);
+		snprintf(l, sizeof(l), "R %lu %lu %lu %ld\n", ur.next, u_got, u_asks, fr > 2048 ? fr - 2048 : 0);
 		udp_say(l);
 		u_report = now;
 		u_got = u_asks = 0;
@@ -853,12 +900,12 @@ static int start(int join)
 	n += snprintf(req + n, sizeof(req) - (size_t)n, "%s&tenc=utf8", vs_request());	/* (the title: UTF-8, Hebrew kept) */
 	/* the codebook's frames where the format has them and its book fits
 	   (32-128 KB): an older Gateway sends V all the same */
-	if (vq_format() && book_gbs != gbs) {
+	if (prefs_codebook() && vq_format() && book_gbs != gbs) {
 		free(book);
 		book = malloc((size_t)AVS_BOOK * (size_t)gbs);
 		book_gbs = book ? gbs : 0;
 	}
-	if (vq_format() && book)
+	if (prefs_codebook() && vq_format() && book)
 		n += snprintf(req + n, sizeof(req) - (size_t)n, "&vq=1");
 	if (prefs_colours() == COL_GREY)
 		n += snprintf(req + n, sizeof(req) - (size_t)n, "&col=grey");
@@ -987,6 +1034,7 @@ void player_play(const char *u, unsigned long from)
 		total_ms = 0;		/* (another video: its length not known yet; Auto measures it) */
 		a_settled = 0;
 		a_ceiling = 0;
+		a_link = 0;
 	}
 	file_name[0] = 0;
 	snprintf(url, sizeof(url), "%s", u);
@@ -1038,8 +1086,8 @@ static void stop_quiet(void)
 
 static long settings_sig(void)
 {
-	return (((((long)prefs_size() * 8 + prefs_fps()) * 8 + prefs_colours()) * 2 + prefs_own_colours()) * 2 +
-		prefs_sound()) * 16 + vs_quality(prefs_quality());
+	return ((((((long)prefs_size() * 8 + prefs_fps()) * 8 + prefs_colours()) * 2 + prefs_own_colours()) * 2 +
+		 prefs_sound()) * 16 + vs_quality(prefs_quality())) * 4 + prefs_codebook() * 2 + prefs_udp();
 }
 
 static int settings_changed(void)
@@ -1125,8 +1173,20 @@ static int seek_kept(unsigned long ms)
 	long pos;
 	unsigned long at;
 	const unsigned char *pic;
-	if (!have_head || !off || vc_find(ms, &pos, &at, &pic))
+	if (!have_head || !off)
 		return 0;
+	if (vc_find(ms, &pos, &at, &pic)) {
+		unsigned long f = vc_first_ms(), l = vc_last_ms();
+		char t[100];
+		if (f == VC_NONE || l == VC_NONE)
+			snprintf(t, sizeof(t), "a jump to %lu.%lu s: nothing in memory: from the Gateway", ms / 1000,
+				 ms % 1000 / 100);
+		else
+			snprintf(t, sizeof(t), "a jump to %lu.%lu s: not in memory (it holds %lu.%lu s to %lu.%lu s)",
+				 ms / 1000, ms % 1000 / 100, f / 1000, f % 1000 / 100, l / 1000, l % 1000 / 100);
+		say(t);
+		return 0;
+	}
 	if (pic) {
 		memcpy(off, pic, (size_t)off_need);
 		deep_dirty = 1;
@@ -1716,6 +1776,31 @@ static int a_on(void)
 	return (!prefs_size() || !prefs_fps()) && url[0] && fh < 0 && !direct;
 }
 
+/* Auto sound (0.14, decided 13 Dec 2026: the picture comes before the
+   sound): in a 10 s spell, a hold for the network, or a fifth of the
+   frames not come with the processor not the cause (the Gateway leaving
+   them out for the link): the sound one quality lower, from where the video
+   is (as a setting changed); at most once a half minute */
+static unsigned long ss_shown, ss_refill, ss_at, ss_busy;
+
+static void snd_short_check(unsigned long now, unsigned long dt)
+{
+	unsigned long shown = c_shown - ss_shown, holds = n_refill - ss_refill;
+	unsigned long busy = dt ? (c_busy - ss_busy) * 100UL / dt : 0;	/* (the processor's %) */
+	unsigned long due = head.fps100 ? dt * (unsigned long)head.fps100 / 100000UL : 0;
+	int short_ = state == PS_PLAYING && !seeking && !joining && vs_on() && url[0] && fh < 0 && !direct &&
+		     ss_at && (holds > 0 || (due > 10 && shown * 5 < due * 4 && busy < 80));
+	ss_shown = c_shown, ss_refill = n_refill, ss_busy = c_busy;
+	if (!ss_at)
+		ss_at = now;
+	if (!short_ || now - ss_at < 30000)
+		return;
+	if (vs_lower()) {
+		ss_at = now;
+		player_play(url, player_pos_ms());	/* (the Gateway asked again with the sound lower) */
+	}
+}
+
 static void auto_decide(unsigned long now)
 {
 	unsigned long dt = now - a_t;
@@ -1733,13 +1818,16 @@ static void auto_decide(unsigned long now)
 	in.fixed_size = prefs_size();
 	in.fixed_fps = prefs_fps();
 	in.ceiling = a_ceiling;
+	in.kbs = dt ? (long)((c_bytes - a_bytes) * 1000UL / dt / 1024) : 0;	/* (the lead here: what arrives, the stream) */
+	in.link = (long)a_link;
 	for (s = 0; s < AF_SIZES; s++)
 		in.fits[s] = s && a_fits(s);
 	over = af_step(&in, &bs, &bf, &ceil);
 	a_ceiling = ceil;
 	evlog("Auto: the processor %ld%% (the picture's %ld%%), %ld frames shown of %ld due, %ld late, the sound short "
-	      "%ld times, at %d x %d, %s a second: %s %d x %d, %s a second", in.cpu / 100, in.var / 100, in.shown, in.due,
-	      in.late, in.underruns, af_w[in.size], af_h[in.size], af_fps_words[in.fps],
+	      "%ld times, the stream %ld KB/s of the network's %ld, at %d x %d, %s a second: %s %d x %d, %s a second",
+	      in.cpu / 100, in.var / 100, in.shown, in.due, in.late, in.underruns, in.kbs, in.link,
+	      af_w[in.size], af_h[in.size], af_fps_words[in.fps],
 	      bs == in.size && bf == in.fps ? "stays at" : over ? "down to" : "up to", af_w[bs], af_h[bs], af_fps_words[bf]);
 	if (!prefs_size())
 		a_size = bs;
@@ -1783,6 +1871,7 @@ static void auto_second(unsigned long now)
 		a_var = c_var;
 		a_shown = c_shown;
 		a_late = c_late;
+		a_bytes = c_bytes;
 		a_under = vs_on() ? vs_underruns() : 0;
 		a_refill = n_refill;
 	} else if (a_secs == AUTO_WARM + AUTO_SECS) {
@@ -1856,6 +1945,25 @@ static void snd_watch(void)
 		snd_dead = 1;
 		seen = 0;
 	}
+}
+
+/* the video ready, said to the Gateway each second (videogate 1.7's Fit):
+   "K ready_ms kbs" on the TCP connection; the Gateway raises its threshold,
+   then leaves frames out evenly, where it runs low (decided 13 Dec 2026:
+   the stream fitted to the link, not 2 s holds) */
+static int fit_on;
+static unsigned long fit_bytes;
+
+static void fit_say(unsigned long now)
+{
+	char l[40];
+	unsigned long last = vc_last_ms(), c = clock_ms(now);
+	long ready = last == VC_NONE || last < c ? 0 : (long)(last - c);
+	if (!fit_on || sock < 0)
+		return;
+	snprintf(l, sizeof(l), "K %ld %lu\n", ready, (c_bytes - fit_bytes) / 1024);
+	fit_bytes = c_bytes;
+	net_write(sock, l, (long)strlen(l));
 }
 
 static void second(void)
@@ -2218,6 +2326,7 @@ static int packets(int did)
 				unsigned long t = tos_ms();
 				show(&p);
 				frame_ms = tos_ms() - t;	/* (the next frame's time guessed by this one's) */
+				TM_ADD(TM_FRAMES, frame_ms);
 				c_busy += frame_ms;
 				c_var += frame_ms;
 			}
@@ -2314,6 +2423,30 @@ static int header(void)
 		/* the service's answer: "videogate: why", once the connection ends */
 		return -1;
 	}
+	/* (videogate 1.7's X-Video-Fit: the video ready said each second, the
+	   Gateway's steps down and up by it) */
+	{
+		long j;
+		fit_on = 0;
+		for (j = 0; j + 13 < i; j++)
+			if (ring[j] == '\n' && !memcmp(ring + j + 1, "X-Video-Fit: ", 13)) {
+				fit_on = 1;
+				break;
+			}
+		fit_bytes = c_bytes;
+		/* (1.7's X-Video-Tracks: the sound tracks there are, the one sent first;
+		   in the log, a choice of them later) */
+		for (j = 0; j + 16 < i; j++)
+			if (ring[j] == '\n' && !memcmp(ring + j + 1, "X-Video-Tracks: ", 16)) {
+				char t[120];
+				long k;
+				for (k = 0; k < (long)sizeof(t) - 1 && j + 17 + k < i && ring[j + 17 + k] != '\r'; k++)
+					t[k] = (char)ring[j + 17 + k];
+				t[k] = 0;
+				evlog("the sound tracks: %s (the first sent)", t);
+				break;
+			}
+	}
 	/* (videogate 1.5's token: the stream comes by UDP; the bytes after the
 	   head, if any, are none: it all goes as datagrams) */
 	udp_on = udp_was = 0;
@@ -2392,6 +2525,7 @@ static long net_once(void)
 		lg_gap = g;
 	n = udp_on ? udp_once() : net_read(sock, ring + wr, cap - wr);
 	rd_last = tos_ms();
+	TM_ADD(TM_READ, rd_last - t);
 	return n;
 }
 
@@ -2956,7 +3090,10 @@ void player_step(void)
 	turn_t0 = now;
 	if (sock >= 0 && udp_on)
 		udp_tick(now);		/* (paused too: the reports keep the session) */
-	if (last_turn && now - last_turn > 300 && state == PS_PLAYING)
+	/* (not while held for the network: refill_end moves the clock by the
+	   whole hold, and a long turn within it counted twice put the clock
+	   behind its start: "held at 4294967.1 s" and a hold again at once) */
+	if (last_turn && now - last_turn > 300 && state == PS_PLAYING && refill != 1)
 		base += now - last_turn - 20;	/* (a menu or a dialog held the turns: the video waited) */
 	last_turn = now;
 	/* each 10 s in the log: what came, the reads' longest gap, the frames
@@ -2976,6 +3113,21 @@ void player_step(void)
 		      (c_shown - lg_shown) * 10000UL / dt / 10, (c_shown - lg_shown) * 10000UL / dt % 10,
 		      c_late - lg_late, ready);
 		vs_log10();
+		snd_short_check(now, dt);
+		{
+			unsigned long known = tm[TM_GEM] + tm[TM_READ] + tm[TM_FRAMES] + tm[TM_SOUND] + tm[TM_WINDOWS];
+			evlog("10 s time: GEM's event call %lu ms, reads %lu, frames %lu, sound %lu, windows %lu, "
+			      "the rest %lu; the longest turn %lu ms", tm[TM_GEM], tm[TM_READ], tm[TM_FRAMES], tm[TM_SOUND],
+			      tm[TM_WINDOWS], dt > known ? dt - known : 0, tm_turn_max);
+			evlog("10 s longest once: GEM's event call %lu ms, a read %lu, a frame %lu, the sound %lu, "
+			      "windows %lu, the player's step %lu; the event call alone %lu (events %x, message %d)",
+			      tm_mx[TM_GEM], tm_mx[TM_READ], tm_mx[TM_FRAMES], tm_mx[TM_SOUND], tm_mx[TM_WINDOWS], tm_mx[TM_N],
+			      tm_evnt_mx, tm_evnt_which, tm_evnt_msg);
+			tm_evnt_mx = 0;
+			memset(tm, 0, sizeof(tm));
+			memset(tm_mx, 0, sizeof(tm_mx));
+			tm_turn_max = 0;
+		}
 		if (udp_on)
 			evlog("UDP: %lu datagrams, %lu gaps asked again, %lu not ours; %ld bytes held past a gap", u_n,
 			      u_all_asks, u_bad, ur_held(&ur)), u_n = u_all_asks = u_bad = 0;
@@ -2999,7 +3151,16 @@ void player_step(void)
 	if (state == PS_PLAYING && now - last_second >= 1000) {
 		last_second = now;
 		second();
+		{
+			/* (the network's fastest second, for Auto: the Gateway sends its first
+			   seconds and its refills as fast as the link takes them) */
+			unsigned long d = (c_bytes - a_lbytes) / 1024;
+			if (a_lat && now - a_lat <= 1500 && d > a_link)
+				a_link = d;	/* (a second of its own, not one across a wait or a pause) */
+			a_lbytes = c_bytes, a_lat = now;
+		}
 		auto_second(now);
+		fit_say(now);
 		c_busy += tos_ms() - now;
 		return;
 	}
@@ -3027,6 +3188,7 @@ void player_step(void)
 		unsigned long t = tos_ms();
 		feed_sound();
 		c_busy += tos_ms() - t;
+		TM_ADD(TM_SOUND, tos_ms() - t);
 		pump();
 	}
 	/* the network fallen behind: held until it has caught up */

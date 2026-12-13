@@ -59,8 +59,8 @@ an ST. STinG looks at the network card that often, and a video needs every byte 
   in the library's rows.
 - **The picture's size and smoothness:** Settings choose them, or leave them to EVideo ("Auto"). Auto
   measures the video as it plays and climbs a step at a time, a larger picture or more frames a second,
-  while the processor has room (it is used to the full), every frame comes on time and the sound stays
-  whole; it steps back at once when it is too much. Each step joins without a pause: the video plays on
+  while the processor has room (it is used to the full), the network brings what the next step needs,
+  every frame comes on time and the sound stays whole; it steps back at once when it is too much. Each step joins without a pause: the video plays on
   from what has come while the next comes. The window's info line shows the size and rate playing.
   The first video starts small (160 x 96 in colour, 320 x 200 in monochrome, 12.5 frames a
   second) and Auto measures once the first seconds have come; the next video starts at the step
@@ -93,8 +93,10 @@ opens a second, small one (see [[The Performance window]]).
   has the request and the Gateway's answer and version, Auto's steps, the library's requests, and a
   line every 10 seconds: "10 s: 58 KB/s, reads 160 ms apart at most; 12.0 frames a second, 4 late;
   1440 ms ready" (the rate the video came at, the longest wait between two reads of the network, the
-  frames shown and how many came late, and how much of the video was ready ahead). Send it with a
-  report of a fault.
+  frames shown and how many came late, and how much of the video was ready ahead), and after it where
+  those 10 seconds went: "10 s time: GEM's event call 2830 ms, reads 1710, frames 1020, sound 1390,
+  windows 120, the rest 2945; the longest turn 45 ms", and the longest single time of each. Send it with
+  a report of a fault.
 - **Help:** EVideo help (Help), this guide; Keys...
 
 ## The library
@@ -107,7 +109,9 @@ or an episode; Find narrows the rows to the names with what you type.
 A video plays through the Gateway from where you stopped it, in your Atari's own form, whatever its kind
 and quality on the server. When you stop it, play another or quit, EVideo tells Jellyfin where you
 stopped; one watched to its end is marked watched there. Your phone or television then goes on from the
-same place, and so does EVideo from theirs.
+same place, and so does EVideo from theirs. While a video plays, the library's window stays as it
+is, open or not: its rows and pictures are fetched again once the video is paused, stopped or ended,
+so that the network and the processor are the video's.
 
 The library needs Jellyfin on the same machine as the AERA Gateway (the Gateway reaches it there), and your
 account in **Options > Settings..., Library**: the platform (Jellyfin), the server's address as your
@@ -208,6 +212,9 @@ default button.
   of the network on a screen of 16 or 256 colours.
 - **Frames a second:** Auto, 6.25, 10, 12.5 or 25. With one of the two on Auto and the other chosen,
   Auto chooses only the one.
+- **Frames:** **Original** (the default) or **Codebook**. Codebook sends a picture's repeated
+  parts once and needs fewer bytes of the network, but its picture is coarser; Original's looks more
+  natural.
 - **The video's own colours:** with 16 or 4 colours, the picture takes the screen's colours while
   its window is on top, and the desktop's come back as soon as another window is on top. Untick it
   to keep the desktop's colours: the picture is then dotted in them.
@@ -224,6 +231,11 @@ default button.
   on an STE or TT, 12 KB a second at 12.5 kHz), and 16-bit stereo up to 49 kHz on a Falcon. 12-bit
   and Compact are made into 16-bit on the Atari. What the Atari doesn't play is greyed. More quality
   takes more of the network: on a slow one, the picture keeps fewer frames.
+- **Lower it when the network is short** (on): when the network can't bring the video and the sound
+  together (the video stops for the network, or the Gateway leaves out a fifth of the frames), the
+  sound goes one quality lower and the video goes on from where it was, as when a setting is changed:
+  the picture comes before the sound. It goes no lower than the least this Atari plays, at most once
+  a half minute, and back to the Quality chosen when you choose another.
 
 The sound is the video's clock: when the network falls behind, the sound pauses a moment and the
 picture waits with it. Another program playing sound keeps it: the video then plays without, and
@@ -242,6 +254,8 @@ platform first."; a refusal says "Not signed in:" and Jellyfin's reason.
   `evideo.prg`. YouTube and the other sites still go through the Gateway.
 - **Through the Gateway: Address and Port:** the Gateway's address on your network, and its video
   service's port, 8780.
+- **Network:** **UDP** (the default) or **TCP**: the way the video comes from the Gateway (see
+  [[The Gateway]]).
 
 ## The Gateway
 
@@ -260,7 +274,14 @@ carries EVideo's short reports. On a network that loses a frame now and then, a 
 again while the video plays on from what is ready, where TCP stops for a quarter of a second each time,
 and it takes about half the processor TCP does. Where no datagram comes (a firewall, an older stack) or the
 network loses too much, EVideo goes on over TCP by itself, from the same place; the Performance window's
-line says which way, and the log why. `UDP=0` in `evideo.inf` keeps to TCP. Nothing to set otherwise.
+line says which way, and the log why. **Network: TCP** in Settings, Gateway, keeps to TCP.
+
+With AERA Gateway 1.94 or later, the Gateway reads a video site ahead of the video (a pause of the site
+of a minute or so goes unseen), looks a video up again by itself when the site refuses its address
+part way, and remembers a video's lookup for 20 minutes, so that a jump or a change of size starts at
+once. Where a video has more than one sound track, it sends the video's own (the original language,
+or Jellyfin's default), and the log names the others. When the site stops a video for good, EVideo
+says "The video stopped at the site:" and why.
 
 ## Troubleshooting
 
@@ -314,7 +335,9 @@ note above each. Settings writes it; it can also be edited by hand while EVideo 
 | OWNCOLOURS | 1: with 16 or 4 colours, the video's own while its window is on top |
 | SOUND, SOUNDQUALITY, VOLUME | sound on (1) or off (0); its quality, 0 to 10 as the Quality list; the volume, 0 silent to 24 full |
 | ROUTE | play through: 0 the Gateway, 1 Direct |
-| UDP | 1 (the default): the video by UDP where it works, else TCP; 0 TCP always |
+| UDP | Network: 1 (the default) the video by UDP where it works, else TCP; 0 TCP always |
+| CODEBOOK | Frames: 0 Original (the default), 1 Codebook |
+| SOUNDAUTO | 1 (the default): Lower it when the network is short |
 | LOG | 1: Write a log |
 | SYSFSEL | 1: Use the system file selector |
 | AUTO | what Auto measured fits, as size,fps (EVideo writes it) |

@@ -70,4 +70,15 @@ void main_redraw(const GRECT *area);
 void main_resize(void);
 void main_title(const char *t);
 
+/* where the time went (the 10 s log line, decided 13 Dec 2026: an owner's
+   log to say it): TM_GEM the event call (its wait too), TM_READ the network's
+   reads, TM_FRAMES the frames taken and shown, TM_SOUND the sound fed,
+   TM_WINDOWS the Performance and library windows' turns; tm_turn_max the
+   longest pass of the main loop */
+enum { TM_GEM, TM_READ, TM_FRAMES, TM_SOUND, TM_WINDOWS, TM_N };
+extern unsigned long tm[TM_N], tm_mx[TM_N + 1], tm_turn_max, tm_evnt_mx;
+extern short tm_evnt_which, tm_evnt_msg;
+/* a part's time in the 10 s line: the sum and the longest once (TM_N: player_step whole) */
+#define TM_ADD(k, d) do { unsigned long d_ = (d); tm[k] += d_; if (d_ > tm_mx[k]) tm_mx[k] = d_; } while (0)
+
 #endif

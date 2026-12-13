@@ -31,6 +31,9 @@ typedef struct {
 	int fixed_size, fixed_fps;	/* Settings' own (0: Auto) */
 	int fits[AF_SIZES];		/* fits[s]: size s fits on the screen */
 	long ceiling;			/* a cost too much in this video (0: none yet) */
+	long kbs, link;			/* the stream's KB a second at this step, and the fastest the network
+					   brought (0: not known); a step up only within four fifths of it (0.14:
+					   a FireBee's Auto went to 25 a second on a link that brought a third) */
 } AF_IN;
 
 /* the next size and rate into *size and *fps (the same: stay); 1 when it

@@ -88,6 +88,15 @@ int main(void)
 	in = base(4, 3, 9000, 6000);
 	in.late = 20;
 	check(is(&in, 4, 2), "480x300 at 12.5, frames late: down to 10 a second, the smaller cut");
+	/* the network counted (0.14): a stream of 63 KB/s at 480x300, 12.5, a link that brought 101 at
+	   its fastest: 25 a second (126) more than four fifths of it: stays; the processor alone would
+	   climb (a FireBee's case) */
+	in = base(4, 3, 1500, 1100);
+	check(is(&in, 4, 4), "480x300 at 12.5, the processor 15 %, the network not known: up to 25");
+	in.kbs = 63, in.link = 101;
+	check(is(&in, 4, 3), "... with the stream 63 KB/s and the link's fastest 101: stays at 12.5");
+	in.link = 200;
+	check(is(&in, 4, 4), "... the link's fastest 200: up to 25 (126 within 160)");
 	/* the owner's Falcon with its DFB1X: 320x200 at 25 played at 60 % (7 Dec 2026); a climb from
 	   160x96 at 12.5, its processor as measured scaled, ends there in four steps or fewer */
 	s = 1, f = 3;

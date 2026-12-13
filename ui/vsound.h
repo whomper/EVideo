@@ -26,6 +26,8 @@ int vs_offered(int q);		/* 1: this machine plays q */
    12-bit mono, 12.5 kHz where 16-bit plays (a Falcon, the FireBee, decided
    9 Dec 2026), else 8-bit mono, else the first offered */
 int vs_quality(int q);
+/* Auto sound: the next cheaper quality this machine plays, taken until Settings' changes; 0 none */
+int vs_lower(void);
 /* an older Gateway refused 12-bit or Compact (400 on snd=p12m, m8m): asked
    for 16-bit stereo at the same rate from now on; 1 when that changes the
    request */

@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 AERA | Erez Yaary
+# JUNK.PRG for tests/hatari/libfail.py --junk (free memory filled before EVideo starts)
+CROSS   ?= m68k-linux-gnu-
+CC      := $(CROSS)gcc
+GCCINC  := $(shell $(CC) -print-file-name=include 2>/dev/null)
+A       := ../../../common/atari
+CFLAGS  := -m68000 -Os -fomit-frame-pointer -ffreestanding -fno-builtin -fno-pic -fno-pie \
+           -fno-tree-loop-distribute-patterns -fno-store-merging -fdisable-tree-bswap -fno-asynchronous-unwind-tables \
+           -ffunction-sections -fdata-sections -Wall -nostdinc -isystem $(GCCINC) -I$(A)/include -I$(A)
+LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,$(A)/link.ld -Wl,--gc-sections \
+           -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments
+B       := ../../../build/junk
+$(B)/JUNK.PRG: $(B)/junk.elf
+	python3 ../../../common/tools/elf2tos.py $< $@
+$(B)/junk.elf: $(B)/crt0.o $(B)/nf.o $(B)/tos.o $(B)/libc.o $(B)/junk.o
+	$(CC) $(LDFLAGS) -o $@ $^ -lgcc
+$(B)/junk.o: junk.c | $(B)
+	$(CC) $(CFLAGS) -c -o $@ $<
+$(B)/%.o: $(A)/%.c | $(B)
+	$(CC) $(CFLAGS) -c -o $@ $<
+$(B)/crt0.o: $(A)/crt0.S | $(B)
+	$(CC) -m68000 -DSTACK_SIZE=4096 -c -o $@ $<
+$(B)/nf.o: $(A)/nf.S | $(B)
+	$(CC) -m68000 -c -o $@ $<
+$(B):
+	mkdir -p $@

@@ -42,6 +42,9 @@ ap.add_argument("--sting", required=True)
 ap.add_argument("--hatari", required=True)
 ap.add_argument("--secs", type=int, default=8)
 ap.add_argument("--inf", default="")
+ap.add_argument("--clip", default=None, help="a film instead of the test card (build/clips/zoom.mp4: the camera moving "
+                "the whole time, a stream that needs more than the link may take)")
+ap.add_argument("--start", type=float, default=0)
 ap.add_argument("--drop", type=int, default=0)
 ap.add_argument("--rcv-wnd", default="4380", help="STinG's receive window (the advised 4380)")
 ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":97"))
@@ -63,7 +66,8 @@ stats = wire.start(lambda m: None)
 time.sleep(0.5)
 
 # the test card and the stand-in yt-dlp as play.py's, videogate on the TAP's address
-g, page, srv = card.gateway(work, a.secs)
+g, page, srv = (card.gateway(work, a.secs, src=a.clip, start=a.start, title="Busy film") if a.clip
+                else card.gateway(work, a.secs))
 g.stop()
 gw = os.path.join(work, "gate")
 port = card.tv.free_port()
@@ -93,7 +97,7 @@ with open(os.path.join(flop, "STING", "ROUTE.TAB"), "w") as f:
     f.write("0.0.0.0\t\t0.0.0.0\t\tEtherNet\t0.0.0.0\r\n")
 shutil.copy(a.prg, os.path.join(flop, "EVIDEO.PRG"))
 with open(os.path.join(flop, "EVIDEO.INF"), "w") as f:
-    f.write("NATFEATS=1\r\n\r\n" + ("" if "LOG=0" in a.inf else "LOG=1\r\n\r\n") + "GATE=%s\r\n\r\nGATEPORT=%d\r\n\r\nADDRESS=%s\r\n\r\nSIZE=%d\r\n\r\nFPS=3\r\n" %
+    f.write("NATFEATS=1\r\n\r\nNFLOG=1\r\n\r\n" + ("" if "LOG=0" in a.inf else "LOG=1\r\n\r\n") + "GATE=%s\r\n\r\nGATEPORT=%d\r\n\r\nADDRESS=%s\r\n\r\nSIZE=%d\r\n\r\nFPS=3\r\n" %
             (wire.PI, port, page, 3 if r.m.screen == "mono" else 2) +
             "".join("\r\n%s\r\n" % kv for kv in a.inf.split(";") if kv))
 mode = speed.machines.FALCON_MODE.get(r.m.screen, 0x1B)
@@ -173,6 +177,10 @@ finally:
     srv.shutdown()
 subprocess.run(["mcopy", "-n", "-i", img, "::EVIDEO.LOG", os.path.join(work, "evideo.log")], env=menv, capture_output=True)
 text = open(os.path.join(work, "evideo.log"), errors="replace").read() if os.path.exists(os.path.join(work, "evideo.log")) else ""
+if not text:
+    # (LOG=0: the lines came on the console, "EVLOG ..."; as the log's, after its 13-character time)
+    text = "\n".join("00:00:00.00 EVideo -- " + l[6:] for l in open(r.log, errors="replace").read().splitlines()
+                      if l.startswith("EVLOG "))
 glog = open(os.path.join(gw, "gate.log")).read().strip().splitlines()
 way = "UDP" if "UDP: the stream by UDP" in text else "TCP"
 if way == "UDP" and "on over TCP from byte" in text:
@@ -180,7 +188,7 @@ if way == "UDP" and "on over TCP from byte" in text:
 print("EtherNEC rig, %s, STinG 1.26 + AERANEC, receive window %s%s: the stream by %s" %
       (a.machine, a.rcv_wnd, ", every %dth frame lost" % a.drop if a.drop else "", way))
 for l in text.splitlines():
-    if "10 s:" in l or "frames shown" in l or "UDP:" in l:
+    if "10 s" in l or "frames shown" in l or "UDP:" in l:
         print("  " + l[13:])
 for l in glog[-3:]:
     print("  gateway: " + l)
