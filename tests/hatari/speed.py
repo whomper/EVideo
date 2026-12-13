@@ -33,6 +33,7 @@ ap.add_argument("--rate", type=int, default=120000, help="the serial bridge's by
 ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":93"))
 ap.add_argument("--nvdi", action="store_true")
 ap.add_argument("--log", action="store_true", help="Write a log on (LOG=1): evideo.log written as it goes")
+ap.add_argument("--inf", default="", help="more INF lines, as KEY=VALUE;KEY=VALUE (UDP=0: the TCP way)")
 ap.add_argument("--secs", type=int, default=120, help="the test card's length: longer where the rows outlast it "
                 "(Falcon-4, a menu tried again: the video ended before the last row, 8 Dec 2026)")
 a = ap.parse_args()
@@ -51,7 +52,8 @@ shutil.copy(a.prg, os.path.join(work, "evideo.prg"))
 r.put(os.path.join(work, "evideo.prg"))
 # (Auto's first size and rate held: its change mid-video would fall in the rows)
 r.write("evideo.inf", "NATFEATS=1\n\n" + ("LOG=1\n\n" if a.log else "") + "GATE=127.0.0.1\n\nGATEPORT=%d\n\nADDRESS=%s\n" % (gate.port, page) +
-        "\nSIZE=%d\n\nFPS=3\n" % (3 if r.m.screen == "mono" else 1))
+        "\nSIZE=%d\n\nFPS=3\n" % (3 if r.m.screen == "mono" else 1) +
+        "".join("\n%s\n" % kv for kv in a.inf.split(";") if kv))
 
 
 def lines():

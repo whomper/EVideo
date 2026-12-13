@@ -5,7 +5,7 @@
 profiled build in Hatari's CPU profiler, play.py's test card through the
 real videogate and FAKESTNG, as speed.py plays it.
 
-    python3 tests/hatari/gemprof.py WORK MACHINE [--prg PRG] [--elf ELF] [--turns N]
+    python3 tests/hatari/gemprof.py WORK MACHINE [--prg PRG] [--elf ELF] [--turns N] [--inf KEY=V;...]
 
 PRG and ELF the profiled build's (make PROFILE=20 build/atari-prof/evideo.prg):
 a pair of builds compared so shows which of the app's work a longer stretch is
@@ -33,6 +33,7 @@ ap.add_argument("--prg", default=os.path.join(ROOT, "build", "atari-prof", "evid
 ap.add_argument("--elf", default=os.path.join(ROOT, "build", "atari-prof", "evideo.elf"))
 ap.add_argument("--rate", type=int, default=120000, help="the serial bridge's bytes a second")
 ap.add_argument("--turns", type=int, default=4, help="playing turns profiled, one at a time")
+ap.add_argument("--inf", default="", help="more INF lines, as KEY=VALUE;KEY=VALUE (UDP=0: the TCP way)")
 ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":93"))
 a = ap.parse_args()
 
@@ -47,7 +48,8 @@ prg = os.path.join(work, "evideo.prg")
 gemprof.with_symbols(a.elf, a.prg, prg)
 r.put(prg)
 r.write("evideo.inf", "NATFEATS=1\n\nGATE=127.0.0.1\n\nGATEPORT=%d\n\nADDRESS=%s\n" % (gate.port, page) +
-        "\nSIZE=%d\n\nFPS=3\n" % (3 if r.m.screen == "mono" else 1))
+        "\nSIZE=%d\n\nFPS=3\n" % (3 if r.m.screen == "mono" else 1) +
+        "".join("\n%s\n" % kv for kv in a.inf.split(";") if kv))
 
 
 def lines():
