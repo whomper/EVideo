@@ -204,7 +204,9 @@ class Bridge:
                     with self.lock:
                         self.socks[cn] = s
                     with self.cv:
-                        self.credit[cn] = self.window
+                        # (a UDP connection's window three quarters of its 16 KB ring: datagrams come
+                        # whether read or not, as a real card's do)
+                        self.credit[cn] = max(self.window, 12288)
                     self.send(b"S" + bytes([cn, 1]))
                     self.send(b"P" + bytes([cn]) + struct.pack(">H", s.getsockname()[1]))
                     threading.Thread(target=self.udp_reader, args=(cn, s), daemon=True).start()
