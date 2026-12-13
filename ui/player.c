@@ -612,6 +612,7 @@ static int u_spoilt;			/* this spell not judged: the start, a pause, a turn of 0
 static unsigned long u_tick;		/* the last udp_tick */
 static unsigned long u_fill;		/* how long a gap asked for took to fill lately, ms */
 static unsigned long u_first;		/* when the gap was first asked for */
+static unsigned long u_endchk;		/* when the TCP connection's end was last looked for */
 static unsigned long u_ask_wait;	/* the wait before a gap is asked for again, ms */
 static unsigned long u_since, u_report, u_gap_at, u_gap_off, u_asked_at, u_check;
 static unsigned long u_got, u_asks, u_n, u_all_asks, u_bad, u_c_got, u_c_asks;
@@ -643,24 +644,20 @@ static void udp_fallback(const char *why)
    its bytes. Up to 32, while the call stays within UDP_CHEAP ms: a stack
    that does its work in the call (the rigs' FAKESTNG, through a serial
    line) gave turns of 1.4 s with 32 at a time (the speed rig, 13 Dec 2026) */
-#define UDP_CHEAP 10
-static int u_more;			/* the last read stopped with datagrams perhaps still waiting */
+#define UDP_CHEAP 5		/* (READ_CHEAP: pump() reads between a turn's parts too) */
 static long udp_once(void)
 {
 	long k;
 	int i;
 	unsigned long t0 = tos_ms();
-	u_more = 1;
 	for (i = 0; i < 32; i++) {
 		unsigned long tok, off;
 		unsigned n;
 		if (i && tos_ms() - t0 >= UDP_CHEAP)
 			break;
 		k = net_udp_recv(udp, u_dg, sizeof(u_dg));
-		if (k <= 0) {
-			u_more = 0;
+		if (k <= 0)
 			break;
-		}
 		tok = (unsigned long)u_dg[0] << 24 | (unsigned long)u_dg[1] << 16 | (unsigned long)u_dg[2] << 8 | u_dg[3];
 		off = (unsigned long)u_dg[4] << 24 | (unsigned long)u_dg[5] << 16 | (unsigned long)u_dg[6] << 8 | u_dg[7];
 		n = (unsigned)u_dg[10] << 8 | u_dg[11];
@@ -748,9 +745,15 @@ static void udp_tick(unsigned long now)
 			return;
 		}
 	}
-	r = net_read(sock, t, sizeof(t));	/* (nothing comes on it but its end) */
-	if (r < 0)
-		udp_close();	/* (the Gateway ended the session: the ring has what came) */
+	/* (the TCP connection's end looked for with the report, twice a second:
+	   a call to the stack each turn (the stand-in's does its serial work in
+	   it) made the Falcon-4's turns 25 ms longer, 13 Dec 2026) */
+	if (now - u_endchk >= 500) {
+		u_endchk = now;
+		r = net_read(sock, t, sizeof(t));	/* (nothing comes on it but its end) */
+		if (r < 0)
+			udp_close();	/* (the Gateway ended the session: the ring has what came) */
+	}
 }
 
 static void close_sock(void)
@@ -2414,8 +2417,6 @@ static int reading(unsigned long now, int busy)
 		read_ms = t > read_ms ? t : read_ms - (read_ms + 7) / 8;
 		if (n > 0)
 			wr += n, c_bytes += (unsigned long)n, c_busy += t;	/* (a call's cost: not the picture's) */
-		else if (!n && udp_on && u_more)
-			continue;	/* (datagrams still coming behind a gap: read on while the turn has room) */
 		else {
 			if (n < 0) {
 				close_sock();
