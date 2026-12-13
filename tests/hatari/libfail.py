@@ -90,7 +90,9 @@ for way in a.ways.split(","):
     if a.junk:
         import subprocess
         subprocess.run(["make", "-s", "-C", os.path.join(HERE, "junk")], check=True)
-        shutil.copy(os.path.join(ROOT, "build", "junk", "JUNK.PRG"), os.path.join(r.hd, "AUTO", "JUNK.PRG"))
+        # (started from the desktop, it fills free memory and then starts
+        # C:\\EVIDEO.PRG: from AUTO it took the Falcon's screen mode away)
+        r.put(os.path.join(ROOT, "build", "junk", "JUNK.PRG"))
     prg = os.path.join(work, way + ".prg.d", "evideo.prg")
     os.makedirs(os.path.dirname(prg))
     shutil.copy(os.environ.get("LIBFAIL_PRG", os.path.join(ROOT, "binary", "evideo.prg")), prg)
@@ -101,7 +103,7 @@ for way in a.ways.split(","):
             "ADDRESS=http://127.0.0.1:%d/watch?v=card\n" % (gport, jport, gport))
     ready = False
     try:
-        r.start("C:\\evideo.prg", ready="EVIDEO ready", boot=180)
+        r.start("C:\\JUNK.PRG" if a.junk else "C:\\evideo.prg", ready="EVIDEO ready", boot=180)
         ready = True
         time.sleep(4)
         r.key("space")                  # (and the video asked of a Gateway failing the same way)
