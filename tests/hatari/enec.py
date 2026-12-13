@@ -42,6 +42,9 @@ ap.add_argument("--sting", required=True)
 ap.add_argument("--hatari", required=True)
 ap.add_argument("--secs", type=int, default=8)
 ap.add_argument("--inf", default="")
+ap.add_argument("--clip", default=None, help="a film instead of the test card (build/clips/zoom.mp4: the camera moving "
+                "the whole time, a stream that needs more than the link may take)")
+ap.add_argument("--start", type=float, default=0)
 ap.add_argument("--drop", type=int, default=0)
 ap.add_argument("--rcv-wnd", default="4380", help="STinG's receive window (the advised 4380)")
 ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":97"))
@@ -63,7 +66,8 @@ stats = wire.start(lambda m: None)
 time.sleep(0.5)
 
 # the test card and the stand-in yt-dlp as play.py's, videogate on the TAP's address
-g, page, srv = card.gateway(work, a.secs)
+g, page, srv = (card.gateway(work, a.secs, src=a.clip, start=a.start, title="Busy film") if a.clip
+                else card.gateway(work, a.secs))
 g.stop()
 gw = os.path.join(work, "gate")
 port = card.tv.free_port()
