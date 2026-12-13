@@ -19,6 +19,7 @@ Exit 1 when it didn't play to the end.
 """
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -44,6 +45,10 @@ ap.add_argument("--inf", default="")
 ap.add_argument("--drop", type=int, default=0)
 ap.add_argument("--rcv-wnd", default="4380", help="STinG's receive window (the advised 4380)")
 ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":97"))
+ap.add_argument("--prg", default=os.path.join(ROOT, "binary", "evideo.prg"),
+                help="the program (the profiled build for --aesgap)")
+ap.add_argument("--aesgap", action="store_true", help="the profiled build's longest stretches on the real stack: "
+                "playing, Pause, Play again and Settings over the video (the speed rig's rows, FAKESTNG's left out)")
 a = ap.parse_args()
 if a.drop:
     os.environ["NETDROP"] = str(a.drop)
@@ -86,7 +91,7 @@ with open(os.path.join(flop, "STING", "DEFAULT.CFG"), "w") as f:
     f.write(cfg.replace("\n", "\r\n"))
 with open(os.path.join(flop, "STING", "ROUTE.TAB"), "w") as f:
     f.write("0.0.0.0\t\t0.0.0.0\t\tEtherNet\t0.0.0.0\r\n")
-shutil.copy(os.path.join(ROOT, "binary", "evideo.prg"), os.path.join(flop, "EVIDEO.PRG"))
+shutil.copy(a.prg, os.path.join(flop, "EVIDEO.PRG"))
 with open(os.path.join(flop, "EVIDEO.INF"), "w") as f:
     f.write("NATFEATS=1\r\n\r\nLOG=1\r\n\r\nGATE=%s\r\n\r\nGATEPORT=%d\r\n\r\nADDRESS=%s\r\n\r\nSIZE=%d\r\n\r\nFPS=3\r\n" %
             (wire.PI, port, page, 3 if r.m.screen == "mono" else 2) +
@@ -124,6 +129,29 @@ try:
         print("the start failed: " + r.shot("start-failed"))
         raise
     r.key("space")
+    gaps = []
+    if a.aesgap:
+        def stretch(what, do, secs):
+            """the longest AESGAP from just before do() for secs"""
+            mark = len(r.console())
+            do()
+            time.sleep(secs)
+            g = [int(x) for x in re.findall(r"AESGAP (\d+) ms", r.console()[mark:])]
+            gaps.append((what, max(g) if g else 0))
+
+        def until(text, secs):
+            t = time.time() + secs
+            while time.time() < t and not any(text in l for l in r.console().splitlines()):
+                time.sleep(0.5)
+        until("EVIDEO status: Playing", 120)
+        time.sleep(5)
+        stretch("Playing (its turns)", lambda: None, 6)
+        stretch("Pause (Space)", lambda: r.key("space"), 2)
+        stretch("Play again (Space), and its turns", lambda: r.key("space"), 4)
+        stretch("Settings over the playing video", lambda: r.key("ctrl+comma"), 3)
+        with open(fifo, "w") as f:
+            f.write("hatari-event keypress 0x61\n")     # (Undo: Settings closed)
+        time.sleep(2)
     t_end = time.time() + a.secs * 8 + 90
     while time.time() < t_end:
         time.sleep(2)
@@ -156,5 +184,7 @@ for l in text.splitlines():
         print("  " + l[13:])
 for l in glog[-3:]:
     print("  gateway: " + l)
+for what, ms in gaps:
+    print("  AESGAP %-40s %s" % (what, "%d ms" % ms if ms else "<20 ms"))
 print("enec: %s" % ("played to the end" if ok else "DID NOT PLAY TO THE END"))
 sys.exit(0 if ok else 1)
