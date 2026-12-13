@@ -644,23 +644,19 @@ static void udp_fallback(const char *why)
    that does its work in the call (the rigs' FAKESTNG, through a serial
    line) gave turns of 1.4 s with 32 at a time (the speed rig, 13 Dec 2026) */
 #define UDP_CHEAP 10
-static int u_more;			/* the last read stopped with datagrams perhaps still waiting */
 static long udp_once(void)
 {
 	long k;
 	int i;
 	unsigned long t0 = tos_ms();
-	u_more = 1;
 	for (i = 0; i < 32; i++) {
 		unsigned long tok, off;
 		unsigned n;
 		if (i && tos_ms() - t0 >= UDP_CHEAP)
 			break;
 		k = net_udp_recv(udp, u_dg, sizeof(u_dg));
-		if (k <= 0) {
-			u_more = 0;
+		if (k <= 0)
 			break;
-		}
 		tok = (unsigned long)u_dg[0] << 24 | (unsigned long)u_dg[1] << 16 | (unsigned long)u_dg[2] << 8 | u_dg[3];
 		off = (unsigned long)u_dg[4] << 24 | (unsigned long)u_dg[5] << 16 | (unsigned long)u_dg[6] << 8 | u_dg[7];
 		n = (unsigned)u_dg[10] << 8 | u_dg[11];
@@ -2414,8 +2410,6 @@ static int reading(unsigned long now, int busy)
 		read_ms = t > read_ms ? t : read_ms - (read_ms + 7) / 8;
 		if (n > 0)
 			wr += n, c_bytes += (unsigned long)n, c_busy += t;	/* (a call's cost: not the picture's) */
-		else if (!n && udp_on && u_more)
-			continue;	/* (datagrams still coming behind a gap: read on while the turn has room) */
 		else {
 			if (n < 0) {
 				close_sock();
