@@ -1057,6 +1057,11 @@ _probed, _probed_lock = {}, threading.Lock()
 
 def probe_kept(url, height=0, stop=None, sound=False, fresh=False):
     """probe's answer, kept PROBE_KEEP for the same url, height and sound (fresh: asked again)"""
+    # (one lookup for all the Atari's sizes: the picture's stream chosen at least 240 lines, or 400 for the
+    # larger sizes, and with its sound: a change of size, or the sound turned on, had waited 15-17 s for a
+    # lookup of its own, 14 Dec 2026)
+    height = 240 if 0 < height <= 240 else 400 if height > 240 else 0
+    sound = True
     k = (url, height, sound)
     now = time.time()
     with _probed_lock:

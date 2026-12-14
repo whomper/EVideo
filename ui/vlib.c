@@ -123,7 +123,10 @@ int lib_button(const AEVENT *ev, void (*idle)(void), void (*msg)(short *m)) { re
 void lib_step(void)
 {
 	int st = player_state();
-	if (st == PS_PLAYING || st == PS_WAITING)
+	/* (only with no video under way: stopped or ended. Paused too it waited:
+	   each pause fetched and made a row's picture again, and the next start
+	   waited on it, 5.7 s on a Falcon at 256 colours, 14 Dec 2026) */
+	if (st != PS_IDLE && st != PS_ENDED)
 		return;
 	mlg_step();
 }
