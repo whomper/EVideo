@@ -66,6 +66,29 @@ static long silent0;			/* snd_silent at the DMA's start */
 static int said_busy;
 static int vol = SND_VOL_MAX;
 static long gain = 32768;		/* the samples' share of the volume (Q15) */
+
+/* the volume put on the samples as they are unpacked, through tables made
+   at each new gain (0.15, 14 Dec 2026): 12-bit and Compact had a multiply
+   a sample after it (common's snd_scale), both sides of a mono frame, and
+   the sound took a third of a Falcon's time at 12-bit mono, volume 8 */
+static short g12[4096], gul[256];
+static long g_made = -1;
+
+static void gain_tabs(void)
+{
+	long i;
+	if (g_made == gain)
+		return;
+	for (i = 0; i < 4096; i++) {
+		long x = (long)(short)(i << 4) * gain >> 15;
+		g12[i] = (short)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);	/* (as snd_scale: over 32768 clipped) */
+	}
+	for (i = 0; i < 256; i++) {
+		long x = (long)g711_ulaw[i] * gain >> 15;
+		gul[i] = (short)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
+	}
+	g_made = gain;
+}
 static int form;
 
 /* ---- the log's lines on the sound (Write a log; decided 12 Dec 2026: what
@@ -435,26 +458,29 @@ long vs_write(const unsigned char *d, long n)
 		k -= k % uf;		/* (whole units: 12-bit mono's pairs) */
 		if (k <= 0)
 			break;
+		if (mu || p12)
+			gain_tabs();
 		if (mu == 1) {
-			/* (Compact mono: a byte's sample to both sides, a lookup each) */
+			/* (Compact mono: a byte's sample to both sides, a lookup each,
+			   the volume in the table) */
 			short *o = (short *)p;
 			long i;
 			for (i = 0; i < k; i++)
-				o[2 * i] = o[2 * i + 1] = g711_ulaw[d[i]];
+				o[2 * i] = o[2 * i + 1] = gul[d[i]];
 		} else if (mu == 2) {
 			short *o = (short *)p;
 			long i;
 			for (i = 0; i < 2 * k; i++)
-				o[i] = g711_ulaw[d[i]];
+				o[i] = gul[d[i]];
 		} else if (p12) {
 			/* (12-bit: three bytes, two samples, the first's 12 bits then the
-			   second's; each to a 16-bit word, shifts and masks alone) */
+			   second's; each a lookup in the table that has the volume on it) */
 			short *o = (short *)p;
 			const unsigned char *b = d;
 			long i;
 			for (i = 0; i < (p12 == 1 ? k : k * 2); i += 2, b += 3) {
-				short a = (short)(b[0] << 8 | (b[1] & 0xf0));
-				short c = (short)((b[1] & 0x0f) << 12 | b[2] << 4);
+				short a = g12[b[0] << 4 | b[1] >> 4];
+				short c = g12[(b[1] & 0x0f) << 8 | b[2]];
 				if (p12 == 1) {
 					o[2 * i] = o[2 * i + 1] = a;	/* (mono: each to both sides) */
 					o[2 * i + 2] = o[2 * i + 3] = c;
@@ -496,7 +522,8 @@ long vs_write(const unsigned char *d, long n)
 				o[2 * j] = l1, o[2 * j + 1] = r1;	/* (the last exact) */
 			}
 		}
-		snd_scale(p, k * up * bpf, form, gain);
+		if (!mu && !p12)
+			snd_scale(p, k * up * bpf, form, gain);	/* (12-bit and Compact have it already) */
 		snd_wrote(k * up);
 		d += k / uf * ub;
 		n -= k / uf * ub;

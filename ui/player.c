@@ -145,6 +145,7 @@ static long snd_pos, snd_off;
 static unsigned long rx_snd_ms;	/* the last sound packet come, its time (VC_NONE: none) */
 static int snd_tail;			/* all of the sound written: the 200 Hz clock to the end */
 static int snd_tried;			/* the sound's ring opened (or not) for this start or jump */
+static unsigned long snd_fed;		/* when the sound was last fed (each 40 ms at most) */
 static int snd_dead;			/* the DMA's place stood with sound written: not opened again */
 static int rep_done;			/* a library video's place told to its server (vlib.c) */
 
@@ -3189,8 +3190,12 @@ void player_step(void)
 		pump();		/* (STinG's window taken between the frame and the rest) */
 	}
 	vs_poll();
-	if (vs_on() && state == PS_PLAYING && refill != 2) {
+	if (vs_on() && state == PS_PLAYING && refill != 2 &&
+	    (now - snd_fed >= 40 || vs_ahead_ms() < 200)) {
+		/* (fed each 40 ms, not each turn: half a second is written ahead,
+		   and each feed costs its look at the ring and the packets) */
 		unsigned long t = tos_ms();
+		snd_fed = t;
 		feed_sound();
 		c_busy += tos_ms() - t;
 		TM_ADD(TM_SOUND, tos_ms() - t);
