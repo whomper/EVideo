@@ -316,6 +316,13 @@ FireBee's, V4SA's) are unmeasured; their rate decides what the Gateway route giv
   - **The FireBee:** its XBIOS raw ring takes only 49,170 Hz, so about 192 KB/s of sound there.
     Decided with the hub, 6 Dec 2026: lived with for 0.4 (the FireBee's network has the room);
     resampling on the Atari only if a FireBee tester reports a problem.
+- **Backlog: the sound on the Falcon's DSP** (decided 14 Dec 2026: taken up after the next release).
+  The DMA plays the packed 12-bit or Compact bytes into the DSP's receive through the matrix (common's
+  feed route, as EPlay's), and a DSP program unpacks them, applies the volume and sends them to the
+  DAC; the 68030 only copies the packed bytes into the ring. Since the gain tables (0.14+) the sound is
+  about 9% of a stock Falcon's time in Hatari (240x144 at 12.5, 12-bit mono); this aims at a third of
+  that, an estimate to be measured. A new DSP program in `common/`, so the hub first; the DSP is one
+  program's at a time (Dsp_Lock, EPlay's synth), and the ST, STE and TT keep the 68030's way.
 
 ## 8. Tests
 
