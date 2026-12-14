@@ -2097,7 +2097,12 @@ static void take(void)
 	}
 	if (rd == wr)
 		rd = wr = 0;
-	else if (rd > cap / 2) {
+	else if (rd > cap / 2 || (rd > 0 && cap - wr < 65536)) {
+		/* (also with the ring nearly full: a packet over half of it, a whole
+		   frame of 640 x 360 in true colour, 460 KB of the 512, that began
+		   before its middle never had room to come whole, and the video held
+		   for ever, "the memory full with 0 ms of it here", a FireBee's 0.14
+		   by UDP, 14 Dec 2026) */
 		memmove(ring, ring + rd, (size_t)(wr - rd));
 		wr -= rd;
 		rd = 0;
@@ -3256,8 +3261,18 @@ unsigned long player_wait(void)
 {
 	/* (while the stream comes: no wait, the AES's event call alone between
 	   turns, as a turn is short and the network needs the time) */
-	if ((sock >= 0 || fh >= 0 || (direct && dv_is_open())) && state != PS_PAUSED)
+	if ((sock >= 0 || fh >= 0 || (direct && dv_is_open())) && state != PS_PAUSED) {
+		/* (the Gateway's lead here, 4 s of it or more, while playing: the AES's
+		   wait a short while between turns, not none: a FireBee's 0.14 read
+		   the network 400 times a second for 25 KB/s, nine tenths of its time
+		   in the reads, 14 Dec 2026) */
+		if (state == PS_PLAYING && sock >= 0 && !refill && !seeking && any_frame) {
+			unsigned long last = vc_last_ms(), c = clock_ms(tos_ms());
+			if (last != VC_NONE && last > c && last - c >= 4000)
+				return 10;
+		}
 		return 0;
+	}
 	if (state == PS_PLAYING || state == PS_WAITING)
 		return 10;
 	return 1000;

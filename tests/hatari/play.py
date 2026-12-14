@@ -42,6 +42,8 @@ ap.add_argument("--auto", action="store_true", help="Size and Frames a second on
 ap.add_argument("--udp-drop", type=int, default=0, help="every Nth datagram lost at the bridge (1: all: the fallback to TCP)")
 ap.add_argument("--udp-swap", type=int, default=0, help="every Nth datagram behind the next")
 ap.add_argument("--title", default="", help="the card's title (its window's title shows it)")
+ap.add_argument("--clip", default=None, help="a film instead of the test card (build/clips/zoom.mp4: large frames in "
+                "true colour)")
 ap.add_argument("--inf", default="", help="more INF lines, as KEY=VALUE;KEY=VALUE (with --auto: AUTO=2,1;FPS=1)")
 ap.add_argument("--perf", action="store_true", help="also: the Performance window (open from the INF): its figures while "
                 "it plays, a click to its small view, the INF's LOADWINDOW at the end")
@@ -71,7 +73,8 @@ if a.old_aeravid:
                                    stdout=subprocess.PIPE, check=True).stdout)
 else:
     old_vg = None
-gate, page, srv = card.gateway(work, a.secs, 3 if a.ui else 0, aeravid_src=old_src, videogate_src=old_vg)
+gate, page, srv = card.gateway(work, a.secs, 3 if a.ui else 0, aeravid_src=old_src, videogate_src=old_vg,
+                               **({"src": a.clip, "title": "Busy film"} if a.clip else {}))
 if a.title:
     # (another title for the card: Hebrew, right to left in the window's title, decided 7 Dec 2026)
     kj = os.path.join(work, "gate", "known.json")
