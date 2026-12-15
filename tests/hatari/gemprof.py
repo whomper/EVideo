@@ -34,6 +34,8 @@ ap.add_argument("--elf", default=os.path.join(ROOT, "build", "atari-prof", "evid
 ap.add_argument("--rate", type=int, default=120000, help="the serial bridge's bytes a second")
 ap.add_argument("--turns", type=int, default=4, help="playing turns profiled, one at a time")
 ap.add_argument("--inf", default="", help="more INF lines, as KEY=VALUE;KEY=VALUE (UDP=0: the TCP way)")
+ap.add_argument("--perf-click", action="store_true", help="also: paused, View > Performance, and the click "
+                "to its small view profiled (speed.py's row)")
 ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":93"))
 a = ap.parse_args()
 
@@ -90,6 +92,20 @@ try:
     print(p.action("Settings over the playing video", lambda: r.key("ctrl+comma"), settle=4))
     undo()
     time.sleep(2)
+    if a.perf_click:
+        n = len(lines())
+        r.key("space")
+        if not wait_for("EVIDEO status: Paused", 20, n):
+            raise RuntimeError("Space didn't pause")
+        for k in range(6):
+            n = len(lines())
+            r.menu(148, 27)
+            if wait_for("EVIDEO load window", 6, n):
+                break
+        time.sleep(3)
+        x, y, w, h = [int(v) for v in [l for l in lines() if l.startswith("EVIDEO load window")][-1].split()[3:7]]
+        print(p.action("The Performance window: a click, its small view (paused)",
+                       lambda: r.click(x + w // 2, y + h * 2 // 3), settle=4))
 finally:
     p.stop()
     gate.stop()
