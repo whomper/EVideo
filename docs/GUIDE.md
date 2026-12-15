@@ -109,9 +109,9 @@ or an episode; Find narrows the rows to the names with what you type.
 A video plays through the Gateway from where you stopped it, in your Atari's own form, whatever its kind
 and quality on the server. When you stop it, play another or quit, EVideo tells Jellyfin where you
 stopped; one watched to its end is marked watched there. Your phone or television then goes on from the
-same place, and so does EVideo from theirs. While a video plays, the library's window stays as it
-is, open or not: its rows and pictures are fetched again once the video is paused, stopped or ended,
-so that the network and the processor are the video's.
+same place, and so does EVideo from theirs. While a video plays or is paused, the library's window stays as
+it is, open or not: its rows and pictures are fetched again once the video is stopped or ended, so
+that the network and the processor are the video's, and playing on after a pause starts at once.
 
 The library needs Jellyfin on the same machine as the AERA Gateway (the Gateway reaches it there), and your
 account in **Options > Settings..., Library**: the platform (Jellyfin), the server's address as your
@@ -145,7 +145,8 @@ EVideo opens it again at the start where it was if it was open at the end, in th
 
 EVideo keeps the video in memory as it comes (in TT RAM where the machine has it). A jump back, with
 Left or a click on the position bar, plays from memory at once; only a place not kept asks the Gateway
-again, and the picture stays on the screen meanwhile.
+again, and the picture stays on the screen meanwhile. The log says which it was, and for a place not
+kept, the part of the video memory held.
 
 Once a video has come whole, from its start to its end, **File > Save as...** writes it to a disk as an
 `.evd` file, in the screen's own colours and size. **File > Open...** plays such a file without the
