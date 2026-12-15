@@ -1,0 +1,130 @@
+From f09c54a4caff3d2b607d7bc1a592f8930bac3e62 Mon Sep 17 00:00:00 2001
+From: AERA | Erez Yaary <yaary@me.com>
+Date: Tue, 15 Dec 2026 17:43:16 +0000
+Subject: [PATCH] loadwin: the look each second on top, each 5 s while another
+ window is
+
+The Performance window drew its figures once a second whether it was
+looked at or not. Behind a playing video on a stock Falcon in 256 colours
+that was a tenth of the processor's time. Now lw_step asks once a second
+(one wind_get) whether the window is on top: on top, a look each second
+as before; behind, a look each 5 s (LOOK_BACK). WM_TOPPED looks at once,
+and a window that came on top otherwise is found within a second. The
+held mark counts looks (PEAK_S): 10 s on top, 50 s behind. Decided
+15 Dec 2026. EPlay's window, on the same engine, gets it with its sync.
+
+Hatari Falcon-4:256, EVideo's window over a playing video, looks counted
+against the video's own time: on top 9 in 12 s, behind 8 in 41 s, on top
+again 18 in 27 s.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SZeNoDgEdiAAvsfsmMXqtX
+---
+ ui/loadwin.c | 21 +++++++++++++++++----
+ ui/loadwin.h |  9 +++++----
+ 2 files changed, 22 insertions(+), 8 deletions(-)
+
+diff --git a/ui/loadwin.c b/ui/loadwin.c
+index 29324a1..6f85e72 100644
+--- a/ui/loadwin.c
++++ b/ui/loadwin.c
+@@ -25,13 +25,20 @@
+ #define LKIND (NAME | CLOSER | MOVER)
+ #define SEGS_FULL 25
+ #define SEGS_LINE 10
+-#define PEAK_S 10		/* seconds the most is held */
++#define PEAK_S 10		/* looks the most is held: 10 s on top (50 s behind) */
+ 
+ static const LW_DEF *def;
+ static int nrows;		/* def's, no more than LW_MAX_ROWS */
+ static short lw = -1;
+ static GRECT lw_work;
+ static unsigned long next_at;	/* (200 Hz: the next look) */
++static unsigned long looked_at;	/* (200 Hz: the last look) */
++/* a look each second while the window is on top, each 5 s while another
++   is (decided 15 Dec 2026: its drawing the processor's only while it is
++   looked at; a stock Falcon in 256 colours spent a tenth of its time on the
++   window behind a playing video) */
++#define LOOK_TOP 200
++#define LOOK_BACK 1000
+ 
+ /* a meter's state as last drawn: lit segments, the held one (-1 none),
+    its figure; and the last PEAK_S looks */
+@@ -712,7 +719,7 @@ int lw_open(const LW_DEF *d)
+ 	put(foot, sizeof(foot), def->foot);	/* (until the first look) */
+ 	if (def->watch)
+ 		def->watch(1);
+-	next_at = 0;
++	next_at = looked_at = 0;
+ 	if (def->set_place)
+ 		def->set_place(x, y, 1);
+ 	say_window(x, y, bw, bh);
+@@ -808,6 +815,7 @@ int lw_message(short *msg)
+ 	}
+ 	case WM_TOPPED:
+ 		wind_set(lw, WF_TOP, 0, 0, 0, 0);
++		next_at = 0;	/* (on top again: a look at once, not after the back's wait) */
+ 		break;
+ 	case WM_BOTTOMED:
+ 		wind_set(lw, WF_BOTTOM, 0, 0, 0, 0);
+@@ -826,16 +834,21 @@ int lw_message(short *msg)
+ 	return 1;
+ }
+ 
+-/* each turn: a look each second while the window is open */
++/* each turn: a look each second while the window is on top, each
++   LOOK_BACK while another window is (asked once a second: one wind_get) */
+ void lw_step(void)
+ {
+ 	unsigned long now;
++	short top, d;
+ 	if (lw <= 0 || !def->look)
+ 		return;
+ 	now = tos_hz200();
+ 	if (next_at && (long)(now - next_at) < 0)
+ 		return;
+-	next_at = now + 200;
++	next_at = now + LOOK_TOP;
++	if (looked_at && now - looked_at < LOOK_BACK && wind_get(0, WF_TOP, &top, &d, &d, &d) && top != lw)
++		return;
++	looked_at = now;
+ 	def->look();
+ 	if (def->nf && nf_on) {
+ 		/* (the rigs (NATFEATS=1 only): the text height the window leaves for the others,
+diff --git a/ui/loadwin.h b/ui/loadwin.h
+index 1001df3..47ddc6c 100644
+--- a/ui/loadwin.h
++++ b/ui/loadwin.h
+@@ -13,8 +13,9 @@
+  * again. Drawn with the app's own drawing (gemui.h), the small figures and
+  * the grey lines with the VDI's, as EPlay drew them.
+  *
+- * The app gives the rows and, once a second while the window is open, its
+- * figures: its look() calls lw_meter, lw_bar, lw_sub and lw_foot. The INF
++ * The app gives the rows and, once a second while the window is on top
++ * (each 5 s while another window is, decided 15 Dec 2026), its figures:
++ * its look() calls lw_meter, lw_bar, lw_sub and lw_foot. The INF
+  * keeps the window's place, whether it was open and which view (the app's
+  * place callbacks: EPlay's LOADWINDOW=x,y,open,line).
+  *
+@@ -54,7 +55,7 @@ typedef struct {
+ 					   "EPLAY load window x y w h full" at the open and a change of view,
+ 					   "EPLAY load height 13 of 13" after each look */
+ 	const char *foot;		/* the footer until the first look ("Nothing plays."; 0: none) */
+-	void (*look)(void);		/* once a second while open: lw_meter, lw_bar, lw_sub, lw_foot */
++	void (*look)(void);		/* once a second on top, each 5 s behind: lw_meter, lw_bar, lw_sub, lw_foot */
+ 	void (*watch)(int on);		/* the window opened (1) or closed (0): the app measures meanwhile (0: none) */
+ 	void (*forget)(void);		/* the app's drawing attributes not as it left them (its draw_forget):
+ 					   its own text height's cache too, since the engine sets
+@@ -70,7 +71,7 @@ int lw_open(const LW_DEF *d);	/* opened, or topped when open: 0 when no window i
+ void lw_close(void);
+ int lw_is_open(void);
+ int lw_message(short *msg);	/* 1 when the message was its own */
+-void lw_step(void);		/* each turn: the look once a second */
++void lw_step(void);		/* each turn: the look once a second on top, each 5 s behind */
+ void lw_quitting(void);		/* its place kept, open, for the INF */
+ /* 1: a click of its own (let go over it: the other view) */
+ int lw_button(const AEVENT *ev, void (*idle)(void), void (*msg)(short *m));
+-- 
+2.43.0
+
