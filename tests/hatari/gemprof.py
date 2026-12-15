@@ -93,9 +93,13 @@ try:
     undo()
     time.sleep(2)
     if a.perf_click:
-        n = len(lines())
-        r.key("space")
-        if not wait_for("EVIDEO status: Paused", 20, n):
+        time.sleep(2)
+        for k in range(6):      # (again where the key was lost while FAKESTNG works: speed.py's way)
+            n = len(lines())
+            r.key("space")
+            if wait_for("EVIDEO status: Paused", 5, n):
+                break
+        else:
             raise RuntimeError("Space didn't pause")
         for k in range(6):
             n = len(lines())
