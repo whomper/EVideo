@@ -107,7 +107,19 @@ rc = 1
 try:
     r.start("C:\\evideo.prg", ready="EVIDEO ready", boot=300 if a.nvdi else 180)
     away()
+    # About (the desk menu's first item) and a pop-up (Settings, Picture's Size), opened and closed:
+    # the family's short set before a release (decided 14 Dec 2026)
+    r.act("About opened", speed.ABOUT_ST if r.st and r.m.screen in ("low", "med") else speed.DIALOG,
+          lambda: r.menu(24, 27))
+    r.act("About closed", speed.WINDOW, undo)
     r.act("Settings opened", speed.DIALOG, settings_key)
+
+    def size_popup():
+        """Picture's Size pop-up: 39 characters into the dialog, its first row"""
+        x, y = [int(v) for v in [l for l in lines() if l.startswith("EVIDEO settings")][-1].split()[2:4]]
+        r.click(x + 314, y + (21 if r.m.screen in ("med", "low") else 42))
+    r.act("A pop-up opened (Picture's Size)", speed.DIALOG, size_popup)
+    r.act("The pop-up closed", speed.KEY, undo)
     r.act("Settings closed: the window drawn again", speed.WINDOW, undo)
     r.act("Open URL opened", speed.DIALOG, lambda: r.key("ctrl+shift+o"))
     r.act("Open URL closed", speed.WINDOW, undo)
