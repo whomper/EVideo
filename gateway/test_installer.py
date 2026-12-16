@@ -13,11 +13,14 @@ import contextlib
 import importlib.machinery
 import importlib.util
 import io
+import ipaddress
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 
@@ -161,7 +164,7 @@ class FakePi(ag.Pi):
                     f.write("-----BEGIN %s-----\n" % what)
         elif c[:3] == ["python3", "-m", "venv"]:
             os.makedirs(os.path.join(c[3], "bin"), exist_ok=True)
-            for py in ("python", "python3"):
+            for py in ("python", "python3", "pip"):
                 with open(os.path.join(c[3], "bin", py), "w"):
                     pass
                 os.chmod(os.path.join(c[3], "bin", py), 0o755)
@@ -821,6 +824,99 @@ class DavFtpTest(Base):
         self.assertEqual(self.pi.read("/etc/samba/smb.conf"), "[global]\n   workgroup = MINE\n")
         self.assertIn(("systemctl", "disable", "--now", "smbd.service"), self.pi.cmds)
 
+    def test_ftp_timemachine(self):
+        """--timemachine DIR (decided 10 Dec 2026): a Time Machine share for the
+        Macs at home, behind a password (the user timemachine), Samba's Apple
+        extension on; the folder theirs alone, on a disk with extended
+        attributes; a size limit if given; an update keeps it and asks
+        nothing; --no-timemachine takes it off and keeps the backups"""
+        self.pi.ufw = True
+        for bad in (["--timemachine", "/home/pat"], ["--timemachine", "/etc/tm"], ["--timemachine", "/mnt/my disk"],
+                    ["--timemachine", "/mnt/tm", "--no-timemachine"], ["--timemachine", "/mnt/tm",
+                                                                     "--timemachine-size", "0"],
+                    ["--media", "TimeMachine=/srv/x"]):
+            self.assertEqual(self.run_ag("install", "ftp", *bad), 2, bad)
+        self.assertEqual(self.run_ag("install", "ftp", "--timemachine-size", "500"), 2)     # (no share yet)
+        self.pi.stdin = ["short"]
+        self.assertEqual(self.run_ag("install", "ftp", "--timemachine", "/mnt/disk/tm"), 1)
+        self.assertIn("8 characters", self.err)
+        self.assertIsNone(self.pi.read("/etc/samba/smb.conf"))
+        self.pi.stdin = ["tea at four"]
+        self.assertEqual(self.run_ag("install", "ftp", "--timemachine", "/mnt/disk/tm", "--timemachine-size", "500"),
+                         0, self.err)
+        conf = self.pi.read("/etc/samba/smb.conf")
+        tm = conf[conf.index("[TimeMachine]"):]
+        for line in ("comment = AERA Time Machine", "path = /mnt/disk/tm", "valid users = timemachine",
+                     "guest ok = no", "read only = no", "fruit:time machine = yes",
+                     "fruit:time machine max size = 500G", "wide links = no"):
+            self.assertIn(line, tm)
+        for line in ("vfs objects = catia fruit streams_xattr", "fruit:metadata = stream", "hosts deny = ALL",
+                     "server min protocol = SMB2"):
+            self.assertIn(line, conf)
+        self.assertIn(("smbpasswd", "-a", "-s", "timemachine"), [c[:4] for c in self.pi.cmds])
+        self.assertIn(("chown", "timemachine:timemachine", self.pi.path("/mnt/disk/tm")), self.pi.cmds)
+        self.assertIn(("chmod", "700", self.pi.path("/mnt/disk/tm")), self.pi.cmds)
+        self.assertIn(("192.168.0.0/16", "445"), self.pi.rules)
+        self.assertIn("smb://192.168.1.50/TimeMachine", self.out)
+        self.assertIn("Add Backup Disk, and choose TimeMachine", self.out)
+        self.assertIn("up to 500 GB", self.out)
+        self.assertNotIn("free space less 10%", self.out)
+        # Bonjour (decided 10 Dec 2026): avahi-daemon, Time Machine's share alone, Samba's own off
+        self.assertIn(("apt-get", "install", "-y", "-qq", "avahi-daemon"), self.pi.cmds)
+        svc = self.pi.read("/etc/avahi/services/aera-timemachine.service")
+        for want in ("<type>_smb._tcp</type>", "<port>445</port>", "<type>_adisk._tcp</type>",
+                     "dk0=adVN=TimeMachine,adVF=0x82", "sys=waMa=0,adVF=0x100"):
+            self.assertIn(want, svc)
+        self.assertNotIn("Library", svc)
+        self.assertIn("multicast dns register = no", self.pi.read("/etc/samba/smb.conf"))
+        self.assertIn(("systemctl", "restart", "avahi-daemon.service"), self.pi.cmds)
+        self.assertNotIn("tea at four", self.out + self.err)
+        self.assertEqual(os.listdir(self.pi.path("/mnt/disk/tm")), [])        # (the probe gone)
+        # an update keeps it, asks for nothing, the size kept
+        self.pi.cmds.clear()
+        self.pi.stdin = []
+        self.assertEqual(self.run_ag("update"), 0, self.err)
+        self.assertIn("fruit:time machine max size = 500G", self.pi.read("/etc/samba/smb.conf"))
+        self.assertFalse([c for c in self.pi.cmds if c[0] == "smbpasswd"])
+        # another size; a new password only when asked for
+        self.assertEqual(self.run_ag("install", "ftp", "--timemachine-size", "800"), 0, self.err)
+        self.assertIn("max size = 800G", self.pi.read("/etc/samba/smb.conf"))
+        self.pi.stdin = ["a new password"]
+        self.assertEqual(self.run_ag("install", "ftp", "--timemachine-password"), 0, self.err)
+        self.assertIn(("smbpasswd", "-a", "-s", "timemachine"), [c[:4] for c in self.pi.cmds])
+        # beside the media shares
+        self.pi.makedirs("/home/pat/Music")
+        self.assertEqual(self.run_ag("install", "ftp", "--media", "Music=/home/pat/Music"), 0, self.err)
+        conf = self.pi.read("/etc/samba/smb.conf")
+        self.assertIn("[Music]", conf)
+        self.assertIn("[TimeMachine]", conf)
+        # off: the share gone, the backups kept
+        self.pi.write("/mnt/disk/tm/Mac.sparsebundle/Info.plist", "x")
+        self.assertEqual(self.run_ag("install", "ftp", "--no-timemachine"), 0, self.err)
+        conf = self.pi.read("/etc/samba/smb.conf")
+        self.assertNotIn("TimeMachine", conf)
+        self.assertNotIn("fruit", conf)
+        self.assertIn("[Music]", conf)
+        self.assertTrue(self.pi.exists("/mnt/disk/tm/Mac.sparsebundle/Info.plist"))
+        self.assertFalse(self.pi.exists("/etc/avahi/services/aera-timemachine.service"))
+        self.assertIn(("systemctl", "disable", "--now", "avahi-daemon.service", "avahi-daemon.socket"), self.pi.cmds)
+        # without a size: none, and the install suggests one (the disk's free space less 10%)
+        self.pi.stdin = ["tea at four"]
+        self.assertEqual(self.run_ag("install", "ftp", "--timemachine", "/mnt/disk/tm"), 0, self.err)
+        self.assertNotIn("max size", self.pi.read("/etc/samba/smb.conf"))
+        self.assertIn("with no limit: it may fill the disk", self.out)
+        self.assertRegex(self.out, r"free space less 10%:\n   sudo \S+ install ftp --timemachine-size \d+")
+
+    def test_ftp_timemachine_needs_xattrs(self):
+        """a disk without extended attributes (FAT, exFAT, APFS) refused
+        before anything changes, saying ext4"""
+        self.pi.stdin = ["tea at four"]
+        with unittest.mock.patch.object(ag.os, "setxattr", side_effect=OSError(95, "Operation not supported")):
+            self.assertEqual(self.run_ag("install", "ftp", "--timemachine", "/media/usb/tm"), 1)
+        self.assertIn("ext4", self.err)
+        self.assertIsNone(self.pi.read("/etc/samba/smb.conf"))
+        self.assertEqual(os.listdir(self.pi.path("/media/usb/tm")), [])
+
     def test_ftp_fresh_and_firewall(self):
         self.pi.ufw = True
         self.assertEqual(self.run_ag("install", "ftp", "--allow", "192.168.1.60"), 0, self.err)
@@ -1308,6 +1404,95 @@ class ClaudeTest(Base):
         self.assertFalse(self.pi.exists("/opt/videogate"))
         self.assertIn(("userdel", "videogate-update"), self.pi.cmds)
 
+    def test_backup(self):
+        """EBackup's backupgate (decided 8 Dec 2026, port 8980): the store at
+        /var/lib/backupgate or --store, its own and the only folder written;
+        an update keeps it; remove keeps the backups"""
+        self.pi.ufw = True
+        self.assertEqual(self.run_ag("install", "ebackup", "--allow", "192.168.1.60"), 0, self.err)
+        self.assertEqual(self.execstart("backupgate"), "ExecStart=/usr/bin/python3 /opt/aera-gateway/backupgate.py "
+                                                       "--port 8980 --store /var/lib/backupgate --allow 192.168.1.60")
+        unit = self.unit("backupgate")
+        for want in ("User=backupgate", "ReadWritePaths=/var/lib/backupgate", "ProtectSystem=strict",
+                     "ProtectHome=yes", "NoNewPrivileges=yes"):
+            self.assertIn(want, unit)
+        self.assertTrue(os.path.isdir(self.pi.path("/var/lib/backupgate")))
+        self.assertEqual(os.listdir(self.pi.path("/var/lib/backupgate")), [])       # (the link test cleaned up)
+        self.assertIn(("chown", "backupgate:backupgate", self.pi.path("/var/lib/backupgate")), self.pi.cmds)
+        self.assertIn("ext4", self.out)
+        self.assertIn("http://", self.out)
+        # a USB disk's folder; an update keeps it, and a reserve set by hand
+        self.assertEqual(self.run_ag("install", "backup", "--store", "/mnt/disk/backups/"), 0, self.err)
+        self.pi.write(ag.unit_path("backupgate"), self.unit("backupgate").replace(
+            "--store /mnt/disk/backups", "--store /mnt/disk/backups --reserve 4096"))
+        self.assertEqual(self.run_ag("install", "backup"), 0, self.err)
+        self.assertEqual(self.execstart("backupgate"), "ExecStart=/usr/bin/python3 /opt/aera-gateway/backupgate.py "
+                                                       "--port 8980 --store /mnt/disk/backups --allow 192.168.1.60 "
+                                                       "--reserve 4096")
+        self.assertIn("ReadWritePaths=/mnt/disk/backups\n", self.unit("backupgate"))
+        # in a home folder: the homes read-only, the store writable
+        self.assertEqual(self.run_ag("install", "backup", "--store", "/home/pi/backups"), 0, self.err)
+        self.assertIn("ProtectHome=read-only", self.unit("backupgate"))
+        self.assertIn("ReadWritePaths=/home/pi/backups", self.unit("backupgate"))
+        # remove: the service goes, the backups stay
+        self.pi.write("/home/pi/backups/ST/Docs/MANIFEST", "EBACKUP 1\n")
+        self.assertEqual(self.run_ag("remove", "backup"), 0, self.err)
+        self.assertIsNone(self.unit("backupgate"))
+        self.assertTrue(self.pi.exists("/home/pi/backups/ST/Docs/MANIFEST"))
+        self.assertIn("kept", self.out)
+
+    def test_net(self):
+        """netgate (decided 16 Dec 2026): port 8799 UDP and TCP, the firewall
+        opened for both; its runs in its StateDirectory, kept by an update
+        and a remove"""
+        self.pi.ufw = True
+        self.assertEqual(self.run_ag("install", "nettest", "--allow", "192.168.1.60"), 0, self.err)
+        self.assertEqual(self.execstart("netgate"), "ExecStart=/usr/bin/python3 /opt/aera-gateway/netgate.py "
+                                                    "--port 8799 --allow 192.168.1.60")
+        unit = self.unit("netgate")
+        for want in ("User=netgate", "StateDirectory=netgate", "ProtectSystem=strict", "NoNewPrivileges=yes"):
+            self.assertIn(want, unit)
+        for proto in ("tcp", "udp"):
+            self.assertIn(("ufw", "allow", "from", "192.168.1.60", "to", "any", "port", "8799", "proto", proto),
+                          self.pi.cmds)
+        for f in ("netgate.py", "netbench.py"):
+            self.assertTrue(self.pi.exists("/opt/aera-gateway/" + f), f)
+        self.assertIn("NETTEST", self.out)
+        self.assertEqual(self.run_ag("update"), 0, self.err)
+        self.assertIn("--port 8799 --allow 192.168.1.60", self.execstart("netgate"))
+        self.assertEqual(self.run_ag("remove", "net"), 0, self.err)
+        self.assertIsNone(self.unit("netgate"))
+        self.assertIn("kept", self.out)
+
+    def test_backup_store_refused(self):
+        """a store without hard links (FAT, exFAT, APFS) is refused before
+        anything changes, saying ext4; nor a system folder"""
+        with unittest.mock.patch.object(ag.os, "link", side_effect=OSError(1, "Operation not permitted")):
+            self.assertEqual(self.run_ag("install", "backup", "--store", "/media/usb/backups"), 1)
+        self.assertIn("ext4", self.err)
+        self.assertIsNone(self.unit("backupgate"))
+        self.assertNotIn(("useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "backupgate"),
+                         self.pi.cmds)
+        self.assertEqual(os.listdir(self.pi.path("/media/usb/backups")), [])
+        for bad in ("/etc/backups", "/", "/mnt/my disk"):
+            self.assertEqual(self.run_ag("install", "backup", "--store", bad), 2, bad)
+            self.assertIsNone(self.unit("backupgate"))
+
+    def test_backup_store_behind_a_closed_home(self):
+        """a store in a home folder closed to others (Raspberry Pi OS bookworm's
+        are 700): refused before anything changes, saying how to go on; opened
+        (o+x), taken (a tester's report, 14 Dec 2026)"""
+        os.makedirs(self.pi.path("/home/pi"))
+        os.chmod(self.pi.path("/home/pi"), 0o700)
+        self.assertEqual(self.run_ag("install", "backup", "--store", "/home/pi/AtariBackup"), 1)
+        self.assertIn("backupgate can't reach /home/pi/AtariBackup: /home/pi is closed to other users", self.err)
+        self.assertIn("sudo chmod o+x /home/pi", self.err)
+        self.assertIsNone(self.unit("backupgate"))
+        self.assertFalse(os.path.exists(self.pi.path("/home/pi/AtariBackup")))
+        os.chmod(self.pi.path("/home/pi"), 0o701)
+        self.assertEqual(self.run_ag("install", "backup", "--store", "/home/pi/AtariBackup"), 0, self.err)
+        self.assertIn("ReadWritePaths=/home/pi/AtariBackup", self.unit("backupgate"))
+
     def test_video_32_bit(self):
         """a 32-bit Pi: yt-dlp's armv7l build, and no Deno (there is none for it), said so"""
         self.pi.arch = "armv7l"
@@ -1528,7 +1713,7 @@ class ClaudeTest(Base):
         # the dashboard: for the Mac or PC, so the home network, not the Atari's --allow
         self.assertEqual(self.execstart("dashgate"), "ExecStart=/usr/bin/python3 /opt/aera-gateway/dashgate.py "
                                                      "--port 8888")
-        self.assertIn("Installed: mail, dav, ftp, web, %stranslate, radio, update, video, dash, claude" %
+        self.assertIn("Installed: mail, dav, ftp, web, %stranslate, radio, update, video, backup, net, dash, claude" %
                       ("pdf, " if os.path.isdir(os.path.join(ag.Pdf.PDF_SRC, "epdf")) else ""), self.out)
         # again, without --mail or --allow: everything kept as it is
         self.assertEqual(self.run_ag("install", "all", "--from", self.src), 0, self.err)
@@ -1540,7 +1725,7 @@ class ClaudeTest(Base):
         # install all leaves translate out on a Pi too small for its engine, and installs the others
         self.pi.write("/proc/meminfo", "MemTotal:        1948304 kB\n")
         self.assertEqual(self.run_ag("install", "all", "--allow", "192.168.1.60", "--from", self.src), 0, self.err)
-        self.assertIn("Installed: dav, ftp, web, %sradio, update, video, dash, claude" %
+        self.assertIn("Installed: dav, ftp, web, %sradio, update, video, backup, net, dash, claude" %
                       ("pdf, " if os.path.isdir(os.path.join(ag.Pdf.PDF_SRC, "epdf")) else ""), self.out)
         self.assertIn("translate (its engine needs a Pi with 4 GB of memory or more; this one has 1902 MB)", self.out)
         self.assertIsNone(self.unit("translategate"))
@@ -1576,6 +1761,28 @@ class ClaudeTest(Base):
                       self.pi.read(self.conf))
         self.assertIn("CLAUDE_SESSION_KEY=sk-old\n", self.pi.read(self.conf))
         self.assertEqual(self.pi.read("/opt/claude-st/bridge/claude_bridge.py"), "# claude_bridge.py\n")
+
+    def test_a_venv_without_its_pip_is_made_afresh(self):
+        """a venv left half-built (ensurepip failed on a damaged Python, so
+        no pip) is made again by the next install; a whole one is kept"""
+        argv = ("install", "claude", "--from", self.src, "--network", "--atari", "192.168.1.60")
+        venvs = lambda: len([c for c in self.pi.cmds if c[:3] == ("python3", "-m", "venv")])
+        self.assertEqual(self.run_ag(*argv), 0, self.err)
+        self.assertEqual(venvs(), 1)
+        self.assertEqual(self.run_ag(*argv), 0, self.err)
+        self.assertEqual(venvs(), 1)            # whole: kept
+        self.pi.remove("/opt/claude-st/venv/bin/pip")
+        self.assertEqual(self.run_ag(*argv), 0, self.err)
+        self.assertEqual(venvs(), 2)            # no pip: made afresh
+        self.assertTrue(self.pi.exists("/opt/claude-st/venv/bin/pip"))
+
+    def test_a_missing_program_says_so(self):
+        with self.assertRaises(ag.Failed) as e:
+            ag.Pi().run("/no/such/venv/bin/pip", "install", "-q", "pip", out="hide")
+        self.assertIn("/no/such/venv/bin/pip install -q pip failed (not found)", str(e.exception))
+        with self.assertRaises(ag.Failed) as e:
+            ag.Pi().run("false", out="hide")
+        self.assertIn("false failed (exit status 1)", str(e.exception))
 
     def test_serial_refused(self):
         for argv in (["--serial", "/dev/ttyUSB0"], ["--port", "auto"], ["--baud", "9600"]):
@@ -1708,3 +1915,131 @@ class ClaudeTest(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BusyTest(Base):
+    """aera-gateway busy (decided 14 Dec 2026): the automatic update waits
+    while an Atari uses the Gateway: a connection to a service's port from
+    another computer, or a backup written to in the last minutes"""
+
+    def conns(self, *rows, six=()):
+        """/proc/net/tcp (and tcp6) with these (local port, remote address, state) rows"""
+        def v4(ip):
+            return "%08X" % int.from_bytes(ipaddress.ip_address(ip).packed, sys.byteorder)
+
+        def v6(ip):
+            b = ipaddress.ip_address(ip).packed
+            return "".join("%08X" % int.from_bytes(b[i:i + 4], sys.byteorder) for i in range(0, 16, 4))
+        head = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+        self.pi.write("/proc/net/tcp", head + "".join(
+            "   %d: %s:%04X %s:%04X %s 00000000:00000000 00:00000000 00000000   0  0 1 1\n"
+            % (i, v4("0.0.0.0"), port, v4(ip), 51234, st) for i, (port, ip, st) in enumerate(rows)))
+        self.pi.write("/proc/net/tcp6", head + "".join(
+            "   %d: %s:%04X %s:%04X %s 00000000:00000000 00:00000000 00000000   0  0 1 1\n"
+            % (i, v6("::"), port, v6(ip), 51234, st) for i, (port, ip, st) in enumerate(six)))
+
+    def test_nothing_in_use(self):
+        self.assertEqual(self.run_ag("install", "backup"), 0, self.err)
+        self.conns((8980, "192.168.1.60", "0A"))            # (listening, not a connection)
+        self.assertEqual(self.run_ag("busy"), 1, self.err)
+        self.assertEqual(self.out, "")
+
+    def test_an_atari_connected(self):
+        self.assertEqual(self.run_ag("install", "backup"), 0, self.err)
+        self.assertEqual(self.run_ag("install", "web"), 0, self.err)
+        self.conns((8980, "192.168.1.60", "01"), (8280, "127.0.0.1", "01"))
+        self.assertEqual(self.run_ag("busy"), 0, self.err)
+        self.assertEqual(self.out, "In use: backup (192.168.1.60)\n")
+        # over IPv6, an IPv4 address in it as well
+        self.conns(six=[(8280, "::ffff:192.168.1.61", "01")])
+        self.assertEqual(self.run_ag("busy"), 0, self.err)
+        self.assertEqual(self.out, "In use: web (192.168.1.61)\n")
+
+    def test_the_dashboard_and_loopback_dont_count(self):
+        self.assertEqual(self.run_ag("install", "dash"), 0, self.err)
+        self.assertEqual(self.run_ag("install", "backup"), 0, self.err)
+        self.conns((8888, "192.168.1.60", "01"), (8980, "127.0.0.1", "01"), (2121, "192.168.1.60", "01"))
+        self.assertEqual(self.run_ag("busy"), 1, self.out)
+
+    def test_a_backup_under_way(self):
+        self.assertEqual(self.run_ag("install", "backup"), 0, self.err)
+        self.conns()
+        d = self.pi.path(ag.Backup.STORE + "/Falcon/Daily/.partial")
+        os.makedirs(d)
+        with open(os.path.join(d, "SAFE"), "w") as f:
+            f.write("x\n")
+        self.assertEqual(self.run_ag("busy"), 0, self.err)
+        self.assertEqual(self.out, "In use: a backup of Falcon under way\n")
+        # one left from long ago (a backup stopped and never taken up again) doesn't hold the update
+        old = time.time() - 3600
+        for n in (d, os.path.join(d, "SAFE")):
+            os.utime(n, (old, old))
+        self.assertEqual(self.run_ag("busy"), 1, self.out)
+
+
+class AutoUpdateTest(Base):
+    """aera-gateway auto-update (decided 9 Dec 2026): a timer that runs this
+    copy's update-pi.sh --if-new every HOURS, set, changed, shown and off"""
+
+    def timer(self):
+        return self.pi.read("/etc/systemd/system/aera-gateway-autoupdate.timer")
+
+    def test_on_changed_and_off(self):
+        self.assertEqual(self.run_ag("auto-update"), 0, self.err)
+        self.assertIn("off", self.out)
+        self.assertEqual(self.run_ag("auto-update", "--every", "6"), 0, self.err)
+        svc = self.pi.read("/etc/systemd/system/aera-gateway-autoupdate.service")
+        copy = os.path.dirname(HERE)
+        self.assertIn("ExecStart=/usr/bin/flock -n /run/aera-gateway-autoupdate.lock %s/update-pi.sh --if-new"
+                      % copy, svc)
+        self.assertIn("Type=oneshot", svc)
+        self.assertIn("OnUnitActiveSec=6h\n", self.timer())
+        self.assertIn("OnBootSec=15min", self.timer())
+        self.assertIn(("systemctl", "enable", "aera-gateway-autoupdate.timer"), self.pi.cmds)
+        self.assertIn(("systemctl", "restart", "aera-gateway-autoupdate.timer"), self.pi.cmds)
+        self.assertIn("every 6 hours", self.out)
+        # shown, by itself and in status
+        self.run_ag("auto-update")
+        self.assertIn("every 6 hours", self.out)
+        self.run_ag("status")
+        self.assertIn("Automatic update: every 6 hours", self.out)
+        # another interval replaces it
+        self.assertEqual(self.run_ag("auto-update", "--every", "24"), 0, self.err)
+        self.assertIn("OnUnitActiveSec=24h\n", self.timer())
+        self.assertNotIn("6h", self.timer())
+        # off: the timer and its service gone
+        self.assertEqual(self.run_ag("auto-update", "--off"), 0, self.err)
+        self.assertIsNone(self.timer())
+        self.assertFalse(self.pi.exists("/etc/systemd/system/aera-gateway-autoupdate.service"))
+        self.assertIn(("systemctl", "disable", "--now", "aera-gateway-autoupdate.timer"), self.pi.cmds)
+        self.run_ag("status")
+        self.assertIn("Automatic update: off", self.out)
+
+    def test_hours_checked(self):
+        for bad in ("0", "169", "-1"):
+            self.assertEqual(self.run_ag("auto-update", "--every", bad), 2, bad)
+        self.assertEqual(self.run_ag("auto-update", "--every", "2", "--off"), 2)
+        self.assertIsNone(self.timer())
+
+    def test_an_update_keeps_it(self):
+        self.assertEqual(self.run_ag("install", "dav"), 0, self.err)
+        self.assertEqual(self.run_ag("auto-update", "--every", "12"), 0, self.err)
+        self.assertEqual(self.run_ag("update"), 0, self.err)
+        self.assertIn("OnUnitActiveSec=12h\n", self.timer())
+
+    def test_not_from_a_copy_without_git(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        os.makedirs(os.path.join(d, "gateway"))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            with self.assertRaises(ag.Failed) as e:
+                ag.auto_update(self.pi, argparse.Namespace(every=6, off=False), os.path.join(d, "gateway"))
+        self.assertIn("git copy", str(e.exception))
+        self.assertIsNone(self.timer())
+
+    def test_not_in_docker(self):
+        self.pi.write("/run/systemd/container", "docker\n")
+        self.assertEqual(self.run_ag("auto-update", "--every", "6"), 1)
+        self.assertIn("docker compose pull", self.err)
+        self.assertIsNone(self.timer())
