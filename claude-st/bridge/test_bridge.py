@@ -2499,3 +2499,262 @@ class KeepingUpToDate(unittest.TestCase):
         s._usage_at -= Session.IDLE_CHECK_EVERY
         s.idle()
         self.assertEqual(link.sent, b"")
+
+
+class ChatFiles(unittest.TestCase):
+    """A chat's files, those you attached and those Claude made: an f line
+    each for ClaudeST 2.25 on (a grey line before), saved by SAVE FILE and
+    FETCH FILE (decided 9 Dec 2026)."""
+
+    def open_d2(self, version):
+        link = FakeLink()
+        s = Session(link, DemoBackend())
+        s.handle(b"HELLO\t1\t" + version)
+        link.sent = b""
+        s.handle(b"OPEN\tCHAT\td2")
+        return s, link
+
+    def test_a_new_claudest_gets_the_files_by_id(self):
+        s, link = self.open_d2(b"2.25")
+        files = [l for l in link.lines() if l[0] == b"f"]
+        self.assertEqual([l[2] for l in files],
+                         [b"Attached LOOP.LST", b"File loop_fast.lst", b"File timing.png"])
+        self.assertTrue(all(len(l[1]) <= 39 for l in files))
+        self.assertNotIn(b"Attached LOOP.LST", [l[1] for l in link.lines() if l[0] == b"g"])
+
+    def test_an_older_claudest_sees_them_grey_as_before(self):
+        s, link = self.open_d2(b"2.24")
+        self.assertFalse([l for l in link.lines() if l[0] == b"f"])
+        self.assertIn([b"g", b"Attached LOOP.LST"], link.lines())
+
+    def test_save_and_fetch_a_text_file(self):
+        s, link = self.open_d2(b"2.25")
+        fid = [l for l in link.lines() if l[0] == b"f"][1][1]
+        link.sent = b""
+        s.handle(b"SAVE\tFILE\t" + fid)
+        self.assertEqual(link.lines(), [[b"F", b"LOOP_FAS.LST"]])
+        link.sent = b""
+        s.handle(b"FETCH\tFILE\t" + fid)
+        lines = link.lines()
+        data = bytes.fromhex("".join(l[1].decode() for l in lines if l[0] == b"D"))
+        self.assertEqual(data, b"FOR i%=1 TO 1000\r\n  PLOT i%,100\r\nNEXT i%\r\n")
+        self.assertIn([b"G", str(len(data)).encode()], lines)
+
+    def test_a_binary_file_reaches_the_atari_unchanged(self):
+        s, link = self.open_d2(b"2.25")
+        fid = [l for l in link.lines() if l[0] == b"f"][2][1]
+        link.sent = b""
+        s.handle(b"FETCH\tFILE\t" + fid)
+        data = bytes.fromhex("".join(l[1].decode() for l in link.lines() if l[0] == b"D"))
+        self.assertEqual(data, b"\x89PNG\r\n\x1a\n" + bytes(range(256)))
+
+    def test_an_unknown_file_says_so(self):
+        s, link = self.open_d2(b"2.25")
+        link.sent = b""
+        s.handle(b"SAVE\tFILE\tFnothing")
+        self.assertIn(b"open the chat again", link.sent)
+
+    def test_the_formatter_takes_a_file_line(self):
+        self.assertEqual(format_text("Here:\n\n\x02F1\tFile a.py"),
+                         [("P", "Here:"), ("B",), ("P", ""), ("B",), ("f", "F1", "File a.py")])
+
+    def claudeai(self, responses):
+        from backends import ClaudeAiBackend
+        be = ClaudeAiBackend.__new__(ClaudeAiBackend)
+        be.org = "org"
+        asked = []
+
+        class Resp:
+            def __init__(self, code, content=b""):
+                self.status_code, self.content = code, content
+
+        def get(url, timeout=0):
+            asked.append(url)
+            for part, r in responses:
+                if part in url:
+                    return Resp(*r)
+            return Resp(404)
+        be.http = type("H", (), {"get": lambda self, url, timeout=0: get(url, timeout)})()
+        return be, asked
+
+    def test_claudeai_finds_attached_and_made_files(self):
+        be, asked = self.claudeai([("/files/u1/document", (200, b"%PDF-1.4"))])
+        user = {"sender": "human", "attachments": [{"file_name": "notes.txt", "extracted_content": "hi\nthere"}],
+                "files_v2": [{"file_name": "spec.pdf", "file_uuid": "u1",
+                              "document_asset": {"url": "/api/org/files/u1/document"}}]}
+        claude = {"sender": "assistant", "content": [
+            {"type": "text", "text": "[Your letter](computer:///mnt/user-data/outputs/Cover%20Letter.docx)"},
+            {"type": "tool_use", "name": "present_files",
+             "input": {"filepaths": ["/mnt/user-data/outputs/chart.png"]}}]}
+        text = be._files_of("c1", user) + be._files_of("c1", claude)
+        labels = [l.split("\t")[1].strip() for l in text.split("\x02")[1:]]
+        self.assertEqual(labels, ["Attached notes.txt", "Attached spec.pdf",
+                                  "File Cover Letter.docx", "File chart.png"])
+        ids = [l.split("\t")[0] for l in text.split("\x02")[1:]]
+        self.assertEqual(be.chat_file(ids[0]), ("NOTES.TXT", "hi\nthere"))
+        self.assertEqual(be.chat_file(ids[1]), ("SPEC.PDF", b"%PDF-1.4"))
+        self.assertEqual(asked, ["https://claude.ai/api/org/files/u1/document"])
+
+    def test_claudeai_a_made_file_from_the_chats_file_store(self):
+        be, asked = self.claudeai([("wiggle/download-file", (200, b"PK\x03\x04"))])
+        text = be._files_of("c1", {"sender": "assistant", "content": [
+            {"type": "text", "text": "[x](computer:///mnt/user-data/outputs/a.docx)"}]})
+        fid = text.split("\x02")[1].split("\t")[0]
+        self.assertEqual(be.chat_file(fid), ("A.DOC", b"PK\x03\x04"))
+        self.assertIn("path=%2Fmnt%2Fuser-data%2Foutputs%2Fa.docx", asked[0])
+
+    def test_claudeai_says_what_it_tried(self):
+        be, asked = self.claudeai([])
+        text = be._files_of("c1", {"sender": "human", "files_v2": [
+            {"file_name": "p.png", "file_uuid": "u2", "preview_asset": {"url": "/api/org/files/u2/preview"}}]})
+        fid = text.split("\x02")[1].split("\t")[0]
+        with self.assertRaises(RuntimeError) as e:
+            be.chat_file(fid)
+        self.assertNotIn("p.png", str(e.exception))     # the log takes it too (guideline 7.3)
+        self.assertIn("HTTP 404", str(e.exception))
+        self.assertIn("not in the chat's file store", str(e.exception))
+
+    def test_claudeai_never_sends_the_key_to_another_host(self):
+        be, asked = self.claudeai([("", (200, b"x"))])
+        text = be._files_of("c1", {"sender": "human", "files_v2": [
+            {"file_name": "a.png", "file_uuid": "u3",
+             "document_asset": {"url": "http://claude.ai/api/org/files/u3/document"},
+             "preview_asset": {"url": "https://other.example/api/org/files/u3/preview"},
+             "preview_url": "//other.example/p"}]})
+        fid = text.split("\x02")[1].split("\t")[0]
+        be._download = lambda a: (_ for _ in ()).throw(RuntimeError("no"))
+        with self.assertRaises(RuntimeError) as e:
+            be.chat_file(fid)
+        self.assertEqual(asked, [])          # the session key went nowhere
+        self.assertEqual(str(e.exception).count("not claude.ai's"), 3)
+
+    def test_claudeai_a_failed_download_names_no_file(self):
+        be, asked = self.claudeai([])
+        with self.assertRaises(RuntimeError) as e:
+            be._download({"conv": "c1", "path": "/mnt/user-data/outputs/secret plan.docx"})
+        self.assertNotIn("secret", str(e.exception))
+        self.assertIn("HTTP 404", str(e.exception))
+
+
+class SessionFiles(unittest.TestCase):
+    """A session's files (decided 10 Dec 2026), in moved chats and Claude
+    Code sessions: those you attached, from the session's record, byte for
+    byte; and those Claude Code wrote, "as written". Nothing fetched."""
+
+    def setUp(self):
+        from backends import Backend
+        self.be = Backend.__new__(Backend)
+
+    def files(self, text):
+        import backends
+        return [l.split("\t")[1].split("\n")[0] for l in text.split(backends.FILE)[1:]]
+
+    def ids(self, text):
+        import backends
+        return [l.split("\t")[0] for l in text.split(backends.FILE)[1:]]
+
+    def run_events(self, ev):
+        from backends import code_messages
+        return code_messages(ev, self.be._file_line, "s1")
+
+    def test_a_picture_and_a_pdf_byte_for_byte(self):
+        import base64
+        png = b"\x89PNG\r\n\x1a\n" + bytes(range(200))
+        ev = [{"id": "u1", "type": "user", "message": {"content": [
+            {"type": "text", "text": "Look at these"},
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                                         "data": base64.b64encode(png).decode()}},
+            {"type": "document", "source": {"type": "base64", "media_type": "application/pdf",
+                                            "data": base64.b64encode(b"%PDF-1.4 x").decode()}},
+            {"type": "image", "source": {"type": "url", "url": "http://192.168.1.2/x.png"}}]}}]
+        out = self.run_events(ev)
+        self.assertEqual(out[0][0], "U")
+        self.assertTrue(out[0][1].startswith("Look at these"))
+        self.assertEqual(self.files(out[0][1]), ["Attached picture 1.png", "Attached document 1.pdf"])
+        a, b = self.ids(out[0][1])
+        self.assertEqual(self.be.chat_file(a), ("PICTURE1.PNG", png))
+        self.assertEqual(self.be.chat_file(b)[1], b"%PDF-1.4 x")
+
+    def test_files_claudest_wrote_into_the_text(self):
+        from backends import Attachment, with_text_files
+        prog = bytes([0x60, 0x1a, 0, 0, 0, 0x10]) + bytes(300)
+        text, _ = with_text_files("Here they are", [Attachment("LOOP.LST", b"FOR i=1 TO 9\r\nNEXT i\r\n"),
+                                                    Attachment("GAME.PRG", prog)])
+        out = self.run_events([{"id": "u2", "type": "user", "message": {"content": text}}])
+        self.assertEqual(self.files(out[0][1]), ["Attached LOOP.LST", "Attached GAME.PRG"])
+        a, b = self.ids(out[0][1])
+        self.assertEqual(self.be.chat_file(a), ("LOOP.LST", "FOR i=1 TO 9\nNEXT i\n"))
+        self.assertEqual(self.be.chat_file(b), ("GAME.PRG", prog))
+        self.assertIn("FOR i=1 TO 9", out[0][1])                # (the text shown as before)
+
+    def test_a_fenced_block_inside_a_text_file_and_a_name_with_spaces(self):
+        """a body ends at the last fence before the next file or the end,
+        not at a fence inside it; a long name may have spaces (ClaudeST's
+        review)"""
+        from backends import Attachment, with_text_files
+        md = "# Notes\r\n\r\n```\r\nprint(1)\r\n```\r\n\r\nThe end.\r\n"
+        text, _ = with_text_files("Two files", [Attachment("My notes.md", md.encode()),
+                                                Attachment("LOOP.LST", b"NEXT i\r\n")])
+        text += "\n\nThanks"
+        out = self.run_events([{"id": "u5", "type": "user", "message": {"content": text}}])
+        self.assertEqual(self.files(out[0][1]), ["Attached My notes.md", "Attached LOOP.LST"])
+        a, b = self.ids(out[0][1])
+        self.assertEqual(self.be.chat_file(a)[1], md.replace("\r\n", "\n"))
+        self.assertEqual(self.be.chat_file(b)[1], "NEXT i\n")
+
+    def test_text_counted_in_the_64_mb(self):
+        self.be.DATA_MAX = 1000
+        first = self.be._file_line("File a.py (as written)", "k1", name="a.py", text="x" * 600).split("\t")[0][3:]
+        second = self.be._file_line("File a.py (as written)", "k2", name="a.py", text="\u00e9" * 300)
+        second = second.split("\t")[0][3:]
+        with self.assertRaises(RuntimeError):
+            self.be.chat_file(first)            # the oldest dropped: 600 + 600 bytes of UTF-8
+        self.assertEqual(self.be.chat_file(second)[1], "\u00e9" * 300)
+
+    def test_a_wrong_length_and_a_users_own_code(self):
+        import base64
+        b64 = base64.b64encode(b"abc").decode()
+        text = ("Some code:\n```\nprint(1)\n```\n\nX.BIN (9 bytes, application/octet-stream), in base64:\n```\n%s\n```"
+                % b64)
+        out = self.run_events([{"id": "u3", "type": "user", "message": {"content": text}}])
+        self.assertEqual(self.files(out[0][1]), [])
+
+    def test_written_files(self):
+        ev = [{"id": "a1", "type": "assistant", "message": {"content": [
+                {"type": "text", "text": "Writing it."},
+                {"type": "tool_use", "name": "Write", "input": {"file_path": "/w/a.py", "content": "print(1)\n"}},
+                {"type": "tool_use", "name": "Edit", "input": {"file_path": "/w/a.py", "old_string": "1",
+                                                               "new_string": "2"}}]}},
+              {"id": "a2", "type": "assistant", "message": {"content": [
+                {"type": "tool_use", "name": "Write", "input": {"file_path": "/w/a.py", "content": "print(3)\n"}},
+                {"type": "tool_use", "name": "create_file", "input": {"path": "/out/n.md", "file_text": "# N"}}]}}]
+        out = self.run_events(ev)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(self.files(out[0][1]), ["File a.py (as written)", "File a.py (as written)",
+                                                 "File n.md (as written)"])
+        ids = self.ids(out[0][1])
+        self.assertEqual(len(set(ids)), 3)
+        self.assertEqual(self.be.chat_file(ids[0])[1], "print(1)\n")
+        self.assertEqual(self.be.chat_file(ids[1])[1], "print(3)\n")
+        self.assertEqual(self.be.chat_file(ids[2])[1], "# N")
+
+    def test_without_a_callback_as_before(self):
+        from backends import code_messages
+        ev = [{"id": "a1", "type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Write", "input": {"file_path": "/w/a.py", "content": "x"}}]}}]
+        self.assertEqual(code_messages(ev), [("A", "\x01" + __import__("backends").tool_summary(
+            ev[0]["message"]["content"]))])
+
+    def test_pictures_held_at_most_64_mb(self):
+        self.be.DATA_MAX = 1000
+        first = self.be._file_line("Attached picture 1.png", "k1", name="a.png", data=bytes(600)).split("\t")[0][3:]
+        second = self.be._file_line("Attached picture 2.png", "k2", name="b.png", data=bytes(600)).split("\t")[0][3:]
+        with self.assertRaises(RuntimeError):
+            self.be.chat_file(first)            # the oldest dropped
+        self.assertEqual(len(self.be.chat_file(second)[1]), 600)
+
+    def test_moved_chats_still_line_up(self):
+        from backends import merge_moved, FILE
+        classic = [("U", "Hello"), ("A", "Hi")]
+        session = [("U", "Hello\n\n" + FILE + "F1\tAttached picture 1.png"), ("A", "Hi"), ("U", "More")]
+        self.assertEqual(len(merge_moved(classic, session)), 3)

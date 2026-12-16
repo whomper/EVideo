@@ -610,6 +610,10 @@ private = aeragate.is_private
 class Session(library.LibraryCommands, socketserver.StreamRequestHandler):
     """one Atari's FTP conversation"""
     timeout = 900          # an idle line goes after 15 minutes
+    # each reply at once (TCP_NODELAY): a 150 and the 226 after it are two
+    # writes with nothing from EFTP between them, and with Nagle the 226
+    # waited for the Atari's delayed ACK, about 44 ms a listing or a file
+    disable_nagle_algorithm = True
 
     def setup(self):
         super().setup()
@@ -959,6 +963,7 @@ class Session(library.LibraryCommands, socketserver.StreamRequestHandler):
             self.reply(150, "sending %s" % p)
             c = self.data()
             last_cr = False
+            moved, t0 = 0, time.monotonic()
             try:
                 while True:
                     buf = f.read(32768)
@@ -975,11 +980,14 @@ class Session(library.LibraryCommands, socketserver.StreamRequestHandler):
                             buf, skip = buf[n:], skip - n
                     if buf:
                         c.sendall(buf)
+                        moved += len(buf)
                 ok = True
             except OSError:       # the Atari stopped it
                 ok = False
             finally:
                 c.close()
+                # (the dashboard's speeds: figures only, 16 Dec 2026)
+                aeragate.tell_rate(self.client_address[0], "out", moved, max(1, int((time.monotonic() - t0) * 1000)))
         finally:
             if isinstance(f, _FTPDataFile):
                 f.close(ok)
@@ -1002,11 +1010,13 @@ class Session(library.LibraryCommands, socketserver.StreamRequestHandler):
             self.reply(150, "ready for %s" % p)
             c = self.data()
             cr = False
+            moved, t0 = 0, time.monotonic()
             try:
                 while True:
                     buf = c.recv(32768)
                     if not buf:
                         break
+                    moved += len(buf)
                     if conv:      # CR LF -> LF for an SFTP server's text
                         if cr:
                             buf = b"\r" + buf
@@ -1023,6 +1033,7 @@ class Session(library.LibraryCommands, socketserver.StreamRequestHandler):
                 ok = False
             finally:
                 c.close()
+                aeragate.tell_rate(self.client_address[0], "in", moved, max(1, int((time.monotonic() - t0) * 1000)))
         finally:
             if isinstance(f, _FTPDataFile):
                 f.close(ok)

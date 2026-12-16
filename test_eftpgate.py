@@ -16,11 +16,13 @@ import io
 import os
 import shutil
 import socket
+import socketserver
 import subprocess
 import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 from unittest import mock
 
 import paramiko
@@ -245,6 +247,35 @@ def gateway(state, allow=None, allow_local=True, cafile=None, pasv=None):
     return srv, srv.server_address[1]
 
 
+class NagleTest(unittest.TestCase):
+    def test_control_socket_has_nodelay(self):
+        """each reply at once (TCP_NODELAY on the control connection): with
+        Nagle, a 226 after a 150 waited about 44 ms for a delayed ACK"""
+        seen = []
+
+        class Probe(eftpgate.Session):
+            def setup(self):
+                socketserver.StreamRequestHandler.setup(self)
+                seen.append(self.connection.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY))
+
+            def handle(self):
+                pass
+
+            def finish(self):
+                socketserver.StreamRequestHandler.finish(self)
+
+        srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Probe)
+        srv.daemon_threads = True
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with socket.create_connection(srv.server_address, timeout=3) as c:
+                c.recv(1)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        self.assertEqual(seen, [1])
+
+
 class Base(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -376,6 +407,17 @@ class SFTPTests(Base):
         self.put_text(f, "/pub/note.txt", b"hello\r\nworld\r\n" * 5000)
         self.assertEqual(open(os.path.join(self.home, "pub", "note.txt"), "rb").read(), b"hello\nworld\n" * 5000)
         f.quit()
+
+    def test_transfers_told_to_the_dashboard(self):
+        """each transfer's bytes and time, each way, and nothing else (16 Dec 2026)"""
+        told = []
+        with unittest.mock.patch.object(eftpgate.aeragate, "tell_rate", lambda *a: told.append(a)):
+            f = self.atari(self.port, self.user)
+            f.storbinary("STOR /pub/told.bin", io.BytesIO(self.data[:7000]))
+            self.get(f, "/pub/told.bin")
+            f.quit()
+        self.assertEqual([(a[0], a[1], a[2]) for a in told], [("127.0.0.1", "in", 7000), ("127.0.0.1", "out", 7000)])
+        self.assertTrue(all(isinstance(a[3], int) and a[3] >= 0 for a in told))
 
     def test_upload_resume_and_folders(self):
         f = self.atari(self.port, self.user)
