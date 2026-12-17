@@ -170,6 +170,9 @@ picture has changed so much that it no longer fits (a scene change, with a whole
 - `kbs` caps the rate: the Gateway raises the delta threshold (8, then 12, 16...) and then halves the frame
   rate before it goes over it. `kbs` defaults to what the preroll measured.
 - The sound is never left out: it goes first, and the picture's frames give way to it.
+- A network that stays short (decided 17 Dec 2026): the Gateway keeps more frames and accepts some smearing,
+  as it does; it doesn't drop frames to keep each picture clean. A band of the picture is sent again each
+  frame, changed or not, so that a trail left by the cut-off is gone within a couple of seconds (1.0).
 - Pause: the Atari stops reading; TCP holds the Gateway; after 10 minutes paused the Gateway closes, and the
   Atari resumes with a new `/play` at the time it stopped.
 - One encoder runs a stream; `--jobs` (2) streams at once; ffmpeg and the encoder at a low priority, with
