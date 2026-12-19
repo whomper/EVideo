@@ -3290,6 +3290,11 @@ unsigned long player_wait(void)
 		   wait a short while between turns, not none: a FireBee's 0.14 read
 		   the network 400 times a second for 25 KB/s, nine tenths of its time
 		   in the reads, 14 Dec 2026) */
+		/* (the request sent, the Gateway not yet answering, it fetching the video:
+		   the AES's wait a short while, not none: 7810 reads in 10 s went to
+		   nothing on a Falcon waiting for a YouTube answer, 19 Dec 2026) */
+		if (sock >= 0 && !have_head && !any_frame && state != PS_PLAYING)
+			return 10;
 		if (state == PS_PLAYING && sock >= 0 && !refill && !seeking && any_frame) {
 			unsigned long last = vc_last_ms(), c = clock_ms(tos_ms());
 			if (last != VC_NONE && last > c && last - c >= 4000)

@@ -510,31 +510,40 @@ long vs_write(const unsigned char *d, long n)
 			gain_tabs();
 		if (mu == 1) {
 			/* (Compact mono: a byte's sample to both sides, a lookup each,
-			   the volume in the table) */
-			short *o = (short *)p;
+			   the volume in the table; one long a sample, not two words:
+			   fewer instructions on the 68030's slow ST-RAM writes) */
+			unsigned long *o = (unsigned long *)p;
 			long i;
-			for (i = 0; i < k; i++)
-				o[2 * i] = o[2 * i + 1] = gul[d[i]];
+			for (i = 0; i < k; i++) {
+				unsigned long v = (unsigned short)gul[d[i]];
+				o[i] = v << 16 | v;
+			}
 		} else if (mu == 2) {
-			short *o = (short *)p;
-			long i;
-			for (i = 0; i < 2 * k; i++)
-				o[i] = gul[d[i]];
-		} else if (p12) {
-			/* (12-bit: three bytes, two samples, the first's 12 bits then the
-			   second's; each a lookup in the table that has the volume on it) */
-			short *o = (short *)p;
+			unsigned long *o = (unsigned long *)p;
 			const unsigned char *b = d;
 			long i;
-			for (i = 0; i < (p12 == 1 ? k : k * 2); i += 2, b += 3) {
-				short a = g12[b[0] << 4 | b[1] >> 4];
-				short c = g12[(b[1] & 0x0f) << 8 | b[2]];
-				if (p12 == 1) {
-					o[2 * i] = o[2 * i + 1] = a;	/* (mono: each to both sides) */
-					o[2 * i + 2] = o[2 * i + 3] = c;
-				} else {
-					o[i] = a;
-					o[i + 1] = c;
+			for (i = 0; i < k; i++, b += 2)
+				o[i] = (unsigned long)(unsigned short)gul[b[0]] << 16 | (unsigned short)gul[b[1]];
+		} else if (p12) {
+			/* (12-bit: three bytes, two samples, the first's 12 bits then the
+			   second's; each a lookup in the table that has the volume on it;
+			   longs written, a left-right pair each: mono a pair of the one
+			   sample twice, stereo one long) */
+			unsigned long *o = (unsigned long *)p;
+			const unsigned char *b = d;
+			long i, n3 = p12 == 1 ? k / 2 : k;	/* (three-byte units) */
+			if (p12 == 1) {
+				for (i = 0; i < n3; i++, b += 3) {
+					unsigned long a = (unsigned short)g12[b[0] << 4 | b[1] >> 4];
+					unsigned long c = (unsigned short)g12[(b[1] & 0x0f) << 8 | b[2]];
+					o[2 * i] = a << 16 | a;
+					o[2 * i + 1] = c << 16 | c;
+				}
+			} else {
+				for (i = 0; i < n3; i++, b += 3) {
+					unsigned long a = (unsigned short)g12[b[0] << 4 | b[1] >> 4];
+					unsigned long c = (unsigned short)g12[(b[1] & 0x0f) << 8 | b[2]];
+					o[i] = a << 16 | c;
 				}
 			}
 		} else
