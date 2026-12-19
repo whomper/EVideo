@@ -89,7 +89,15 @@ try:
     time.sleep(1)
     for k in range(a.turns):
         print(p.action("playing, turn %d" % (k + 1), lambda: None, settle=2))
-    print(p.action("Settings over the playing video", lambda: r.key("ctrl+comma"), settle=4))
+    # (the key lost while FAKESTNG works, as speed.py's settings_key says: the profile then runs to the app's
+    # next event call and shows nothing of the dialog: asked again until Settings is there)
+    for tries in range(5):
+        n = len(lines())
+        out = p.action("Settings over the playing video", lambda: r.key("ctrl+comma"), settle=4)
+        if any(l.startswith("EVIDEO settings") for l in lines()[n:]):
+            break
+        print("  (Settings didn't open: again)")
+    print(out)
     undo()
     time.sleep(2)
     if a.perf_click:
