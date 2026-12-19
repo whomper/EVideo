@@ -62,6 +62,7 @@ int vs_resume(void);		/* 0: another program has the sound now */
 void vs_poll(void);		/* each turn: the XBIOS's sound alone (the FireBee) */
 long vs_underruns(void);
 void vs_log10(void);		/* (Write a log) the sound's last 10 s, with the 10 s line */
+void vs_log_cost(unsigned long feed_ms);	/* (Write a log) where the sound's time went, in 10 s: after the player's time line */
 /* the volume (common's, snd.h: 0 silent to SND_VOL_MAX): the hardware's
    share set while the sound is taken, the rest on the samples as they
    are written */

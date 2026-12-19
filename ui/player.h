@@ -75,7 +75,7 @@ void main_title(const char *t);
    reads, TM_FRAMES the frames taken and shown, TM_SOUND the sound fed,
    TM_WINDOWS the Performance and library windows' turns; tm_turn_max the
    longest pass of the main loop */
-enum { TM_GEM, TM_READ, TM_FRAMES, TM_SOUND, TM_WINDOWS, TM_N };
+enum { TM_GEM, TM_READ, TM_FRAMES, TM_SOUND, TM_WINDOWS, TM_TAKE, TM_STEP, TM_N };
 extern unsigned long tm[TM_N], tm_mx[TM_N + 1], tm_turn_max, tm_evnt_mx;
 extern short tm_evnt_which, tm_evnt_msg;
 /* a part's time in the 10 s line: the sum and the longest once (TM_N: player_step whole) */

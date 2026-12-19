@@ -114,6 +114,11 @@ static long xb_play_ptr(void)
 }
 
 static long lg_written, lg_played, lg_silent, lg_under, lg_ptr = -1;
+/* (the sound's cost counts, told by vs_log_cost; see the tick) */
+/* (each stamp is a Supexec: only each fourth call is timed, in its parts p_*, and the 10 s figures are
+   those scaled by the bytes of all the calls over those of the timed ones) */
+static unsigned long c_calls, c_in, p_in, p_wr, p_unp, p_up, p_sc;
+static volatile unsigned long t_ticks, t_us, t_max;
 
 static void log_counts(const char *when)
 {
@@ -135,6 +140,27 @@ void vs_log10(void)
 {
 	if (on)
 		log_counts("in 10 s");
+}
+
+/* (the 10 s lines, after the player's time line: feed_ms is the player's own time in the sound's feed,
+   everything it did: the packets looked at, vs_write; the tick's and the counts since the last) */
+void vs_log_cost(unsigned long feed_ms)
+{
+	unsigned long n, us, mx, wr, unp, up_, sc;
+	if (!on)
+		return;
+	n = t_ticks, us = t_us, mx = t_max;
+	t_ticks = t_us = t_max = 0;
+	/* (scaled from the timed calls to all of them) */
+#define SCALED(x) (p_in ? (x) * (c_in >> 4) / ((p_in >> 4) + 1) : 0)
+	wr = SCALED(p_wr), unp = SCALED(p_unp), up_ = SCALED(p_up), sc = SCALED(p_sc);
+	evlog("sound work in 10 s: the feed %lu ms in %lu writes of %lu KB: unpacking %lu, up-sampling %lu, volume %lu, "
+	      "the ring's own %lu; the packets looked at %lu",
+	      feed_ms, c_calls, c_in / 1024, unp, up_, sc, wr > unp + up_ + sc ? wr - unp - up_ - sc : 0,
+	      feed_ms > wr ? feed_ms - wr : 0);
+	evlog("sound tick in 10 s: %lu ticks, %lu ms in them (%lu us each, the longest %lu us; other interrupts "
+	      "that came meanwhile count too)", n, us / 1000, n ? us / n : 0, mx);
+	c_calls = c_in = p_in = p_wr = p_unp = p_up = p_sc = 0;
 }
 
 void vs_setup(void)
@@ -324,14 +350,29 @@ long vs_rate16(void)
 	return 0;
 }
 
+/* the sound's cost, told in the log each 10 s (1.0, 19 Dec 2026: a real Falcon spent
+   a fifth to a third of its time on the sound, the emulated one 9%; where it goes, part by
+   part): the feed's calls and, in ms, the unpacking, the up-sampling (the FireBee's), the
+   volume (snd_scale), the rest of vs_write (the ring), and the tick's own time in
+   microseconds from Timer A's count (feed_us) */
+
 /* the tick (an interrupt: memory and the DMA only): the place, and
    silence where the ring runs short */
 static void tick(void)
 {
-	if (!playing)
-		return;
-	snd_update();
-	snd_quiet(lead);
+	long us;
+	feed_t0();
+	if (playing) {
+		snd_update();
+		snd_quiet(lead);
+	}
+	us = feed_us();
+	if (us < 0)
+		us = 0;
+	t_ticks++;
+	t_us += (unsigned long)us;
+	if ((unsigned long)us > t_max)
+		t_max = (unsigned long)us;
 }
 
 int vs_open(int kind, long r, unsigned long from_ms)
@@ -431,8 +472,13 @@ long vs_underruns(void) { return on ? snd_underruns : 0; }
 long vs_write(const unsigned char *d, long n)
 {
 	long took = 0;
+	unsigned long s0 = 0, s1 = 0, s2 = 0;
+	int probe;
 	if (!on)
 		return 0;
+	probe = (c_calls++ & 3) == 0;
+	if (probe)
+		s0 = tos_ms();
 	while (n >= ub) {
 		long room = snd_room(), k;
 		/* (where the volume goes on the samples, half a second ahead at
@@ -458,6 +504,8 @@ long vs_write(const unsigned char *d, long n)
 		k -= k % uf;		/* (whole units: 12-bit mono's pairs) */
 		if (k <= 0)
 			break;
+		if (probe)
+			s1 = tos_ms();
 		if (mu || p12)
 			gain_tabs();
 		if (mu == 1) {
@@ -491,6 +539,10 @@ long vs_write(const unsigned char *d, long n)
 			}
 		} else
 			memcpy(p, d, (size_t)(k * bpf));
+		if (probe) {
+			s2 = tos_ms();
+			p_unp += s2 - s1;
+		}
 		if (up > 1) {
 			/* (each frame made up frames, in steps from the one before
 			   it to it: a straight line, not a staircase, whose edges
@@ -521,13 +573,25 @@ long vs_write(const unsigned char *d, long n)
 				}
 				o[2 * j] = l1, o[2 * j + 1] = r1;	/* (the last exact) */
 			}
+			if (probe)
+				p_up += tos_ms() - s2;
 		}
-		if (!mu && !p12)
+		if (!mu && !p12) {
+			if (probe)
+				s2 = tos_ms();
 			snd_scale(p, k * up * bpf, form, gain);	/* (12-bit and Compact have it already) */
+			if (probe)
+				p_sc += tos_ms() - s2;
+		}
 		snd_wrote(k * up);
 		d += k / uf * ub;
 		n -= k / uf * ub;
 		took += k / uf * ub;
+	}
+	c_in += (unsigned long)took;
+	if (probe) {
+		p_wr += tos_ms() - s0;
+		p_in += (unsigned long)took;
 	}
 	return took;
 }

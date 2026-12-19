@@ -110,6 +110,8 @@ static long n_shown, n_late;		/* (the rigs: frames shown, and shown later than a
 static unsigned long c_shown, c_late, c_bytes, c_busy;
 unsigned long tm[TM_N], tm_mx[TM_N + 1], tm_turn_max, tm_evnt_mx;
 short tm_evnt_which, tm_evnt_msg;
+static unsigned long read_cheap = 5;	/* READ_CHEAP: 5 ms, 15 on a 68020 or better (player_init) */
+static unsigned long n_reads;		/* the network reads of the last 10 s, for the log */
 /* a pause after which the Gateway's connection is taken as gone: its
    PAUSE_MAX is 600 s, a little before it */
 #define PAUSE_DROPPED 570000UL
@@ -301,8 +303,13 @@ static void *cache_alloc(long n)
 void player_init(void)
 {
 	long free_ = (long)Malloc(-1L);
-	if (get_cookie(0x5F435055L) >= 20)	/* '_CPU' */
+	if (get_cookie(0x5F435055L) >= 20) {	/* '_CPU' */
 		turn_ms = BG_SLICE_030 - 5;
+		/* (the reads between a turn's parts: on a 68020 or better where a read costs up to 15 ms, as a
+		   real card's does through STinG, not 5: a read each turn only held STinG's window of 4380 bytes
+		   to 55 KB/s on a Falcon, 1.0) */
+		read_cheap = 15;
+	}
 	switch (planes) {
 	case 1: fmt = AVS_MONO; gbs = 2; shift = 1; break;
 	case 2: fmt = AVS_ST2; gbs = 4; shift = 2; break;
@@ -2530,6 +2537,7 @@ static long net_once(void)
 	if (g > lg_gap)
 		lg_gap = g;
 	n = udp_on ? udp_once() : net_read(sock, ring + wr, cap - wr);
+	n_reads++;
 	rd_last = tos_ms();
 	TM_ADD(TM_READ, rd_last - t);
 	return n;
@@ -2544,7 +2552,7 @@ static long net_once(void)
    call (the rigs' FAKESTNG, through a serial line) doubled an 8 MHz ST's
    turns with it; STinG's own copies what its interrupt took */
 #define READ_GAP 15
-#define READ_CHEAP 5
+#define READ_CHEAP read_cheap
 static void pump(void)
 {
 	long n;
@@ -3121,17 +3129,27 @@ void player_step(void)
 		vs_log10();
 		snd_short_check(now, dt);
 		{
-			unsigned long known = tm[TM_GEM] + tm[TM_READ] + tm[TM_FRAMES] + tm[TM_SOUND] + tm[TM_WINDOWS];
-			evlog("10 s time: GEM's event call %lu ms, reads %lu, frames %lu, sound %lu, windows %lu, "
-			      "the rest %lu; the longest turn %lu ms", tm[TM_GEM], tm[TM_READ], tm[TM_FRAMES], tm[TM_SOUND],
-			      tm[TM_WINDOWS], dt > known ? dt - known : 0, tm_turn_max);
+			unsigned long known = tm[TM_GEM] + tm[TM_READ] + tm[TM_FRAMES] + tm[TM_SOUND] + tm[TM_WINDOWS] +
+					      tm[TM_TAKE];
+			unsigned long inside = tm[TM_READ] + tm[TM_FRAMES] + tm[TM_SOUND] + tm[TM_TAKE];
+			evlog("10 s time: GEM's event call %lu ms, reads %lu (%lu calls), frames %lu, sound %lu, windows %lu, "
+			      "packets taken into memory %lu, the rest %lu; the longest turn %lu ms", tm[TM_GEM], tm[TM_READ], n_reads,
+			      tm[TM_FRAMES], tm[TM_SOUND], tm[TM_WINDOWS], tm[TM_TAKE], dt > known ? dt - known : 0,
+			      tm_turn_max);
+			/* (the rest in two: the player's step whole, less the parts above, and what is
+			   outside the event call, the windows and the step: the menus, the AES calls between) */
+			evlog("10 s rest: the player's step %lu ms whole, its own other work %lu; outside the event call, "
+			      "the windows and the step %lu", tm[TM_STEP], tm[TM_STEP] > inside ? tm[TM_STEP] - inside : 0,
+			      dt > tm[TM_GEM] + tm[TM_WINDOWS] + tm[TM_STEP] ? dt - tm[TM_GEM] - tm[TM_WINDOWS] - tm[TM_STEP] : 0);
+			vs_log_cost(tm[TM_SOUND]);
 			evlog("10 s longest once: GEM's event call %lu ms, a read %lu, a frame %lu, the sound %lu, "
 			      "windows %lu, the player's step %lu; the event call alone %lu (events %x, message %d)",
-			      tm_mx[TM_GEM], tm_mx[TM_READ], tm_mx[TM_FRAMES], tm_mx[TM_SOUND], tm_mx[TM_WINDOWS], tm_mx[TM_N],
+			      tm_mx[TM_GEM], tm_mx[TM_READ], tm_mx[TM_FRAMES], tm_mx[TM_SOUND], tm_mx[TM_WINDOWS], tm_mx[TM_STEP],
 			      tm_evnt_mx, tm_evnt_which, tm_evnt_msg);
 			tm_evnt_mx = 0;
 			memset(tm, 0, sizeof(tm));
 			memset(tm_mx, 0, sizeof(tm_mx));
+			n_reads = 0;
 			tm_turn_max = 0;
 		}
 		if (udp_on)
@@ -3185,6 +3203,7 @@ void player_step(void)
 	if (got_header && rd < wr && state != PS_IDLE && state != PS_PAUSED) {
 		unsigned long t = tos_ms();
 		take();
+		TM_ADD(TM_TAKE, tos_ms() - t);
 		c_busy += tos_ms() - t;
 		c_var += tos_ms() - t;
 		pump();		/* (STinG's window taken between the frame and the rest) */

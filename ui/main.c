@@ -686,8 +686,7 @@ int app_main(void)
 			lib_step();	/* (the library's rows it waits for, then a picture) */
 			t2 = tos_ms();
 			player_step();
-			if (tos_ms() - t2 > tm_mx[TM_N])
-				tm_mx[TM_N] = tos_ms() - t2;
+			TM_ADD(TM_STEP, tos_ms() - t2);
 		} else
 			t2 = tos_ms();
 		TM_ADD(TM_WINDOWS, t2 - t1);

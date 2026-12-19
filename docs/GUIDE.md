@@ -95,8 +95,14 @@ opens a second, small one (see [[The Performance window]]).
   1440 ms ready" (the rate the video came at, the longest wait between two reads of the network, the
   frames shown and how many came late, and how much of the video was ready ahead), and after it where
   those 10 seconds went: "10 s time: GEM's event call 2830 ms, reads 1710, frames 1020, sound 1390,
-  windows 120, the rest 2945; the longest turn 45 ms", and the longest single time of each. Send it with
-  a report of a fault.
+  windows 120, packets taken into memory 640, the rest 2305; the longest turn 45 ms", and the longest
+  single time of each. The next lines split the rest and the sound: "10 s rest: the player's step 6100 ms
+  whole, its own other work 900; outside the event call, the windows and the step 120" (the player's own
+  work apart from what is counted above, and what lies outside it), "sound work in 10 s: the feed 1390 ms
+  in 310 writes of 190 KB: unpacking 800, up-sampling 0, volume 0, the ring's own 190; the packets looked
+  at 400" (the sound's time by part) and "sound tick in 10 s: 2400 ticks, 260 ms in them (108 us each, the
+  longest 16000 us; other interrupts that came meanwhile count too)" (the sound's own interrupt). Send them
+  with a report of a fault.
 - **Help:** EVideo help (Help), this guide; Keys...
 
 ## The library
@@ -120,7 +126,8 @@ is used for that once and kept nowhere; EVideo keeps the key Jellyfin gives.
 
 ## The Performance window
 
-**View > Performance** shows how EVideo keeps up with the video, each second:
+**View > Performance** shows how EVideo keeps up with the video, each second while it is the window on
+top, and each 5 seconds while another window is (the window's drawing then takes none of the video's time):
 
 - **The processor** (68000, 68030 ...): the share of its time EVideo's work takes: the video's data
   read, kept in memory and drawn. The meter turns yellow, then red, near the top; the mark that stays
@@ -275,7 +282,13 @@ carries EVideo's short reports. On a network that loses a frame now and then, a 
 again while the video plays on from what is ready, where TCP stops for a quarter of a second each time,
 and it takes about half the processor TCP does. Where no datagram comes (a firewall, an older stack) or the
 network loses too much, EVideo goes on over TCP by itself, from the same place; the Performance window's
-line says which way, and the log why. **Network: TCP** in Settings, Gateway, keeps to TCP.
+line says which way, and the log why. **Network: TCP** in Settings, Gateway, keeps to TCP. With a Gateway
+newer than 2.1 (video service 1.9) the datagrams go in pairs, which a network card that holds four frames
+takes better, and the rate rises while at most one datagram in forty is lost.
+
+With that Gateway each frame also carries a sixteenth of the picture exactly, a different sixteenth each
+time round, so that a change too small to send at the picture's threshold (when the network is short, the
+Gateway keeps more frames and sends only the larger changes) doesn't stay unsent for long.
 
 With AERA Gateway 1.94 or later, the Gateway reads a video site ahead of the video (a pause of the site
 of a minute or so goes unseen), looks a video up again by itself when the site refuses its address
