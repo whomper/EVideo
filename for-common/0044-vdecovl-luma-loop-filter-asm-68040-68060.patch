@@ -1,0 +1,525 @@
+From 423f9e18ee093c8e69b10a0e02c532ded1619f57 Mon Sep 17 00:00:00 2001
+From: AERA | Erez Yaary <yaary@me.com>
+Date: Sat, 19 Dec 2026 17:55:09 +0000
+Subject: [PATCH] vdecovl: the luma loop filter in assembly for the 68040 and
+ 68060 (task 24, kernel 2)
+
+h264_v/h_loop_filter_luma (8-bit) call vdec_lf_luma8 (vdecovl/lf_m68k.S)
+in the standard overlay's build alone (VDEC_LF_ASM); the ColdFire's keeps
+the C, which stays in the file. ffmpeg patches/0004 and its README row;
+tests/vdec/test_lf.c under qemu-m68k -cpu m68040 and m68060: 13440 cases,
+every alpha, beta and tc0 group kind, v and h, strides and offsets, six
+kinds of pixels, the whole buffer byte for byte against FFmpeg's C (and
+it fails on a deliberately wrong reference). tests/vdec passes (36 ok).
+SUMS: the two overlays' new SHA-256s.
+
+Under QEMU m68060, 2 s of a clip with its AAC, instructions in the
+overlay: 426x240 283.0 M -> 276.2 M (-2.4%), the two loop filters 26.3 M
+-> 19.3 M; 256x144 141.1 M -> 138.5 M (-1.8%). Instructions under QEMU,
+not seconds on a real machine. Under the 3% checkpoint the hub set.
+---
+ tests/vdec/Makefile                           |  10 +-
+ tests/vdec/test_lf.c                          | 130 +++++++++++++
+ third_party/ffmpeg/README.md                  |   1 +
+ .../ffmpeg/libavcodec/h264dsp_template.c      |  14 ++
+ .../0004-h264dsp-luma-loop-filter-m68k.patch  |  46 +++++
+ vdecovl/Makefile                              |  11 +-
+ vdecovl/SUMS                                  |   2 +-
+ vdecovl/lf_m68k.S                             | 184 ++++++++++++++++++
+ 8 files changed, 394 insertions(+), 4 deletions(-)
+ create mode 100644 tests/vdec/test_lf.c
+ create mode 100644 third_party/ffmpeg/patches/0004-h264dsp-luma-loop-filter-m68k.patch
+ create mode 100644 vdecovl/lf_m68k.S
+
+diff --git a/tests/vdec/Makefile b/tests/vdec/Makefile
+index 61538fc..73f027f 100644
+--- a/tests/vdec/Makefile
++++ b/tests/vdec/Makefile
+@@ -54,10 +54,18 @@ $(B)/test_chroma: test_chroma.c $(FF)/libavcodec/h264chroma.c $(FF)/libavcodec/h
+ 	@mkdir -p $(B)
+ 	cc $(HOSTFL) -I$(OVL)/ffconfig/host -I$(FF) -DHAVE_AV_CONFIG_H $(FFDEF) -w -o $@ test_chroma.c
+ 
+-all: $(B)/test_chroma $(B)/test_host $(addsuffix /test_ovl,$(addprefix $(B)/,$(NAMES)))
++# the 68040/68060 loop filter in assembly (vdecovl/lf_m68k.S) against FFmpeg's C: test_lf.c, freestanding, qemu-m68k
++$(B)/test_lf: test_lf.c $(OVL)/lf_m68k.S
++	@mkdir -p $(B)
++	$(CC) -m68040 -mtune=68060 -O2 -ffreestanding -fno-builtin -nostdlib -static -fno-pic -fno-pie -fno-stack-protector \
++	  -Wl,--no-warn-rwx-segments -Wl,-z,noexecstack -o $@ test_lf.c $(OVL)/lf_m68k.S
++
++all: $(B)/test_lf $(B)/test_chroma $(B)/test_host $(addsuffix /test_ovl,$(addprefix $(B)/,$(NAMES)))
+ 
+ test: all
+ 	$(B)/test_chroma
++	qemu-m68k -cpu m68040 $(B)/test_lf
++	qemu-m68k -cpu m68060 $(B)/test_lf
+ 	python3 run.py $(B)
+ 
+ clean:
+diff --git a/tests/vdec/test_lf.c b/tests/vdec/test_lf.c
+new file mode 100644
+index 0000000..8b11f42
+--- /dev/null
++++ b/tests/vdec/test_lf.c
+@@ -0,0 +1,130 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Copyright (C) 2026 AERA | Erez Yaary
++/* vdec_lf_luma8 (lf_m68k.S) against FFmpeg's C h264_loop_filter_luma (8-bit),
++   under qemu-m68k -cpu m68040 and m68060: every alpha and beta of a set that
++   covers the edges (0, 1, 2, small, mid, 255), tc0 groups of -1 (skipped), 0,
++   1, a few, 25 and mixes, six kinds of pixels (flat, a slow walk, noise, the
++   extremes, a step at the edge with noise, a ramp), across (v) and along (h)
++   the edge, a stride of 16..21 and the line the filter starts at moved by 0..3:
++   the whole buffer the same after, byte for byte. Freestanding: Linux's
++   write and exit by trap. */
++typedef unsigned char u8;
++typedef signed char s8;
++void vdec_lf_luma8(u8 *pix, long xstride, long ystride, int inner_iters, int alpha, int beta, s8 *tc0);
++
++static int clip(int a, int lo, int hi) { return a < lo ? lo : a > hi ? hi : a; }
++static int fabs_(int a) { return a < 0 ? -a : a; }
++static void ref(u8 *pix, long xstride, long ystride, int inner_iters, int alpha, int beta, s8 *tc0)
++{
++    int i, d;
++    for (i = 0; i < 4; i++) {
++        const int tc_orig = tc0[i];
++        if (tc_orig < 0) {
++            pix += inner_iters * ystride;
++            continue;
++        }
++        for (d = 0; d < inner_iters; d++) {
++            const int p0 = pix[-1 * xstride], p1 = pix[-2 * xstride], p2 = pix[-3 * xstride];
++            const int q0 = pix[0], q1 = pix[1 * xstride], q2 = pix[2 * xstride];
++            if (fabs_(p0 - q0) < alpha && fabs_(p1 - p0) < beta && fabs_(q1 - q0) < beta) {
++                int tc = tc_orig, i_delta;
++                if (fabs_(p2 - p0) < beta) {
++                    if (tc_orig)
++                        pix[-2 * xstride] = p1 + clip(((p2 + ((p0 + q0 + 1) >> 1)) >> 1) - p1, -tc_orig, tc_orig);
++                    tc++;
++                }
++                if (fabs_(q2 - q0) < beta) {
++                    if (tc_orig)
++                        pix[xstride] = q1 + clip(((q2 + ((p0 + q0 + 1) >> 1)) >> 1) - q1, -tc_orig, tc_orig);
++                    tc++;
++                }
++                i_delta = clip((((q0 - p0) * 4) + (p1 - q1) + 4) >> 3, -tc, tc);
++                pix[-xstride] = clip(p0 + i_delta, 0, 255);
++                pix[0] = clip(q0 - i_delta, 0, 255);
++            }
++            pix += ystride;
++        }
++    }
++}
++
++static unsigned long rnd = 987654321;
++static int r(void) { rnd = rnd * 1103515245 + 12345; return (rnd >> 16) & 0x7fff; }
++
++static long sys(long n, long a, long b, long c)
++{
++    register long d0 __asm__("d0") = n, d1 __asm__("d1") = a, d2 __asm__("d2") = b, d3 __asm__("d3") = c;
++    __asm__ volatile("trap #0" : "+r"(d0) : "r"(d1), "r"(d2), "r"(d3) : "memory");
++    return d0;
++}
++static void say(const char *s, long v)
++{
++    char b[96]; int n = 0, i; char t[12];
++    while (*s) b[n++] = *s++;
++    if (v >= 0) {
++        int k = 0;
++        if (!v) t[k++] = '0';
++        while (v) { t[k++] = '0' + v % 10; v /= 10; }
++        while (k) b[n++] = t[--k];
++    }
++    b[n++] = '\n';
++    (void)i;
++    sys(4, 1, (long)b, n);
++}
++
++#define W 64
++static u8 a[W * W], b[W * W];
++
++static void fill(int mode)
++{
++    int i, v = 128;
++    for (i = 0; i < W * W; i++) {
++        switch (mode) {
++        case 0: v = 77; break;
++        case 1: v = clip(v + (r() % 5) - 2, 0, 255); break;
++        case 2: v = r() & 255; break;
++        case 3: v = (r() & 1) ? 255 : 0; break;
++        case 4: v = clip(((i % W) < 32 ? 100 : 140) + (r() % 7) - 3, 0, 255); break;
++        default: v = clip((i % W) * 4 + (r() % 3), 0, 255); break;
++        }
++        a[i] = b[i] = (u8)v;
++    }
++}
++
++void cmain(void)
++{
++    static const int al[] = {0, 1, 2, 3, 7, 15, 40, 100, 254, 255};
++    static const int be[] = {0, 1, 2, 4, 10, 20, 60, 255};
++    static const s8 tcs[] = {-1, 0, 1, 3, 6, 13, 25};
++    long cases = 0, bad = 0;
++    int ia, ib, mode, orient, rep, st, off, g;
++    for (ia = 0; ia < 10; ia++)
++        for (ib = 0; ib < 8; ib++)
++            for (mode = 0; mode < 6; mode++)
++                for (orient = 0; orient < 2; orient++)
++                    for (rep = 0; rep < 14; rep++) {
++                        s8 tc[4];
++                        for (g = 0; g < 4; g++)
++                            tc[g] = rep < 7 ? tcs[rep] : tcs[r() % 7];
++                        st = 16 + (r() % 6);
++                        off = r() & 3;
++                        fill(mode);
++                        {
++                            long xs = orient ? 1 : st, ys = orient ? st : 1;
++                            u8 *pa = a + 8 * W + 8 + off, *pb = b + 8 * W + 8 + off;
++                            if (orient == 0) { xs = W; ys = 1; } else { xs = 1; ys = W; }
++                            vdec_lf_luma8(pa, xs, ys, 4, al[ia], be[ib], tc);
++                            ref(pb, xs, ys, 4, al[ia], be[ib], tc);
++                        }
++                        cases++;
++                        {
++                            int i, d = 0;
++                            for (i = 0; i < W * W; i++) d |= a[i] != b[i];
++                            if (d && bad++ < 5) {
++                                say("FAIL alpha ", al[ia]); say(" beta ", be[ib]); say(" mode ", mode); say(" orient ", orient);
++                            }
++                        }
++                    }
++    say(bad ? "FAIL cases " : "ok   luma loop filter, assembly and C: cases ", cases);
++    sys(1, bad != 0, 0, 0);
++}
++__asm__(".globl _start\n_start:\n\tjsr cmain\n");
+diff --git a/third_party/ffmpeg/README.md b/third_party/ffmpeg/README.md
+index 8de028f..eaa2313 100644
+--- a/third_party/ffmpeg/README.md
++++ b/third_party/ffmpeg/README.md
+@@ -47,3 +47,4 @@ sent upstream.
+ | `0001-tx-tables-up-to-2048.patch` | Memory: `libavutil/tx_template.c` keeps a table for every power of two up to 2^21 points, 17 MB of BSS for the Atari. Its tables and split-radix codelets are cut to 2048: AAC's decoder sets up its transforms when it opens (96 to 1024 points, its LTP's 1024, SBR's 64 and 32), whatever the stream; a larger power of two is still made, by FFmpeg's slower kinds of transform with no table of its own, and right, as `tests/vdec` checks. VDEC.OVL's BSS 17 MB -> 386 KB. |
+ | `0002-m68k-get-cabac.patch` | Speed: CABAC's `get_cabac_inline` for the 68020 and better and the ColdFire in GCC's inline assembly (`libavcodec/m68k/cabac.h`, included by `cabac_functions.h` on m68k as x86's and arm's are), `get_cabac` inlined on m68k: low and range kept in registers, each table through a register of its own. The same bits as the C (`tests/vdec`: the host's pictures on the 68060, 68040 and ColdFire). Under QEMU, 2 s of a 256x144 clip: CABAC 37.9 M -> 34.1 M instructions on a 68060, 40.5 M -> 36.4 M on the ColdFire. `VDEC_NO_CABAC_ASM` leaves it out. |
+ | `0003-h264chroma-mc8-separable.patch` | Speed: the 8-wide chroma motion compensation (put and avg) in its separable form, two multiplies and one byte read a pixel instead of four (one multiply, or none, where x or y is 0): the same pixels (`tests/vdec`). Under QEMU on a 68060, 2 s of a 426x240 clip: the overlay 299.7 M -> 283.0 M instructions, `put_h264_chroma_mc8_8_c` 21.6 M -> 10.3 M, `avg_` 16.2 M -> 10.8 M. |
++| `0004-h264dsp-luma-loop-filter-m68k.patch` | Speed: `h264_v_loop_filter_luma` and `_h_` (8-bit) call `vdec_lf_luma8` (`common/vdecovl/lf_m68k.S`, assembly for the 68040 and 68060) where `VDEC_LF_ASM` is defined, the standard overlay's build alone; the ColdFire's keeps the C, which stays. The same bytes (`tests/vdec/test_lf.c`: every alpha, beta and tc0 case). Under QEMU on a 68060, 2 s of a 426x240 clip: the two filters 26.3 M -> 19.3 M instructions, the overlay 283.0 M -> 276.2 M. |
+diff --git a/third_party/ffmpeg/libavcodec/h264dsp_template.c b/third_party/ffmpeg/libavcodec/h264dsp_template.c
+index fe23a2c..5e19a88 100644
+--- a/third_party/ffmpeg/libavcodec/h264dsp_template.c
++++ b/third_party/ffmpeg/libavcodec/h264dsp_template.c
+@@ -149,6 +149,19 @@ static av_always_inline av_flatten void FUNCC(h264_loop_filter_luma)(uint8_t *p_
+         }
+     }
+ }
++#if BIT_DEPTH == 8 && defined(VDEC_LF_ASM)
++/* the 68040/68060's loop filter in assembly (vdecovl/lf_m68k.S): the same
++   bytes as h264_loop_filter_luma above, which stays for the other builds */
++void vdec_lf_luma8(uint8_t *pix, long xstride, long ystride, int inner_iters, int alpha, int beta, int8_t *tc0);
++static void FUNCC(h264_v_loop_filter_luma)(uint8_t *pix, ptrdiff_t stride, int alpha, int beta, int8_t *tc0)
++{
++    vdec_lf_luma8(pix, stride, 1, 4, alpha, beta, tc0);
++}
++static void FUNCC(h264_h_loop_filter_luma)(uint8_t *pix, ptrdiff_t stride, int alpha, int beta, int8_t *tc0)
++{
++    vdec_lf_luma8(pix, 1, stride, 4, alpha, beta, tc0);
++}
++#else
+ static void FUNCC(h264_v_loop_filter_luma)(uint8_t *pix, ptrdiff_t stride, int alpha, int beta, int8_t *tc0)
+ {
+     FUNCC(h264_loop_filter_luma)(pix, stride, sizeof(pixel), 4, alpha, beta, tc0);
+@@ -157,6 +170,7 @@ static void FUNCC(h264_h_loop_filter_luma)(uint8_t *pix, ptrdiff_t stride, int a
+ {
+     FUNCC(h264_loop_filter_luma)(pix, sizeof(pixel), stride, 4, alpha, beta, tc0);
+ }
++#endif
+ static void FUNCC(h264_h_loop_filter_luma_mbaff)(uint8_t *pix, ptrdiff_t stride, int alpha, int beta, int8_t *tc0)
+ {
+     FUNCC(h264_loop_filter_luma)(pix, sizeof(pixel), stride, 2, alpha, beta, tc0);
+diff --git a/third_party/ffmpeg/patches/0004-h264dsp-luma-loop-filter-m68k.patch b/third_party/ffmpeg/patches/0004-h264dsp-luma-loop-filter-m68k.patch
+new file mode 100644
+index 0000000..8751554
+--- /dev/null
++++ b/third_party/ffmpeg/patches/0004-h264dsp-luma-loop-filter-m68k.patch
+@@ -0,0 +1,46 @@
++From: AERA | Erez Yaary <yaary@me.com>
++Subject: [PATCH] h264dsp: the luma loop filter in assembly for the 68040 and 68060 (VDEC.OVL)
++
++h264_v_loop_filter_luma and h264_h_loop_filter_luma, 8-bit, call
++vdec_lf_luma8 (vdecovl/lf_m68k.S) where VDEC_LF_ASM is defined: the
++standard (68040/68060) overlay's build only; the ColdFire's and any other
++build keep the C, which stays in the file. The assembly reads the bytes as
++the tests need them (p2 and q2 only for lines that pass) and tests
++|a| < alpha as one unsigned compare, (a + alpha - 1) < (2 alpha - 1): no
++absolute value. Byte for byte the same (tests/vdec test_lf.c). Under QEMU
++m68060, 2 s of a 426x240 clip with its AAC: the two loop filters 26.3 M
++-> 19.3 M instructions, the overlay 283.0 M -> 276.2 M (-2.4%); 256x144:
++141.1 M -> 138.5 M (-1.8%).
++---
++diff --git a/libavcodec/h264dsp_template.c b/libavcodec/h264dsp_template.c
++index fe23a2cff1..5e19a888ec 100644
++--- a/libavcodec/h264dsp_template.c
+++++ b/libavcodec/h264dsp_template.c
++@@ -149,6 +149,19 @@ static av_always_inline av_flatten void FUNCC(h264_loop_filter_luma)(uint8_t *p_
++         }
++     }
++ }
+++#if BIT_DEPTH == 8 && defined(VDEC_LF_ASM)
+++/* the 68040/68060's loop filter in assembly (vdecovl/lf_m68k.S): the same
+++   bytes as h264_loop_filter_luma above, which stays for the other builds */
+++void vdec_lf_luma8(uint8_t *pix, long xstride, long ystride, int inner_iters, int alpha, int beta, int8_t *tc0);
+++static void FUNCC(h264_v_loop_filter_luma)(uint8_t *pix, ptrdiff_t stride, int alpha, int beta, int8_t *tc0)
+++{
+++    vdec_lf_luma8(pix, stride, 1, 4, alpha, beta, tc0);
+++}
+++static void FUNCC(h264_h_loop_filter_luma)(uint8_t *pix, ptrdiff_t stride, int alpha, int beta, int8_t *tc0)
+++{
+++    vdec_lf_luma8(pix, 1, stride, 4, alpha, beta, tc0);
+++}
+++#else
++ static void FUNCC(h264_v_loop_filter_luma)(uint8_t *pix, ptrdiff_t stride, int alpha, int beta, int8_t *tc0)
++ {
++     FUNCC(h264_loop_filter_luma)(pix, stride, sizeof(pixel), 4, alpha, beta, tc0);
++@@ -157,6 +170,7 @@ static void FUNCC(h264_h_loop_filter_luma)(uint8_t *pix, ptrdiff_t stride, int a
++ {
++     FUNCC(h264_loop_filter_luma)(pix, sizeof(pixel), stride, 4, alpha, beta, tc0);
++ }
+++#endif
++ static void FUNCC(h264_h_loop_filter_luma_mbaff)(uint8_t *pix, ptrdiff_t stride, int alpha, int beta, int8_t *tc0)
++ {
++     FUNCC(h264_loop_filter_luma)(pix, sizeof(pixel), stride, 2, alpha, beta, tc0);
+diff --git a/vdecovl/Makefile b/vdecovl/Makefile
+index e80f019..35898f0 100644
+--- a/vdecovl/Makefile
++++ b/vdecovl/Makefile
+@@ -42,6 +42,10 @@ LDOVL = -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,ovl.ld -Wl,-e,vdecovl
+ CPUS    := 040 fb
+ CPU_040 := -m68040 -mtune=68060
+ CPU_fb  := -mcpu=5475
++# (the 68040 build's loop filter in assembly, lf_m68k.S: patch 0004 of
++# third_party/ffmpeg; the C stays for the ColdFire's and any other build)
++FFASM_040 := -DVDEC_LF_ASM
++ASMOBJ_040 := $(B)/040/lf_m68k.o
+ HDRS    := $(wildcard include/*.h include/sys/*.h) $(C)/src/vdec.h $(C)/src/vdecovl.h ffsrc.mk
+ 
+ all: $(B)/vdec.ovl
+@@ -50,10 +54,10 @@ all: $(B)/vdec.ovl
+ define cpu
+ $(1)_FF   := $(addprefix $(B)/$(1)/ff/,$(FF_SRC:.c=.o))
+ $(1)_LIBM := $(addprefix $(B)/$(1)/libm/,$(notdir $(LIBM_SRC:.c=.o)))
+-$(1)_OWN  := $(B)/$(1)/head.o $(B)/$(1)/vdec.o $(B)/$(1)/vdec_libc.o $(B)/$(1)/ll64.o
++$(1)_OWN  := $(B)/$(1)/head.o $(B)/$(1)/vdec.o $(B)/$(1)/vdec_libc.o $(B)/$(1)/ll64.o $$(ASMOBJ_$(1))
+ $(B)/$(1)/ff/%.o: $(FF)/%.c $(HDRS)
+ 	@mkdir -p $$(@D)
+-	$(CC) $$(CPU_$(1)) $$(BASE) $$(FFINC) $$(FFWARN) -c $$< -o $$@
++	$(CC) $$(CPU_$(1)) $$(BASE) $$(FFINC) $$(FFWARN) $$(FFASM_$(1)) -c $$< -o $$@
+ $(B)/$(1)/libm/%.o: $(LIBM)/src/%.c
+ 	@mkdir -p $$(@D)
+ 	$(CC) $$(CPU_$(1)) $$(BASE) -I$(LIBM)/include -I$(C)/atari/include -include features.h -I$(LIBM)/src -w -c $$< -o $$@
+@@ -73,6 +77,9 @@ $(B)/$(1)/vdec.elf: $$($(1)_OWN) $$($(1)_FF) $$($(1)_LIBM) ovl.ld
+ 	$(CC) $$(CPU_$(1)) $$(LDOVL) -Wl,-Map,$$@.map -o $$@ $$($(1)_OWN) $$($(1)_FF) $$($(1)_LIBM)
+ endef
+ $(foreach c,$(CPUS),$(eval $(call cpu,$(c))))
++$(B)/040/lf_m68k.o: lf_m68k.S
++	@mkdir -p $(@D)
++	$(CC) $(CPU_040) -c $< -o $@
+ 
+ # nothing in the standard one's code that a 68060 traps (no060.py: each
+ # object's code, before the link puts read-only data among it)
+diff --git a/vdecovl/SUMS b/vdecovl/SUMS
+index 1525c57..5cca64e 100644
+--- a/vdecovl/SUMS
++++ b/vdecovl/SUMS
+@@ -1,2 +1,2 @@
+-3878a7e8af8633e5b028da66c85acddf54732ae27a09dc1f750223900d38ae24  vdec.ovl
++d655b8d8024629f49f6d0349c0c996417ecea0edf1dce7c81dd3f8ab4a43cb1f  vdec.ovl
+ 9d0531da1cf85f1c9a80b60f4f4e23c3fe68fab895f7eccf7289a1de4f39f488  vdecfb.ovl
+diff --git a/vdecovl/lf_m68k.S b/vdecovl/lf_m68k.S
+new file mode 100644
+index 0000000..310498b
+--- /dev/null
++++ b/vdecovl/lf_m68k.S
+@@ -0,0 +1,184 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++   Copyright (C) 2026 AERA | Erez Yaary */
++/* H.264's luma loop filter (the normal one, not intra), 8-bit, for a 68040
++   and a 68060: FFmpeg's h264_loop_filter_luma (libavcodec/h264dsp_template.c)
++   as the C has it, line for line, the same bytes written.
++
++       void vdec_lf_luma8(uint8_t *pix, long xstride, long ystride,
++                          int inner_iters, int alpha, int beta, int8_t *tc0);
++
++   (the build for the 68000 and the 68030 never has it; patch 0004's
++   VDEC_LF_ASM is set for the 68040 build alone). What it does a line:
++   |p0-q0| < alpha, |p1-p0| < beta, |q1-q0| < beta each as one unsigned
++   compare, (a + alpha - 1) < (2 alpha - 1): no absolute value; the bytes
++   read as they are needed, p2 and q2 only for the lines that pass. Registers:
++   a0 the line's q0, a2 -x, a3 -2x, a4 -3x, a5 x, a6 2x (x the stride across
++   the edge); d0 p0, d1 q0, d2 p1, d3 q1, d5 p2 or q2 (their top bytes always
++   0: only move.b writes them), d4 and d6 temporaries, d7 tc.
++   The stack: 0 alpha-1, 4 2alpha-1, 8 beta-1, 12 2beta-1, 20 the group's
++   lines left, 24 tc0, 28 -tc0, 32 the groups left. */
++	.text
++	.globl	vdec_lf_luma8
++	.type	vdec_lf_luma8,@function
++vdec_lf_luma8:
++	moveml	%d2-%d7/%a2-%a6,%sp@-
++	lea	%sp@(-40),%sp
++	| (now: pix 88, xstride 92, ystride 96, inner 100, alpha 104, beta 108, tc0 112)
++	movel	%sp@(104),%d0
++	jeq	.Lout			| (alpha 0: no line passes)
++	movel	%sp@(108),%d1
++	jeq	.Lout			| (beta 0 too)
++	movel	%d0,%d2
++	subql	#1,%d2
++	movel	%d2,%sp@(0)
++	addl	%d0,%d2
++	movel	%d2,%sp@(4)
++	movel	%d1,%d2
++	subql	#1,%d2
++	movel	%d2,%sp@(8)
++	addl	%d1,%d2
++	movel	%d2,%sp@(12)
++	movel	%sp@(88),%a0
++	movel	%sp@(112),%a1
++	movel	%sp@(92),%d0
++	movel	%d0,%a5
++	movel	%d0,%d1
++	addl	%d1,%d1
++	movel	%d1,%a6
++	negl	%d0
++	movel	%d0,%a2
++	negl	%d1
++	movel	%d1,%a3
++	addl	%d0,%d1
++	movel	%d1,%a4
++	moveq	#0,%d0
++	moveq	#0,%d1
++	moveq	#0,%d2
++	moveq	#0,%d3
++	moveq	#0,%d5
++	moveq	#4,%d4
++	movel	%d4,%sp@(32)
++.Lgroup:
++	moveb	%a1@+,%d4
++	extbl	%d4
++	jmi	.Lskip
++	movel	%d4,%sp@(24)
++	negl	%d4
++	movel	%d4,%sp@(28)
++	movel	%sp@(100),%sp@(20)
++.Lline:
++	moveb	%a0@(0,%a2:l),%d0	| p0
++	moveb	%a0@,%d1		| q0
++	movel	%d0,%d4
++	subl	%d1,%d4
++	addl	%sp@(0),%d4
++	cmpl	%sp@(4),%d4
++	jcc	.Lnext
++	moveb	%a0@(0,%a3:l),%d2	| p1
++	movel	%d2,%d4
++	subl	%d0,%d4
++	addl	%sp@(8),%d4
++	cmpl	%sp@(12),%d4
++	jcc	.Lnext
++	moveb	%a0@(0,%a5:l),%d3	| q1
++	movel	%d3,%d4
++	subl	%d1,%d4
++	addl	%sp@(8),%d4
++	cmpl	%sp@(12),%d4
++	jcc	.Lnext
++	movel	%sp@(24),%d7		| tc = tc0
++	movel	%d0,%d6
++	addl	%d1,%d6
++	addql	#1,%d6
++	lsrl	#1,%d6			| (p0 + q0 + 1) >> 1
++	moveb	%a0@(0,%a4:l),%d5	| p2
++	movel	%d5,%d4
++	subl	%d0,%d4
++	addl	%sp@(8),%d4
++	cmpl	%sp@(12),%d4
++	jcc	.Lq
++	movel	%d5,%d4
++	addl	%d6,%d4
++	lsrl	#1,%d4
++	subl	%d2,%d4
++	cmpl	%sp@(24),%d4
++	jle	1f
++	movel	%sp@(24),%d4
++	jra	2f
++1:	cmpl	%sp@(28),%d4
++	jge	2f
++	movel	%sp@(28),%d4
++2:	addl	%d2,%d4
++	moveb	%d4,%a0@(0,%a3:l)	| p1'
++	addql	#1,%d7
++.Lq:
++	moveb	%a0@(0,%a6:l),%d5	| q2
++	movel	%d5,%d4
++	subl	%d1,%d4
++	addl	%sp@(8),%d4
++	cmpl	%sp@(12),%d4
++	jcc	.Ld
++	movel	%d5,%d4
++	addl	%d6,%d4
++	lsrl	#1,%d4
++	subl	%d3,%d4
++	cmpl	%sp@(24),%d4
++	jle	3f
++	movel	%sp@(24),%d4
++	jra	4f
++3:	cmpl	%sp@(28),%d4
++	jge	4f
++	movel	%sp@(28),%d4
++4:	addl	%d3,%d4
++	moveb	%d4,%a0@(0,%a5:l)	| q1'
++	addql	#1,%d7
++.Ld:
++	movel	%d1,%d4
++	subl	%d0,%d4
++	lsll	#2,%d4
++	addl	%d2,%d4
++	subl	%d3,%d4
++	addql	#4,%d4
++	asrl	#3,%d4			| ((q0 - p0) * 4 + p1 - q1 + 4) >> 3
++	cmpl	%d7,%d4
++	jle	5f
++	movel	%d7,%d4
++	jra	6f
++5:	movel	%d7,%d6
++	negl	%d6
++	cmpl	%d6,%d4
++	jge	6f
++	movel	%d6,%d4
++6:	movel	%d0,%d6
++	addl	%d4,%d6
++	cmpil	#255,%d6
++	jls	7f
++	notl	%d6
++	addl	%d6,%d6
++	subxl	%d6,%d6
++7:	moveb	%d6,%a0@(0,%a2:l)	| p0'
++	movel	%d1,%d6
++	subl	%d4,%d6
++	cmpil	#255,%d6
++	jls	8f
++	notl	%d6
++	addl	%d6,%d6
++	subxl	%d6,%d6
++8:	moveb	%d6,%a0@		| q0'
++.Lnext:
++	addl	%sp@(96),%a0
++	subql	#1,%sp@(20)
++	jne	.Lline
++.Lgnext:
++	subql	#1,%sp@(32)
++	jne	.Lgroup
++.Lout:
++	lea	%sp@(40),%sp
++	moveml	%sp@+,%d2-%d7/%a2-%a6
++	rts
++.Lskip:
++	movel	%sp@(100),%d4
++	mulsl	%sp@(96),%d4
++	addl	%d4,%a0
++	jra	.Lgnext
++	.size	vdec_lf_luma8,.-vdec_lf_luma8
+-- 
+2.43.0
+
