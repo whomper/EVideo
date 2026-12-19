@@ -45,10 +45,10 @@ def packets(data):
     return out
 
 
-def run(fmt, clip, thresh, pal=None, fps=12.5, vq=False, clear=(), whole=()):
+def run(fmt, clip, thresh, pal=None, fps=12.5, vq=False, clear=(), whole=(), band=0):
     """clear: the frames whose head asks the book cleared (--vq); whole: a whole picture (the refresh)"""
     n, h, w, _ = clip.shape
-    args = [AERAVID, fmt, str(w), str(h)] + (["--vq"] if vq else [])
+    args = [AERAVID, fmt, str(w), str(h)] + (["--vq"] if vq else []) + (["--band", str(band)] if band else [])
     tmp = None
     if pal is not None:
         tmp = tempfile.NamedTemporaryFile(delete=False)
@@ -352,6 +352,21 @@ def main():
     full = screen(run("st4", clip, 0, pal), "st4", 160, 96)
     some = screen(run("st4", np.concatenate([clip[:-1:3], clip[-1:]]), 0, pal), "st4", 160, 96)
     check(full == some, "frames left out: the last screen the same as with every frame")
+    # --band (videogate 1.9): a change too small for the threshold, unsent frame after frame, is sent within
+    # N frames, a different Nth of the rows exact each time round; every group once, then nothing more
+    base = clip[0]
+    dim = np.stack([base] + [np.clip(base.astype(int) + 6, 0, 255).astype(np.uint8)] * 5)
+    for vqm in (False, True):
+        gb_ = (lambda pk: [groups_in(p, GB["st4"]) for p in pk if p[0] == ("Q" if vqm else "V")])
+        none = gb_(run("st4", dim, 16, pal, vq=vqm))
+        band4 = gb_(run("st4", dim, 16, pal, vq=vqm, band=4))
+        band1 = gb_(run("st4", dim, 16, pal, vq=vqm, band=1))
+        # (a handful of groups jump a palette step with the +6 whatever the threshold: the reduced colour is
+        # compared; the clip is ffmpeg's, a little different each run)
+        check(sum(none[1:]) <= 8 and all(g > 40 for g in band4[1:5]) and band4[5] == 0 and sum(band4[1:]) <= 10 * 96
+              and band1[1] > 100 and sum(band1[2:]) == 0,
+              "--band%s: a change under the threshold sent within 4 frames (%s), all at once with 1 (%s), "
+              "never without it (%s)" % (" --vq" if vqm else "", band4[1:], band1[1:], none[1:]))
     # the threshold, raised: fewer bytes
     b8 = sum(len(p[2]) for p in run("st4", clip, 8, pal))
     b16 = sum(len(p[2]) for p in run("st4", clip, 16, pal))
