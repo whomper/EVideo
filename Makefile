@@ -64,6 +64,11 @@ HDRS    := $(wildcard src/*.h ui/*.h atari/*.h common/src/*.h common/atari/*.h c
 
 all: binary/evideo.prg
 
+# PRGFLAGS 0x17 (as EPlay's: common's README, memory protection): fast load, the program and its memory in
+# Alt/TT RAM where there is some (a TT's, an accelerated Falcon's: until 1.0 EVideo's code, tables and
+# memory were all in the slow ST RAM there), and Global, for the sound's Timer A tick, an interrupt of its own
+PRGFLAGS ?= 0x17
+export PRGFLAGS
 binary/evideo.prg: $(O)/evideo.elf common/tools/elf2tos.py | binary
 	python3 common/tools/elf2tos.py $< $@
 $(O)/evideo.prg: $(O)/evideo.elf common/tools/elf2tos.py
