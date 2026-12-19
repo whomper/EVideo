@@ -363,7 +363,7 @@ def main():
         band1 = gb_(run("st4", dim, 16, pal, vq=vqm, band=1))
         # (a handful of groups jump a palette step with the +6 whatever the threshold: the reduced colour is
         # compared; the clip is ffmpeg's, a little different each run)
-        check(sum(none[1:]) <= 8 and all(g > 40 for g in band4[1:5]) and band4[5] == 0 and sum(band4[1:]) <= 10 * 96
+        check(sum(none[1:]) <= 24 and all(g > 40 for g in band4[1:5]) and band4[5] == 0 and sum(band4[1:]) <= 10 * 96
               and band1[1] > 100 and sum(band1[2:]) == 0,
               "--band%s: a change under the threshold sent within 4 frames (%s), all at once with 1 (%s), "
               "never without it (%s)" % (" --vq" if vqm else "", band4[1:], band1[1:], none[1:]))

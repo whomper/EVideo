@@ -173,6 +173,11 @@ picture has changed so much that it no longer fits (a scene change, with a whole
 - A network that stays short (decided 17 Dec 2026): the Gateway keeps more frames and accepts some smearing,
   as it does; it doesn't drop frames to keep each picture clean. A band of the picture is sent again each
   frame, changed or not, so that a trail left by the cut-off is gone within a couple of seconds (1.0).
+- A network with room (decided 19 Dec 2026, videogate 1.10): the picture's quality follows the link. A stream
+  starts at the finest change threshold (2, the format's own being 8) and steps down, as it always has, where
+  the time ahead of the picture falls, and up again where the link has room: at 240x144, 12.5 frames a second
+  the format's own 8 left 9-13% of the pixels off the exact reduction, as patches and lines in motion, with
+  the link idle; 2 halves that for about 30% more bytes.
 - Pause: the Atari stops reading; TCP holds the Gateway; after 10 minutes paused the Gateway closes, and the
   Atari resumes with a new `/play` at the time it stopped.
 - One encoder runs a stream; `--jobs` (2) streams at once; ffmpeg and the encoder at a low priority, with
