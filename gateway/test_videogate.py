@@ -219,18 +219,33 @@ json.dump(v, sys.stdout)
 
 class Gate:
     def __init__(self, work, args, env=None, script=None):
-        """script: another videogate.py (an older Gateway's, with aeragate.py beside it)"""
-        self.port = free_port()
-        self.p = subprocess.Popen([sys.executable, script or os.path.join(HERE, "videogate.py"), "--bind", "127.0.0.1",
-                                   "--port", str(self.port), "--yt-dlp", os.path.join(work, "yt-dlp"),
-                                   "--aeravid", AERAVID] + args, stderr=open(os.path.join(work, "gate.log"), "a"),
-                                  env=env)
-        for _ in range(100):
+        """script: another videogate.py (an older Gateway's, with aeragate.py beside it).
+        The port is one free_port() found and let go, so another process can take it before
+        the Gateway binds (a CI runner's, 19 Dec 2026: a Gateway that never listened, then
+        'Connection refused' 11 s on): a Gateway that has exited is started again on another
+        port, up to 4 times, and its log said if none stays."""
+        for attempt in range(4):
+            self.port = free_port()
+            log = os.path.join(work, "gate.log")
+            self.p = subprocess.Popen([sys.executable, script or os.path.join(HERE, "videogate.py"), "--bind", "127.0.0.1",
+                                       "--port", str(self.port), "--yt-dlp", os.path.join(work, "yt-dlp"),
+                                       "--aeravid", AERAVID] + args, stderr=open(log, "a"), env=env)
+            for _ in range(100):
+                if self.p.poll() is not None:
+                    break
+                try:
+                    socket.create_connection(("127.0.0.1", self.port), 0.2).close()
+                    return
+                except OSError:
+                    time.sleep(0.1)
+            if self.p.poll() is None:
+                return		# (alive, not listening yet: the first request says so)
             try:
-                socket.create_connection(("127.0.0.1", self.port), 0.2).close()
-                break
+                tail = open(log).read()[-400:]
             except OSError:
-                time.sleep(0.1)
+                tail = ""
+            sys.stderr.write("videogate on port %d exited (%s), started again: %s\n" % (self.port, self.p.returncode, tail))
+        raise RuntimeError("videogate would not stay up on 4 ports: see " + log)
 
     def get(self, path, timeout=60):
         try:
@@ -408,7 +423,7 @@ def main():
     g = Gate(work, ["--allow-local"])
     try:
         s, _, b = g.get("/version")
-        check(s == 200 and b.startswith(b"videogate 1.9, ffmpeg ") and b"yt-dlp 2099.01.01" in b, "/version: %r" % b[:60])
+        check(s == 200 and b.startswith(b"videogate 1.10, ffmpeg ") and b"yt-dlp 2099.01.01" in b, "/version: %r" % b[:60])
         s, _, b = g.get("/nothing")
         check(s == 404, "an unknown page: 404")
         # the page's address must be checked: example.org's name may not resolve in a sandbox
@@ -422,6 +437,9 @@ def main():
             known[home] = dict(known[page])
             with open(os.path.join(work, "known.json"), "w") as f:
                 json.dump(known, f)
+        import videogate as vg_steps
+        check([8 + t for t, _ in vg_steps.FINE_STEPS + vg_steps.STEPS][:4] == [2, 5, 8, 12],
+              "the quality follows the link: a stream starts at threshold 2, then 5, 8 (the format's own), 12")
         s, ct, b = g.get("/info?" + q(url=url))
         lines = dict(l.split("\t", 1) for l in b.decode("utf-8").splitlines())
         check(s == 200 and lines.get("width") == "480" and lines.get("duration") == "4" and lines.get("live") == "0",
