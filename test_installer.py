@@ -142,6 +142,11 @@ class FakePi(ag.Pi):
         elif c[0] == "ss":
             port = c[-1].split(":")[-1].strip(" )")
             text = "LISTEN 0 5 0.0.0.0:%s\n" % port if port in self.ports | self.busy else ""
+        elif c[0] == "dpkg-query":
+            have = getattr(self, "dpkg", {})
+            text = "".join(n + "\n" for n in c[3:] if n in have)
+        elif c[:2] == ["dpkg", "--verify"]:
+            text = getattr(self, "dpkg", {}).get(c[2], "")
         elif c[:2] == ["ufw", "status"]:
             text = "Status: active\n" if self.ufw else "Status: inactive\n"
         elif c[:2] == ["ufw", "allow"]:
@@ -948,6 +953,112 @@ class DavFtpTest(Base):
         self.assertEqual(self.execstart("webgate"), "ExecStart=/usr/bin/python3 /opt/aera-gateway/webgate.py "
                                                     "--port 8280 --allow 192.168.1.60 --allow-local -v")
 
+    def test_the_code_folder_is_root_s_whatever_the_umask(self):
+        """root jobs run programs from /opt/aera-gateway (19 Dec 2026): not writable by others, even under umask 0"""
+        old = os.umask(0)
+        try:
+            self.assertEqual(self.run_ag("install", "web"), 0, self.err)
+        finally:
+            os.umask(old)
+        for d in ("/opt/aera-gateway", "/opt/aera-gateway/webgate-ext"):
+            self.assertEqual(os.stat(self.pi.path(d)).st_mode & 0o777, 0o755, d)
+        for f in ("aeragate.py", "webgate.py", "healthcheck.py"):
+            self.assertEqual(os.stat(self.pi.path("/opt/aera-gateway/" + f)).st_mode & 0o022, 0, f)
+
+    def test_the_log_is_capped(self):
+        """a Pi's disk filled (19 Dec 2026): journald capped by a drop-in of ours, told once, gone with the last gateway"""
+        self.assertEqual(self.run_ag("install", "web"), 0, self.err)
+        conf = self.pi.read(ag.JOURNAL_DROPIN)
+        for want in ("SystemMaxUse=200M", "RuntimeMaxUse=50M", "MaxRetentionSec=1month"):
+            self.assertIn(want, conf)
+        told = [c for c in self.pi.cmds if c == ("systemctl", "restart", "systemd-journald")]
+        self.assertEqual(len(told), 1)
+        self.assertEqual(self.run_ag("update"), 0, self.err)
+        self.assertEqual(len([c for c in self.pi.cmds if c == ("systemctl", "restart", "systemd-journald")]), 1)
+        self.assertEqual(self.run_ag("install", "dav"), 0, self.err)
+        self.assertEqual(self.run_ag("remove", "web"), 0, self.err)
+        self.assertIsNotNone(self.pi.read(ag.JOURNAL_DROPIN))               # (dav is still here)
+        self.assertEqual(self.run_ag("remove", "dav"), 0, self.err)
+        self.assertIsNone(self.pi.read(ag.JOURNAL_DROPIN))
+
+    def test_dash_health_report(self):
+        """the dashboard's health line (19 Dec 2026): smartmontools, a root timer of healthcheck.py every half hour,
+        gone with the dashboard"""
+        self.assertEqual(self.run_ag("install", "dash"), 0, self.err)
+        installed = [c for c in self.pi.cmds if c[:2] == ("apt-get", "install")][-1]
+        self.assertIn("smartmontools", installed)
+        svc = self.pi.read(ag.unit_path("aera-health"))
+        for want in ("Type=oneshot", "ExecStart=/usr/bin/python3 /opt/aera-gateway/healthcheck.py", "Nice=19",
+                     "ProtectSystem=strict", "StateDirectory=aera-health"):
+            self.assertIn(want, svc)
+        self.assertNotIn("User=", svc)                                         # (root: the kernel's log, the disks)
+        timer = self.pi.read(ag.unit_path("aera-health").replace(".service", ".timer"))
+        self.assertIn("OnUnitActiveSec=30min", timer)
+        self.assertIn(("systemctl", "enable", "--now", "aera-health.timer"), self.pi.cmds)
+        self.assertIn(("systemctl", "start", "--no-block", "aera-health.service"), self.pi.cmds)
+        self.assertTrue(self.pi.exists("/opt/aera-gateway/healthcheck.py"))
+        self.assertEqual(self.run_ag("remove", "dash"), 0, self.err)
+        self.assertIsNone(self.pi.read(ag.unit_path("aera-health")))
+        self.assertIsNone(self.pi.read(ag.unit_path("aera-health").replace(".service", ".timer")))
+
+    def test_settings_prints_the_install_commands(self):
+        """aera-gateway settings (19 Dec 2026): a command a service, from the units and the shares, no password or
+        key; --check proves the installer reads each; each update keeps a copy"""
+        self.assertEqual(self.run_ag("install", "dav", "--allow", "192.168.1.60"), 0, self.err)
+        self.assertEqual(self.run_ag("install", "ftp", "--allow", "192.168.1.60"), 0, self.err)
+        self.assertEqual(self.run_ag("settings"), 0, self.err)
+        out = self.out
+        self.assertIn("# AERA-Gateway %s: the install commands" % ag.VERSION, out)
+        self.assertIn("sudo aera-gateway install dav --port 8180 --allow 192.168.1.60", out.replace("PROG", ""))
+        self.assertIn("install ftp ", out)
+        self.assertNotIn("password: ", out)
+        self.assertEqual(self.run_ag("settings", "--check"), 0, self.err)
+        self.assertNotIn("CAN'T BE REPLAYED", self.out)
+        # every update keeps a copy where a backup of /var/lib finds it
+        self.assertEqual(self.run_ag("update"), 0, self.err)
+        saved = self.pi.read(ag.SETTINGS_SAVED)
+        self.assertIn("install dav", saved)
+        self.assertEqual(os.stat(self.pi.path(ag.SETTINGS_SAVED)).st_mode & 0o777, 0o600)
+        self.assertIn("install ftp", saved)
+        # words of the gateway's own with no install word are left out (the installer writes them itself) ...
+        self.pi.write(ag.unit_path("ecalgate"), self.unit("ecalgate").replace("--port 8180", "--port 8180 --nonsense 1"))
+        self.assertEqual(self.run_ag("settings", "--check"), 0, self.err)
+        self.assertNotIn("nonsense", self.out)
+        # ... and a setting the installer can't read is said
+        self.pi.write(ag.unit_path("ecalgate"), self.unit("ecalgate").replace("--port 8180", "--port eighty"))
+        self.assertEqual(self.run_ag("settings", "--check"), 1)
+        self.assertIn("CAN'T BE REPLAYED", self.out)
+
+    def test_a_damaged_program_file_is_said_not_looped(self):
+        """a failing SD card damaged Chromium (19 Dec 2026): dpkg's own check, program files only; the service left
+        as it is, the others updated, Python's said"""
+        self.pi.write("/proc/meminfo", "MemTotal:        3884136 kB\n")
+        self.assertEqual(self.run_ag("install", "dav"), 0, self.err)
+        self.assertEqual(self.run_ag("install", "web"), 0, self.err)
+        # a setting changed by hand and a file under /etc don't count
+        self.pi.dpkg = {"chromium": "??5??????   /etc/chromium/z\n??5?????? c /usr/share/x/conf\n"
+                                    "??5??????   /var/lib/chromium/state\n", "python3": ""}
+        self.assertEqual(self.run_ag("update"), 0, self.err)
+        self.pi.dpkg = {"chromium": "??5??????   /usr/lib/chromium/chromium\n??5?????? c /etc/chromium.d/y\n",
+                        "python3-minimal": "missing        /usr/bin/python3.13\n", "xvfb": ""}
+        before = self.pi.read(ag.unit_path("webgate"))
+        self.assertEqual(self.run_ag("update"), 1)
+        text = self.out + self.err
+        self.assertIn("A program file of Python is damaged: python3-minimal (/usr/bin/python3.13)", text)
+        self.assertIn("webgate is left as it is: a program file it runs is damaged: chromium (/usr/lib/chromium/"
+                      "chromium)", text)
+        self.assertIn("sudo apt-get install --reinstall chromium", text)
+        self.assertNotIn("/etc/chromium.d/y", text)
+        self.assertIn("Not updated: web", text)
+        self.assertIn("Updating dav", text)                                   # (the others went on)
+        self.assertEqual(self.pi.read(ag.unit_path("webgate")), before)
+        # a new install of it says so too
+        self.assertEqual(self.run_ag("install", "web"), 1)
+        self.assertIn("left as it is", self.out + self.err)
+        # reinstalled: fine
+        self.pi.dpkg = {"chromium": "", "python3-minimal": ""}
+        self.assertEqual(self.run_ag("update"), 0, self.err)
+
     def test_web_browser(self):
         self.pi.write("/proc/meminfo", "MemTotal:        3884136 kB\nMemFree: 1 kB\n")
         self.assertEqual(self.run_ag("install", "web", "--browser"), 0, self.err)
@@ -965,6 +1076,20 @@ class DavFtpTest(Base):
                      '"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"', "--disable-quic",
                      "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"):
             self.assertIn(want, browser)
+        # its disk kept small (decided 19 Dec 2026): the caches' sizes, a sweep before every start, a nightly restart
+        for want in ("--disk-cache-size=268435456", "--media-cache-size=67108864",
+                     "ExecStartPre=-/usr/bin/python3 /opt/aera-gateway/webgatecare.py sweep "
+                     "--profile /var/lib/webgate/browser --home /var/lib/webgate"):
+            self.assertIn(want, browser)
+        # a crash loop gives up (5 starts in 5 minutes) instead of filling the disk with a dump a start
+        for u in (browser, screen):
+            self.assertIn("StartLimitIntervalSec=300\nStartLimitBurst=5\n", u)
+        self.assertTrue(self.pi.exists("/opt/aera-gateway/webgatecare.py"))
+        care, timer = self.unit("webgate-care"), self.pi.read(ag.unit_path("webgate-care").replace(".service", ".timer"))
+        self.assertIn("ExecStart=/usr/bin/python3 /opt/aera-gateway/webgatecare.py daily --port 8280 "
+                      "--unit webgate-browser\n", care)
+        self.assertIn("OnCalendar=*-*-* 04:30:00", timer)
+        self.assertIn(("systemctl", "enable", "--now", "webgate-care.timer"), self.pi.cmds)
         self.assertTrue(self.pi.exists("/opt/aera-gateway/webgate-ext/manifest.json"))
         self.assertIn(("systemctl", "restart", "webgate-browser.service"), self.pi.cmds)
         self.assertIn("the Gateway's browser", self.out)
@@ -981,6 +1106,8 @@ class DavFtpTest(Base):
         self.assertNotIn("DISPLAY", self.unit("webgate"))
         self.assertIsNone(self.unit("webgate-browser"))
         self.assertIsNone(self.unit("webgate-screen"))
+        self.assertIsNone(self.unit("webgate-care"))
+        self.assertFalse(self.pi.exists(ag.unit_path("webgate-care").replace(".service", ".timer")))
         self.run_ag("install", "web", "--browser")
         self.assertEqual(self.run_ag("remove", "web"), 0, self.err)
         self.assertIsNone(self.unit("webgate-browser"))
@@ -1010,6 +1137,12 @@ class DavFtpTest(Base):
             self.assertIn(want, browser)
         self.assertNotIn("User=", browser)
         self.assertTrue(self.pi.exists(common + "/webgate-ext/manifest.json"))
+        self.assertIn("--disk-cache-size=268435456", browser)
+        self.assertIn("StartLimitIntervalSec=300\nStartLimitBurst=5\n", browser)
+        self.assertIn("ExecStartPre=-/usr/bin/python3 /opt/aera-gateway/webgatecare.py sweep --profile "
+                      "%s/browser --home /var/lib/webgate" % common, browser)
+        self.assertIn("webgatecare.py daily --port 8280 --unit webgate-browser --user webgate\n",
+                      self.unit("webgate-care"))
         self.assertIn(("chown", "-R", "webgate:webgate", common + "/webgate-ext"), self.pi.cmds)
         self.assertIn(("systemctl", "--user", "-M", "webgate@", "restart", "webgate-browser.service"), self.pi.cmds)
         self.assertIn("The Gateway's browser (Chromium", self.out)
@@ -1386,6 +1519,8 @@ class ClaudeTest(Base):
         timer = self.pi.read("/etc/systemd/system/videogate-update.timer")
         self.assertIn("OnCalendar=daily\n", timer)
         self.assertIn(("systemctl", "enable", "--now", "videogate-update.timer"), self.pi.cmds)
+        # and the tools made current at once, in the background, at every install and update
+        self.assertIn(("systemctl", "start", "--no-block", "videogate-update.service"), self.pi.cmds)
         self.assertIn(("chown", "videogate-update", self.pi.path("/opt/videogate/bin")), self.pi.cmds)
         # an update: the settings, the tools and aeravid kept (no fetch, no build)
         self.assertEqual(self.run_ag("install", "video", "--allow-local"), 0, self.err)

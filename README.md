@@ -385,6 +385,17 @@ through webgate, so the home-network rule holds for it too: nothing at
 home without `--allow-local`, whatever a name's answer says, and no
 files from the Gateway. `install web --no-browser` turns it off again.
 
+The browser's disk is kept small (decided 19 Dec 2026: a profile once
+reached 28 GB): Chromium's cache is capped at 256 MB and its media cache
+at 64 MB, and `webgatecare.py` sweeps before every start of the browser,
+and a timer restarts the browser at about 04:30 each night (not while an
+Atari is connected). The sweep removes what the browser rebuilds (caches,
+downloads, crash dumps) and, if the profile is still over 1 GB, the sites'
+own storage (Service Worker, IndexedDB, File System); the cookies and
+sign-ins stay. The log says how much went, never a name. A browser that keeps crashing
+gives up after 5 starts in 5 minutes (a crash loop once left a dump and a metrics file a start, 25 GB
+in a night) and is tried again by the nightly timer.
+
 On Ubuntu (Lubuntu and the like, a laptop as the gateway), Chromium is
 a snap, which snapd starts only from its user's own systemd: there the
 browser runs as webgate's user service (`systemctl --user -M webgate@
@@ -721,3 +732,17 @@ aerapens behind its socket, and checks the claude recipe against
 ClaudeST's own `pi/install.sh`. `tests/snap.sh` sets up web with the
 browser on Ubuntu with the real Chromium snap, and takes a page and a
 live view picture through it.
+
+## Settings, and damaged program files (decided 19 Dec 2026)
+
+`aera-gateway settings` prints the `aera-gateway install ...` command of every service installed here, read from
+the units, Samba's shares and ClaudeST's settings file: no password or key is printed, and a note says which are
+asked again (`--library-password`, `--timemachine-password`, `--password`, `set-key`). With `--check` it also
+proves that the installer reads each command, so a rebuild on a new disk can be checked before it is needed. Each
+update keeps the same text in `/var/lib/aera-gateway/settings.txt`, where a backup of `/var/lib` finds it.
+
+Before an update or an install, the installer runs dpkg's own check (`dpkg --verify`, read-only, program files and
+libraries only, never settings) on Chromium, Xvfb, xdotool and ffmpeg for the services that run them. A service
+whose program file is damaged (a failing SD card or disk does that) is left as it is, with the package to
+reinstall, instead of crashing in a loop; the others are updated. A damaged Python is said at the start of an
+update.
