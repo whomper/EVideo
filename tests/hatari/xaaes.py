@@ -91,5 +91,21 @@ if not failed:
         diff = ImageChops.difference(before.crop(box), after.crop(box))
         bad = sum(1 for p in diff.getdata() if p)
         check(bad == 0, "the uncovered part drawn again as before Settings opened (%d pixels differ)" % bad)
+
+# a pick list, then Cancel and OK (EMail 2.48's crash, 20 Dec 2026: a dialog that built a pick list over
+# the open window dialog's tree, which XaAES followed through its stale record: "PROCESS ... KILLED:
+# MEMORY VIOLATION" on Cancel or OK). EVideo's pop-ups (popup.c) and alerts have trees of their own and
+# none is built over Settings'; this opens Settings, opens Size's pop-up and picks, Cancel; again, a pick
+# and OK; then once more, so that a process killed shows (no third Settings, the words in the log)
+if first:
+    sx, sy = first[0], first[1]
+    pick = "click %d %d;wait 2;click %d %d;wait 2" % (sx + 314, sy + 26, sx + 314, sy + 26 + 34)
+    rc = xa("until EVIDEO ready;ctrl ,;until EVIDEO settings;wait 3;%s;click %d %d;wait 3;"
+            "ctrl ,;wait 4;%s;click %d %d;wait 3;ctrl ,;wait 4;shot" % (pick, sx + 303, sy + 216, pick, sx + 400, sy + 216))
+    text = open(log, errors="replace").read()
+    opened = len(re.findall(r"EVIDEO settings ", text))
+    check(rc == 0 and opened >= 3, "Settings opened three times, with a pick list and Cancel or OK between (%d)" % opened)
+    check("KILLED" not in text and "MEMORY VIOLATION" not in text and "Bombs" not in text,
+          "no process killed (the log has no KILLED or MEMORY VIOLATION)")
 print("xaaes on %s: %s" % (a.machine, "all passed" if not failed else "%d FAILED" % failed))
 sys.exit(1 if failed else 0)
