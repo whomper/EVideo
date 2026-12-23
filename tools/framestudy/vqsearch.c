@@ -18,7 +18,9 @@
 #include <math.h>
 #include <time.h>
 
+#ifndef K
 #define K 4096
+#endif
 #define CUBE 32			/* the buckets a gun: 256 / 8 */
 
 static float book[K][12];

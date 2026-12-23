@@ -237,6 +237,65 @@ static void fast(const u8 *p, int vq)
 	}
 }
 
+/* TL (studytile.py's 8x8 tiles in a book, the STV format's way): the frame's new tiles into the book
+   (u16 number, the tile's bytes: each row's plane bytes, plane 0 first), then each column of tiles
+   a u32 mask (a set bit, the top one the first row: unchanged) and a u16 book number for each clear bit.
+   A tile's row is the plane bytes of 8 pixels: they go to the screen's plane words' high byte (an even
+   column of tiles) or low byte, so a MOVEP does a row's four planes (68000 to 68030: no 68060, no
+   ColdFire), or four byte writes (anywhere) */
+#define TROW4(v, d, movep) do { \
+	if (movep) __asm__ volatile("movepl %0,%1@(0)" : : "d"(v), "a"(d) : "memory"); \
+	else { ((u8 *)(d))[0] = (u8)((v) >> 24); ((u8 *)(d))[2] = (u8)((v) >> 16); \
+		((u8 *)(d))[4] = (u8)((v) >> 8); ((u8 *)(d))[6] = (u8)(v); } \
+} while (0)
+
+static void tiles(const u8 *p, int movep)
+{
+	int tb = gb == 8 ? 32 : 64, tx = w >> 3, ty = h >> 3, x, y;
+	u16 nn = be16(p);
+	p += 2;
+	while (nn--) {
+		u16 j = be16(p), *t = (u16 *)(book + (long)j * tb);
+		const u16 *s = (const u16 *)(p + 2);
+		int k;
+		for (k = 0; k < tb / 2; k++)
+			t[k] = s[k];
+		p += 2 + tb;
+	}
+	for (x = 0; x < tx; x++) {
+		u32 m = be32(p);
+		u8 *col = scr + (long)(x >> 1) * gb + (x & 1);
+		p += 4;
+		for (y = 0; y < ty; y++, m <<= 1) {
+			const u32 *t;
+			u8 *d;
+			if (m & 0x80000000UL)
+				continue;
+			t = (const u32 *)(book + (long)be16(p) * tb);
+			p += 2;
+			d = col + (long)y * 8 * stride;
+			if (gb == 8) {
+				u32 v;
+				v = t[0]; TROW4(v, d, movep); d += stride;
+				v = t[1]; TROW4(v, d, movep); d += stride;
+				v = t[2]; TROW4(v, d, movep); d += stride;
+				v = t[3]; TROW4(v, d, movep); d += stride;
+				v = t[4]; TROW4(v, d, movep); d += stride;
+				v = t[5]; TROW4(v, d, movep); d += stride;
+				v = t[6]; TROW4(v, d, movep); d += stride;
+				v = t[7]; TROW4(v, d, movep);
+			} else {
+				int r;
+				for (r = 0; r < 8; r++, d += stride, t += 2) {
+					u32 v = t[0], v2 = t[1];
+					TROW4(v, d, movep);
+					TROW4(v2, d + 8, movep);
+				}
+			}
+		}
+	}
+}
+
 static u8 *raw;
 static SBUF sb;
 
@@ -249,6 +308,8 @@ static void one(const u8 *b, long n, int asm_td)
 	} else if (way == 5) {		/* L4 */
 		unlz4(b + 4, n - 4, raw);
 		runs(raw, 0);
+	} else if (way == 7) {			/* TL: pass 3 with MOVEP, 4 with byte writes */
+		tiles(b, asm_td == 3);
 	} else if (asm_td == 2) {
 		fast(b, way == 6);
 	} else if (asm_td && gb != 12) {
@@ -286,8 +347,10 @@ static void bench(const char *name)
 		raw = Malloc(stride * h * 2 + 4096);
 		book = Malloc(4096L * 32);
 	}
-	for (pass = 0; pass < 3; pass++) {
+	for (pass = 0; pass < 5; pass++) {
 		/* (pass 1: vid_frame, TD only; pass 2: the fast C, TD and VQ) */
+		if (way == 7 ? pass < 3 : pass > 2)
+			continue;
 		if ((pass == 1 && (way != 0 || gb == 12)) || (pass == 2 && way != 0 && way != 6))
 			continue;
 		memset(scr, 0, (size_t)(stride * h));
@@ -308,7 +371,7 @@ static void bench(const char *name)
 			for (i = 0; i < stride / 2; i++)
 				sum += ((u16 *)(scr + y * stride))[i];
 		sprintf(line, "FSB %s%s: frames %d, ms %lu, average %lu ms a frame, worst %lu, bytes %lu, sum %08lx",
-			name, pass == 1 ? " (vid_frame)" : pass == 2 ? " (fast C)" : "", nfr, (unsigned long)(tl - t0),
+			name, pass == 1 ? " (vid_frame)" : pass == 2 ? " (fast C)" : pass == 3 ? " (movep)" : pass == 4 ? " (bytes)" : "", nfr, (unsigned long)(tl - t0),
 			(unsigned long)((tl - t0) / (u32)nfr), (unsigned long)worst, (unsigned long)bytes, (unsigned long)sum);
 		say(line);
 		worst = bytes = sum = 0;
@@ -318,12 +381,12 @@ static void bench(const char *name)
 
 int main(int argc, char **argv)
 {
-	static const char *ways[] = { "TD", "MK", "TK", "TM", "DF", "L4", "VQ" };
+	static const char *ways[] = { "TD", "MK", "TK", "TM", "DF", "L4", "VQ", "TL" };
 	char name[32];
 	int i;
 	tos_ms();
 	sb_init(&sb);
-	for (i = 0; i < 7; i++) {
+	for (i = 0; i < 8; i++) {
 		sprintf(name, "C:\\FS\\%s.FSB", ways[i]);
 		bench(name);
 	}

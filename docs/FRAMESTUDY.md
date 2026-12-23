@@ -243,14 +243,32 @@ So in 16 colours tiles are smaller at every error measured; in 256 colours they 
 highest quality of an ordinary film (a tile is 64 bytes whole there) and save a third to two thirds elsewhere,
 most where the link is short and the picture busy.
 
-What this does not show:
-- **Unpacking on the Atari** is not measured; from STV's player a tile is eight long reads and eight `movep` writes
-  (some 290 cycles on a 68000) and from this study's 650 tiles a frame, the same order as the groups' copy.
-  It is to be timed with FSBENCH before any proposal.
-- **The Gateway's search** (1000 tiles against 2048, `search_ms_frame` in the results, 3-7 ms a frame in numpy on
-  this machine) is to be measured in C on the Pi, as section 4's was.
-- **Jumps** need the book as it was, as section 5 says of the groups' book.
-- The error is the study's measure; the eye is not measured.
+Measured afterwards (23 Dec 2026), in Hatari and on the host, nothing on a real machine:
+
+**Unpacking on the Atari** (FSBENCH's new way TL, `results/fsbench/*240x136.txt`; 5 s of each case, tile
+threshold 12; the screen after is the coder's own, checked by a sum). Milliseconds a frame, with a frame's 80 ms
+at 12.5 a second:
+
+| Machine, case | Groups' book (fast C) | Tiles, MOVEP | Tiles, byte writes |
+|---|---|---|---|
+| Falcon-4, f8 typical | 5 (71 KB/s) | 8 (29 KB/s) | 11 |
+| Falcon-4, f8 heavy | 8 (84 KB/s) | 13 (18 KB/s) | 19 |
+| ST, st4 typical | 19 (41 KB/s) | 22 (9.7 KB/s) | 31 |
+| ST, st4 heavy | 30 (48 KB/s) | 35 (8.1 KB/s) | 52 |
+
+(The KB/s are the files', the first frame whole in 5 s; the tile threshold 12 is not the groups' 8, so the screens
+differ: the equal-error comparison is the table above.) A tile costs 1.1-1.6 times the groups' book to unpack, in
+a quarter to a half of the bytes. MOVEP (68000 to 68030) is 30-40% quicker than four byte writes; a 68060
+traps MOVEP and a ColdFire has none, so those take the byte writes (the 060's and ColdFire's cost not measured).
+
+**The Gateway's search** (`tilefeat.py`, `vqsearch.c` with K = 2048, `results/tilesearch.txt`; f8 320×184, 20 s,
+this machine, a 2.1 GHz Xeon; a Pi 4 core is perhaps four times slower): the changed tiles a frame are 110-270 at
+threshold 12 and 6; the search of every entry costs 3.2-6.5 ms a frame, the bucketed one (±2 buckets of the
+average colour) 0.4-1.1 ms and finds as many tiles in the book. At 12.5 frames a second that is 0.5-1.4% of a
+core here for the bucketed search, so perhaps 2-6% of a Pi core; even the plain search is under a third of one.
+
+What this still does not show: jumps (the book as it was, as section 5 says of the groups' book); the eye (the
+error is the study's measure); the Atari's cost on the 060 and ColdFire.
 
 ### 7.2 The sound's DMA
 

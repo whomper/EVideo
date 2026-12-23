@@ -38,7 +38,7 @@ sys.path.insert(0, HERE)
 import study  # noqa: E402
 import videnc  # noqa: E402
 
-WAYS = {"TD": 0, "MK": 1, "TK": 2, "TM": 3, "DF": 4, "L4": 5, "VQ": 6}
+WAYS = {"TD": 0, "MK": 1, "TK": 2, "TM": 3, "DF": 4, "L4": 5, "VQ": 6, "TL": 7}
 
 
 def segments(k, gb):
@@ -107,6 +107,7 @@ def main():
     ap.add_argument("fmt")
     ap.add_argument("size")
     ap.add_argument("--secs", type=float, default=5)
+    ap.add_argument("--tile-thr", type=float, default=12.0, help="TL (8x8 tiles in a book, studytile.py): the change threshold")
     a = ap.parse_args()
     src, start = [(s, t) for c, s, t in study.CASES if c == a.case][0]
     w, h = map(int, a.size.split("x"))
@@ -164,8 +165,27 @@ def main():
             shown_rgb[sel] = rgb[sel]
     import studyq
     studyq.run(clip, fmt, "vq", 8.0, bodies["VQ"])
+    tl_final = []
+    if fmt in ("st4", "f8") and h % 8 == 0:
+        import studytile
+        studytile.run_tile(clip, fmt, a.tile_thr, bodies["TL"], tl_final)
+        planes = 4 if fmt == "st4" else 8
+        scr = tl_final[0].astype(np.uint16)
+        words = np.zeros((h, upr, planes), np.uint32)
+        for p in range(planes):
+            bits = ((scr >> p) & 1).reshape(h, upr, 16)
+            words[:, :, p] = (bits * (1 << np.arange(15, -1, -1))).sum(-1)
+        tl_sum = int(words.sum()) & 0xffffffff
+    else:
+        bodies.pop("TL")
+        tl_sum = None
     os.makedirs(a.outdir, exist_ok=True)
+    if tl_sum is not None:
+        with open(os.path.join(a.outdir, "TL.SUM"), "w") as f:
+            f.write("%08x\n" % tl_sum)
     for k, v in WAYS.items():
+        if k not in bodies:
+            continue
         with open(os.path.join(a.outdir, "%s.FSB" % k), "wb") as f:
             f.write(b"FSB1" + struct.pack(">HHHHHH", w, h, gb, upr, len(clip), v))
             for b in bodies[k]:

@@ -46,7 +46,19 @@ def box4(a):
     return studyq.box4(a)
 
 
-def run_tile(clip, fmt, thr):
+def tile_bytes(t, planes):
+    """an 8x8 tile of pens as the screen holds it: each row's plane bytes, plane 0 first (8 x planes bytes)"""
+    out = bytearray()
+    for r in range(8):
+        for p in range(planes):
+            out.append(int(np.packbits((t[r] >> p) & 1)[0]))
+    return bytes(out)
+
+
+def run_tile(clip, fmt, thr, bodies=None, final=None, feats=None):
+    """bodies: each frame's STV-like body is put in it (fsdump.py's TL): a u16 count of new tiles, each a u16
+    book number and the tile's bytes, then for each column of tiles a u32 mask (a set bit, the top one the first
+    row: unchanged) and a u16 number for each clear bit. final: the screen's pens after the last frame go here"""
     n, h, w, _ = clip.shape
     tx, ty = w // 8, h // 8
     tb = TILE[fmt]
@@ -67,7 +79,10 @@ def run_tile(clip, fmt, thr):
         diff = np.abs(tf - shown_f).mean(2)
         chg = np.argwhere(diff > thr)
         body = 4 * tx * ((ty + 31) // 32) + 2 * len(chg) + 24   # masks, indexes, the chunks' heads
+        if feats is not None:
+            feats.append(np.array([tf[y, x] for y, x in chg], np.float32).reshape(-1, 12))
         t0 = time.time()
+        fresh, ref = [], {}
         for y, x in chg:
             v = tf[y, x]
             d = np.abs(book_f - v).mean(1)
@@ -81,11 +96,31 @@ def run_tile(clip, fmt, thr):
                 book_f[j] = v
                 body += 2 + tb
                 lits += 1
+                if bodies is not None:
+                    fresh.append((j, tile_bytes(book_px[j], tb // 8)))
+            ref[(y, x)] = j
             shown_px[y * 8:y * 8 + 8, x * 8:x * 8 + 8] = book_px[j]
             shown_f[y, x] = book_f[j]
         t_search += time.time() - t0
+        if bodies is not None:
+            import struct
+            out = bytearray(struct.pack(">H", len(fresh)))
+            for j, tbts in fresh:
+                out += struct.pack(">H", j) + tbts
+            for x in range(tx):
+                m = 0
+                for y in range(ty):
+                    if (y, x) not in ref:
+                        m |= 1 << (31 - y)
+                out += struct.pack(">L", m)
+                for y in range(ty):
+                    if (y, x) in ref:
+                        out += struct.pack(">H", ref[(y, x)])
+            bodies.append(bytes(out))
         total += 8 + body
         errs.append(float(np.abs(box4(pals[shown_px]) - box4(fr)).mean()))
+    if final is not None:
+        final.append(shown_px.copy())
     return {"kbs": total / n * 12.5 / 1024, "err": float(np.mean(errs)),
             "hit_pct": 100.0 * hits / max(1, hits + lits), "search_ms_frame": 1000 * t_search / n}
 

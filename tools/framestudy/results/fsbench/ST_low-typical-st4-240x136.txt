@@ -1,0 +1,15 @@
+FSBENCH on ST:low, TOS 1.04: typical st4 240x136, 5 s
+  TD               70.4 KB/s    38 ms a frame (worst 60)
+  TD (vid_frame)   70.4 KB/s    10 ms a frame (worst 20)
+  TD (fast C)      70.4 KB/s    12 ms a frame (worst 30)
+  MK               72.6 KB/s    43 ms a frame (worst 90)
+  TK               70.0 KB/s    39 ms a frame (worst 70)
+  TM               72.4 KB/s    44 ms a frame (worst 105)
+  DF               51.6 KB/s   346 ms a frame (worst 775)
+  L4               65.3 KB/s    65 ms a frame (worst 130)
+  VQ               40.6 KB/s    65 ms a frame (worst 155)
+  VQ (fast C)      40.6 KB/s    19 ms a frame (worst 50)
+  TL (movep)        9.7 KB/s    22 ms a frame (worst 95)
+  TL (bytes)        9.7 KB/s    31 ms a frame (worst 145)
+  the screens after: DIFFER: ['0ed8a572', '0efb79e3', '0f26586f', '0f29a6bb']
+  TL's screen (lossy: its own sum, from the coder's pens): as the coder has it (0ec86250)

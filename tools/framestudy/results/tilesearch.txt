@@ -1,0 +1,20 @@
+== tile-typical (threshold 12)
+build/fs/tile-typical-f8-320.bin: 250 frames, threshold 12
+  brute           3.20 ms a frame (worst  30.38), 110.7 groups a frame, 85.3% found in the book
+  buckets R1      0.13 ms a frame (worst   0.94), 110.7 groups a frame, 82.0% found in the book
+  buckets R2      0.38 ms a frame (worst   3.24), 110.7 groups a frame, 85.2% found in the book
+== tile-heavy (threshold 12)
+build/fs/tile-heavy-f8-320.bin: 250 frames, threshold 12
+  brute           3.49 ms a frame (worst  23.95), 189.1 groups a frame, 94.0% found in the book
+  buckets R1      0.15 ms a frame (worst   0.69), 189.1 groups a frame, 91.9% found in the book
+  buckets R2      0.43 ms a frame (worst   2.00), 189.1 groups a frame, 93.9% found in the book
+== tile-zoom (threshold 12)
+build/fs/tile-zoom-f8-320.bin: 250 frames, threshold 12
+  brute           3.33 ms a frame (worst   6.03), 154.2 groups a frame, 80.8% found in the book
+  buckets R1      0.12 ms a frame (worst   0.25), 154.2 groups a frame, 75.3% found in the book
+  buckets R2      0.35 ms a frame (worst   0.59), 154.2 groups a frame, 80.6% found in the book
+== tile-heavy6 (threshold 6)
+build/fs/tile-heavy6-f8-320.bin: 250 frames, threshold 6
+  brute           6.49 ms a frame (worst  21.48), 270.1 groups a frame, 59.7% found in the book
+  buckets R1      0.38 ms a frame (worst   1.35), 270.1 groups a frame, 59.9% found in the book
+  buckets R2      1.14 ms a frame (worst   4.38), 270.1 groups a frame, 59.7% found in the book
