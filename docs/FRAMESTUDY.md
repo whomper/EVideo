@@ -298,3 +298,44 @@ KB/s, against 12.3 KB/s for 8-bit mono.
 - What is left: 8-bit linear straight to the DMA (no unpacking; the volume by the codec's attenuation, 1.5 dB steps,
   or on the bytes at about 20 ms), at +24 dB of noise, which is the owner's ear to judge; or an assembly unpack
   (about a fifth off the 12-bit's, my estimate from the 1.1 change's instruction count, not measured).
+
+### 7.3 The palette (23 Dec 2026)
+
+aeravid chooses a stream's palette once, by a median cut of the first frame it is given, and videogate gives it
+none (but for black and white); STV sends a new palette at each scene (6-51 in the three files studied).
+`tools/framestudy/studypal.py` measures what that costs: 60 s of the film at 12.5 frames a second, 240×136, every
+frame drawn whole with a palette (the palette alone: no threshold), the study's error (4×4 cells' average colour
+against the film), the mean over the frames. Pillow's median cut stands in for aeravid's own. The three stretches
+are the film's start (a dark first frame), 2:00 (typical) and 6:00 (heavy), with 6-15 scenes each (a cut: the mean
+difference of 32×18 greys over 22).
+
+| Case | `first` (today's) | `global` (one palette, the whole stretch: a file's two passes) | `scene6` (from a scene's first 6 frames) | `lead` (a window of 2 s each 2 s, put in where 25% nearer) | `scene` (the whole scene: the best) |
+|---|---|---|---|---|---|
+| opening f8 | 61.6 | 3.4 | 5.3 | 2.6 | 2.6 |
+| opening st4 | 64.6 | 14.6 | 10.3 | 8.4 | 8.7 |
+| typical f8 | 5.4 | 2.8 | 2.3 | 2.4 | 2.1 |
+| typical st4 | 13.1 | 11.7 | 8.4 | 9.9 | 8.1 |
+| heavy f8 | 23.6 | 3.2 | 4.3 | 2.8 | 2.5 |
+| heavy st4 | 32.9 | 9.9 | 11.4 | 7.7 | 7.3 |
+
+What it shows:
+- **Today's palette is the largest error in this study.** On an ordinary stretch it is 5.4 (f8) and 13.1 (st4)
+  against 2.1 and 8.1 with a palette for each scene; where the first frame is not like the rest (a dark title, a
+  fade, a stream started at a scene's start) it is 24-65, a picture in the wrong colours: the 95th percentile
+  frame is at 62-155. The threshold and tile ideas of sections 2 and 7.1 move the error by 1-3.
+- **A palette for each scene, found from the lead** (`lead`: the Gateway looks 2 s ahead, as it does for the
+  preroll) reaches within 0.3-0.5 of the best (`scene`) in f8 and 0.4-1.8 in st4, with 7-12 palette changes
+  in 60 s. `scene6` (a scene's first 6 frames) is not enough: a fade or a pan changes the colours after them.
+- **A change costs little:** the registers (st4 32 bytes, f8 717) and the picture sent whole at a cut, which a cut
+  mostly is: 0.2-2.3 KB over what the cut sends anyway, of a whole picture's 16 or 32 KB.
+
+What it needs, and does not show:
+- **EVideo already takes a `P` packet at any place** (`got_palette`), but the pens a codebook holds, and the
+  pictures a jump replays from, are in the old palette: the book is cleared at a palette change (as the Gateway
+  clears it each 5 s now), and a kept picture keeps its palette. To build and test.
+- **f6's** 64 pens and **tc16** (no palette) are not measured; **f8's** 239 colours are shared with the desktop's
+  16 as `RES_FIRST` says.
+- **The eye** is not measured: a change of palette at a cut cannot be seen as a flash if the whole picture is sent
+  with it in the same frame (the registers set between two frames' picture), which it can be at the Atari's
+  vertical blank only; where it is drawn by the CPU as the player does, a frame may show the new palette over
+  the old picture for a part of its drawing. To be seen in Hatari before it is proposed.
