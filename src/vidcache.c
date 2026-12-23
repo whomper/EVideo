@@ -18,7 +18,7 @@ typedef struct {
 
 typedef struct {
 	unsigned char *pic;
-	long n, pos;
+	long n, pos, pn;	/* the picture's bytes; the palette packet's, after them (0: none) */
 	unsigned long ms;
 } SNAP;
 
@@ -41,7 +41,7 @@ void vc_setup(void *(*alloc)(long n), void (*release)(void *p))
 
 static void drop_snap(int i)
 {
-	bytes -= sn[i].n;
+	bytes -= sn[i].n + sn[i].pn;
 	v_release(sn[i].pic);
 	memmove(&sn[i], &sn[i + 1], (size_t)(nsn - i - 1) * sizeof(SNAP));
 	nsn--;
@@ -187,20 +187,27 @@ int vc_snap_due(unsigned long ms)
 
 int vc_snap(long pos, unsigned long ms, const unsigned char *pic, long n)
 {
+	return vc_snap_pal(pos, ms, pic, n, 0, 0);
+}
+
+int vc_snap_pal(long pos, unsigned long ms, const unsigned char *pic, long n, const unsigned char *pal, long pn)
+{
 	unsigned char *m;
 	int i;
+	if (!pal || pn < 0)
+		pn = 0;
 	if (n <= 0 || pos < vc_start() || pos > end_pos)
 		return -1;
 	if (nsn >= VC_SNAPS)
 		drop_snap(0);
-	while (bytes + n > budget)
+	while (bytes + n + pn > budget)
 		if (!drop_oldest(0, 0)) {
 			if (nsn > 1 && sn[0].ms < ms)
 				drop_snap(0);	/* (the oldest picture rather than none) */
 			else
 				return -1;
 		}
-	if (!(m = v_alloc(n)))
+	if (!(m = v_alloc(n + pn)))
 		return -1;
 	for (i = 0; i < nsn && sn[i].ms < ms; i++)
 		;
@@ -211,11 +218,26 @@ int vc_snap(long pos, unsigned long ms, const unsigned char *pic, long n)
 	memmove(&sn[i + 1], &sn[i], (size_t)(nsn - i) * sizeof(SNAP));
 	nsn++;
 	memcpy(m, pic, (size_t)n);
+	if (pn)
+		memcpy(m + n, pal, (size_t)pn);
 	sn[i].pic = m;
 	sn[i].n = n;
+	sn[i].pn = pn;
 	sn[i].pos = pos;
 	sn[i].ms = ms;
-	bytes += n;
+	bytes += n + pn;
+	return 0;
+}
+
+const unsigned char *vc_pal(const unsigned char *pic, long *pn)
+{
+	int i;
+	*pn = 0;
+	for (i = 0; i < nsn; i++)
+		if (sn[i].pic == pic && pic) {
+			*pn = sn[i].pn;
+			return sn[i].pn ? pic + sn[i].n : 0;
+		}
 	return 0;
 }
 

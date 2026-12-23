@@ -379,6 +379,44 @@ def main():
     check(r.returncode == 2, "a width not a multiple of 16 refused")
     r = subprocess.run([AERAVID, "st4", "160", "96"], input=b"F\0\0\0\0\0\0\0" + bytes(100), capture_output=True)
     check(r.returncode == 2 and not r.stdout, "a frame cut short: refused, nothing sent")
+    # "W", a window of the frames to come (videogate 1.11): the palette from them, before the first frame, and a
+    # new one where 25% nearer; two scenes, a dark blue one and then a bright orange and green one
+    rng = np.random.default_rng(7)
+    def scene(base, n):
+        g = np.linspace(0, 1, 240 * 136, dtype=np.float32).reshape(136, 240, 1)
+        fr = np.clip(np.array(base, np.float32)[None, None] * (0.5 + 0.5 * g) + rng.normal(0, 3, (136, 240, 3)), 0, 255)
+        return [fr.astype(np.uint8)] * n
+    A, B = scene((20, 40, 160), 25), scene((250, 140, 20), 25)
+    clip = np.array(A + B)
+    def wrun(fmt, windows, vq=False):
+        args = [AERAVID, fmt, "240", "136"] + (["--vq"] if vq else [])
+        feed = b""
+        for i, fr in enumerate(clip):
+            if i in windows:
+                feed += b"W" + bytes([len(windows[i])]) + b"".join(f.tobytes() for f in windows[i])
+            feed += b"F" + bytes([0]) + struct.pack(">HL", 8 * 16, i * 80) + fr.tobytes()
+        feed += b"Q"
+        return packets(subprocess.run(args, input=feed, stdout=subprocess.PIPE, check=True).stdout)
+    for fmt in ("st4", "f8"):
+        pk = wrun(fmt, {0: A[:6], 25: B[:6]})
+        ps = [i for i, p in enumerate(pk) if p[0] == "P"]
+        fr = [p for p in pk if p[0] in "VQ"]
+        check(len(ps) == 2 and ps[1] > 1, "%s: a window before the first frame and one at the cut: two palettes, the second in the stream (%d)" % (fmt, len(ps)))
+        if len(ps) == 2:
+            groups_total = (240 // 16) * 136
+            nxt = pk[ps[1] + 1]
+            check(nxt[0] == "V" and groups_in(nxt, GB[fmt]) == groups_total, "%s: the frame after the new palette is whole (%d groups of %d)" % (fmt, groups_in(nxt, GB[fmt]), groups_total))
+        # a window that is no nearer (scene A again): no new palette
+        pk2 = wrun(fmt, {0: A[:6], 25: A[:6]})
+        check(sum(p[0] == "P" for p in pk2) == 1, "%s: a window no nearer than the palette in use gives no new one" % fmt)
+        # without a window, today's: one palette from the first frame
+        pk3 = wrun(fmt, {})
+        check(sum(p[0] == "P" for p in pk3) == 1, "%s: no window: the first frame's palette alone, as before" % fmt)
+    if True:
+        # the codebook (--vq) clears at the palette change: the frame is a Q with its clear bit
+        pk = wrun("f8", {0: A[:6], 25: B[:6]}, vq=True)
+        ps = [i for i, p in enumerate(pk) if p[0] == "P"]
+        check(len(ps) == 2 and pk[ps[1] + 1][0] == "Q" and pk[ps[1] + 1][1] & 2, "f8 --vq: the frame after the new palette clears the book")
     print("aeravid: %s" % ("all passed" if not failed else "%d FAILED" % failed))
     sys.exit(1 if failed else 0)
 

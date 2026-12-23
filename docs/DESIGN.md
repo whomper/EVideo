@@ -178,6 +178,14 @@ picture has changed so much that it no longer fits (a scene change, with a whole
   the time ahead of the picture falls, and up again where the link has room: at 240x144, 12.5 frames a second
   the format's own 8 left 9-13% of the pixels off the exact reduction, as patches and lines in motion, with
   the link idle; 2 halves that for about 30% more bytes.
+- A palette for each scene (decided 23 Dec 2026, videogate 1.11, FRAMESTUDY.md 7.3): for the formats with a
+  palette (st2, st4, f6, f8, c8; not with `pal=`, not grey or black and white) the Gateway reads the next 2 s
+  ahead, and hands aeravid a sample of up to 12 of its frames (`W`) before them. The first window is the
+  stream's palette (not one dark first frame's); a later one is put in only where it is 25% nearer the window
+  (the 4 x 4 cells' mean difference) than the palette in use: a `P` packet, then the next frame whole with the
+  book cleared. The Atari applies the first `P` as it comes and the later ones where they are played (they wait
+  in memory as markers); each kept picture holds the palette it was shown in, so a jump back, and a saved
+  file's K packets (a `P` before each), go back to its colours. A Gateway before 1.11 sends one `P`: as before.
 - Pause: the Atari stops reading; TCP holds the Gateway; after 10 minutes paused the Gateway closes, and the
   Atari resumes with a new `/play` at the time it stopped.
 - One encoder runs a stream; `--jobs` (2) streams at once; ffmpeg and the encoder at a low priority, with

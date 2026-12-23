@@ -22,6 +22,13 @@
  * flags: bit 0 the book cleared (--vq), bit 1 a whole picture, every
  * group sent as the first frame's (videogate's refresh over UDP).
  * "Q" as a head's first byte ends it.
+ *
+ * "W" (videogate 1.11, 23 Dec 2026): a window of the frames to come, before them: "W", u8 N (1-32), then N
+ * frames of W x H x 3 bytes (no heads). The palette is chosen from them (a median cut of all N at once): before
+ * the first frame, as its palette (so a stream does not take the colours of one dark first frame); after it, put
+ * in where it is 25% nearer the frames than the palette in use (the 4 x 4 cells' mean difference over the N):
+ * the next frame then goes with the new "P" packet, whole, and the book cleared. Only for the formats with
+ * a palette and without --pal.
  * Out, on stdout: the stream's packets (DESIGN.md 3.2): a "P" packet
  * before the first frame where there is a palette, then a "V" packet for
  * every frame, written whole and flushed.
@@ -523,6 +530,103 @@ static int lighter_first(const void *a, const void *b)
 	return d ? d : memcmp(p, q, 3);
 }
 
+/* the palette for these pixels: the median cut and the pens the formats keep (once for the stream's first
+   frame, or for a window: aeravid's "W"). npal is the format's own again each time */
+static void choose_palette(const uint8_t *buf, long n)
+{
+	/* (f6, c8: the last pen, 255, is black whatever is set: TOS's VDI shows hardware register 255 as its
+	   pen 1. The median cut has the other 63) */
+	int last = fmt == F_F6 || fmt == F_C8;
+	/* (st4: the first pen white and the last black, the screen's pens 0 and 1, which the strip under the
+	   picture is drawn in, black and white (decided 6 Dec 2026); the median cut has the other 14. st2 can't
+	   spare two of its 4: the lightest first and the darkest last. f8: its median cut in the registers from 16,
+	   resv) */
+	int bw = fmt == F_ST4;
+	npal = FMT[fmt].pal;
+	npal -= last + 2 * bw;
+	if (resv) {
+		npal = RES_N;
+		median_cut(buf, n);
+		memmove(pal[RES_FIRST], pal[0], (size_t)RES_N * 3);
+		memset(pal, 0, (size_t)RES_FIRST * 3);
+		memset(pal[255], 0, 3);
+		npal = 256;
+	} else
+		median_cut(buf, n);
+	npal += last + 2 * bw;
+	if (bw) {
+		memmove(pal[1], pal[0], (size_t)(npal - 2) * 3);
+		pal[0][0] = pal[0][1] = pal[0][2] = 255;
+	}
+	if (last || bw)
+		pal[npal - 1][0] = pal[npal - 1][1] = pal[npal - 1][2] = 0;
+	if (fmt == F_ST2)
+		qsort(pal, (size_t)npal, 3, lighter_first);
+	make_lut();
+}
+
+static int pal_ready, pal_new;		/* the palette chosen (a window's or the first frame's); a new one waits for the next frame */
+
+/* the 4 x 4 cells' mean difference between a frame and the colours drawn for it (0-255 a gun; the study's error) */
+static double cell_err(const uint8_t *src)
+{
+	long cy, cx, cells = 0;
+	double sum = 0;
+	int k;
+	for (cy = 0; cy + 4 <= H; cy += 4)
+		for (cx = 0; cx + 4 <= W; cx += 4, cells++)
+			for (k = 0; k < 3; k++) {
+				int a = 0, b = 0, j, i;
+				for (j = 0; j < 4; j++)
+					for (i = 0; i < 4; i++) {
+						long o = ((cy + j) * W + cx + i) * 3 + k;
+						a += src[o];
+						b += rgb[o];
+					}
+				sum += abs(a - b) / 16.0;
+			}
+	return cells ? sum / (cells * 3) : 0;
+}
+
+/* a window of N frames: the palette from them, adopted at once before the first frame, after it where 25% nearer */
+static void window(const uint8_t *buf, int nfr, int first)
+{
+	long fb = (long)W * H * 3;
+	uint8_t save[256][3];
+	uint8_t savelut[sizeof(lut)];
+	double cur = 0, cand = 0;
+	int f, savenpal = npal;
+	if (fmt == F_MONO || fmt == F_TC16 || !FMT[fmt].pal)
+		return;
+	if (first) {
+		choose_palette(buf, (long)W * H * nfr);
+		pal_ready = 1;
+		return;
+	}
+	if (!pal_ready)
+		return;
+	memcpy(save, pal, sizeof(pal));
+	memcpy(savelut, lut, sizeof(lut));
+	for (f = 0; f < nfr; f++) {
+		reduce(buf + fb * f);
+		colours();
+		cur += cell_err(buf + fb * f);
+	}
+	choose_palette(buf, (long)W * H * nfr);
+	for (f = 0; f < nfr; f++) {
+		reduce(buf + fb * f);
+		colours();
+		cand += cell_err(buf + fb * f);
+	}
+	if (cand < 0.75 * cur)
+		pal_new = 1;
+	else {
+		memcpy(pal, save, sizeof(pal));
+		memcpy(lut, savelut, sizeof(lut));
+		npal = savenpal;
+	}
+}
+
 int main(int argc, char **argv)
 {
 	int i, x, y, first = 1, whole;
@@ -589,46 +693,32 @@ int main(int argc, char **argv)
 		long n;
 		if (fread(h, 1, 1, stdin) != 1 || h[0] == 'Q')
 			break;
+		if (h[0] == 'W') {
+			int nfr;
+			uint8_t *wb;
+			if (fread(h + 1, 1, 1, stdin) != 1 || (nfr = h[1]) < 1 || nfr > 32)
+				die("a window's head");
+			wb = malloc((size_t)fbytes * (size_t)nfr);
+			if (!wb)
+				die("no memory");
+			if (fread(wb, 1, (size_t)fbytes * (size_t)nfr, stdin) != (size_t)fbytes * (size_t)nfr)
+				die("a window cut short");
+			if (!palf)
+				window(wb, nfr, first);
+			free(wb);
+			continue;
+		}
 		if (h[0] != 'F' || fread(h + 1, 1, 7, stdin) != 7)
 			die("a frame's head");
 		if (fread(in, 1, (size_t)fbytes, stdin) != (size_t)fbytes)
 			die("a frame cut short");
-		if (first && npal) {
+		if ((first || pal_new) && npal) {
 			uint8_t b[4 + 256 * 3];
-			if (!palf) {
-				/* (f6, c8: the last pen, 255, is black whatever is
-				   set: TOS's VDI shows hardware register 255 as its
-				   pen 1. The median cut has the other 63) */
-				int last = fmt == F_F6 || fmt == F_C8;
-				/* (st4: the first pen white and the last black,
-				   the screen's pens 0 and 1, which the strip under
-				   the picture is drawn in, black and white (decided
-				   6 Dec 2026); the median cut has the other 14. st2
-				   can't spare two of its 4: the lightest first and
-				   the darkest last. f8: its median cut in the
-				   registers from 16, resv) */
-				int bw = fmt == F_ST4;
-				npal -= last + 2 * bw;
-				if (resv) {
-					npal = RES_N;
-					median_cut(in, (long)W * H);
-					memmove(pal[RES_FIRST], pal[0], (size_t)RES_N * 3);
-					memset(pal, 0, (size_t)RES_FIRST * 3);
-					memset(pal[255], 0, 3);
-					npal = 256;
-				} else
-					median_cut(in, (long)W * H);
-				npal += last + 2 * bw;
-				if (bw) {
-					memmove(pal[1], pal[0], (size_t)(npal - 2) * 3);
-					pal[0][0] = pal[0][1] = pal[0][2] = 255;
-				}
-				if (last || bw)
-					pal[npal - 1][0] = pal[npal - 1][1] = pal[npal - 1][2] = 0;
-				if (fmt == F_ST2)
-					qsort(pal, (size_t)npal, 3, lighter_first);
-			}
-			make_lut();
+			if (!palf && !pal_ready)
+				choose_palette(in, (long)W * H);
+			else if (palf)
+				make_lut();
+			pal_ready = 1;
 			put16(b, fmt == F_F6 || fmt == F_C8 ? 192 : resv ? RES_FIRST : 0);
 			put16(b + 2, resv ? RES_N : (unsigned)npal);
 			memcpy(b + 4, resv ? pal[RES_FIRST] : pal[0], (size_t)(resv ? RES_N : npal) * 3);
@@ -639,8 +729,9 @@ int main(int argc, char **argv)
 		groups();
 		/* (the head's bit 1: a whole picture, every group, as the first:
 		   videogate's refresh, a UDP stream's frame lost too late, docs/UDP.md 3) */
-		whole = first || (h[1] & 2);
-		refresh = !first && (h[1] & 2);
+		whole = first || pal_new || (h[1] & 2);
+		refresh = !first && (pal_new || (h[1] & 2));
+		pal_new = 0;
 		if (vq) {
 			int clear = whole || (h[1] & 1);
 			if (clear)

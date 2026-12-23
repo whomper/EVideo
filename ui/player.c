@@ -166,6 +166,13 @@ static long play_pos;			/* the next packet to play, in the memory (vidcache) */
 static int fh = -1;			/* a file opened (File > Open...): read as the network would be */
 static char file_name[80];		/* its name, for the log and the title */
 static unsigned char head_pkt[8 + AVS_HEAD_MIN + AVS_TITLE_MAX + 2], pal_pkt[8 + 4 + 64 * 3];
+/* a palette for each scene (videogate 1.11): the stream's first P is applied as it comes (pal0: what a jump to
+   the start and a saved file begin with); the later ones wait in memory as markers and are applied where played.
+   tpal: the last taken, kept with the pictures of a saved file's K packets */
+static unsigned char pal0_pkt[8 + 4 + 64 * 3], tpal_pkt[8 + 4 + 64 * 3];
+static long pal0_len, tpal_len;
+static int pal_taken;
+static void got_palette(const AVS_PKT *p);
 static long head_len, pal_len;		/* the stream's head and palette as they came: a file saved starts with them */
 static int seeking;			/* a jump in memory: frames applied unseen up to seek_to */
 /* the network fallen behind (decided 9 Dec 2026): the video kept ahead of
@@ -1200,6 +1207,16 @@ static int seek_kept(unsigned long ms)
 		deep_dirty = 1;
 	} else
 		blank_off();
+	{
+		/* (the colours the picture had: its own palette, or the stream's first at the start) */
+		long pn = 0;
+		const unsigned char *pp = pic ? vc_pal(pic, &pn) : pal0_len ? pal0_pkt : 0;
+		AVS_PKT pk;
+		if (!pic)
+			pn = pal0_len;
+		if (pp && pn > 0 && avs_next(pp, (unsigned long)pn, (unsigned long)pn, &pk) > 0 && pk.type == 'P')
+			got_palette(&pk);
+	}
 	vs_close();		/* (the sound again from the first frame shown) */
 	refill = 0;
 	play_pos = pos;
@@ -1365,8 +1382,8 @@ int player_save(const char *path)
 	wfh = (short)h, wn = wtotal = 0, werr = 0;
 	busy_bee(1);
 	wput(head_pkt, head_len);
-	if (pal_len)
-		wput(pal_pkt, pal_len);
+	if (pal0_len)
+		wput(pal0_pkt, pal0_len);
 	if (si < ns)
 		vc_snap_get(si, &pnext, &pms, &pic, &pn);
 	while (!werr) {
@@ -1381,6 +1398,12 @@ int player_save(const char *path)
 				k[6] = (unsigned char)(body >> 8), k[7] = (unsigned char)body;
 				k[8] = (unsigned char)(pms >> 24), k[9] = (unsigned char)(pms >> 16);
 				k[10] = (unsigned char)(pms >> 8), k[11] = (unsigned char)pms;
+				{
+					long ppn = 0;
+					const unsigned char *pp = vc_pal(pic, &ppn);
+					if (pp && ppn > 0)
+						wput(pp, ppn);	/* (its colours first: a jump in the file) */
+				}
 				wput(k, 12);
 				wput(pic, pn);
 			}
@@ -1475,7 +1498,8 @@ static int got_head(const AVS_PKT *p)
 		head_len = 0;
 	else
 		memcpy(head_pkt, p->body - 8, (size_t)head_len);
-	pal_len = 0;
+	pal_len = pal0_len = tpal_len = 0;
+	pal_taken = 0;
 	evlog("the video: \"%s\", %d x %d, %d.%02d frames a second, %lu s", head.title, head.w, head.h,
 	      head.fps100 / 100, head.fps100 % 100, head.duration_ms / 1000);
 	need = (long)(head.w / 16) * gbs * head.h;
@@ -2033,14 +2057,20 @@ static void take(void)
 				have_head = 1;
 			} else if (!got_head(&p))
 				return;
-		} else if (p.type == 'P' && joining) {
+		} else if (p.type == 'P' && (joining || pal_taken)) {
 			if ((r = vc_put(ring + rd, k, VC_NONE)) != 0) {	/* (its palette: a marker too) */
 				if (r < -1)
 					fail(NO_MEMORY);
 				break;
 			}
-		} else if (p.type == 'P')
+			if (8 + (long)p.len <= (long)sizeof(tpal_pkt))
+				tpal_len = 8 + (long)p.len, memcpy(tpal_pkt, p.body - 8, (size_t)tpal_len);
+		} else if (p.type == 'P') {
 			got_palette(&p);
+			pal_taken = 1;
+			if (pal_len)
+				pal0_len = tpal_len = pal_len, memcpy(pal0_pkt, pal_pkt, (size_t)pal_len);
+		}
 		else if (p.type == 'W') {
 			if (state == PS_WAITING && p.len > 2) {
 				char t[60];
@@ -2097,7 +2127,7 @@ static void take(void)
 		} else if (p.type == 'K' && (long)p.len == 4 + off_need) {
 			/* a file's picture kept (Save as... wrote the ones in memory):
 			   a place to jump to, before the frame that follows it */
-			vc_snap(vc_end(), be32(p.body), p.body + 4, off_need);
+			vc_snap_pal(vc_end(), be32(p.body), p.body + 4, off_need, tpal_pkt, tpal_len);
 		}
 		rd += k;
 		if (tos_ms() - turn_t0 >= TURN_MS)
@@ -2334,7 +2364,7 @@ static int packets(int did)
 			   book: a jump replays from there with the book as empty as the
 			   Gateway's, every number after it put after it) */
 			if (p.type == 'Q' && (p.flags & 2) && any_frame && last_pts)
-				vc_snap(play_pos, last_pts, off, off_need);
+				vc_snap_pal(play_pos, last_pts, off, off_need, pal_pkt, pal_len);
 			{
 				unsigned long t = tos_ms();
 				show(&p);
@@ -2352,7 +2382,7 @@ static int packets(int did)
 			/* the picture kept each few seconds, for a jump back (a Q
 			   stream's before its cleared frames instead, below) */
 			if (p.type == 'V' && vc_snap_due(ms))
-				vc_snap(play_pos, ms, off, off_need);
+				vc_snap_pal(play_pos, ms, off, off_need, pal_pkt, pal_len);
 			continue;
 		}
 		if (p.type == 'H') {

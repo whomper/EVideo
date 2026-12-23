@@ -304,6 +304,35 @@ static void test_floor(void)
 	vc_free();
 }
 
+static void test_pal(void)
+{
+	unsigned char pic[16], pal[20], *buf = malloc(2000);
+	long pos, pn = 0;
+	unsigned long at;
+	const unsigned char *pp, *pc;
+	int i;
+	memset(pic, 7, sizeof(pic));
+	memset(pal, 9, sizeof(pal));
+	vc_reset(8L << 20, 0);
+	for (i = 0; i < 30; i++) {
+		frame(buf, 2000, (unsigned long)i * 80, i);
+		vc_put(buf, 2000, (unsigned long)i * 80);
+		if (i == 10)
+			vc_snap_pal(vc_end(), (unsigned long)i * 80, pic, sizeof(pic), pal, sizeof(pal));
+		if (i == 20)
+			vc_snap(vc_end(), (unsigned long)i * 80, pic, sizeof(pic));
+	}
+	check(vc_find(15 * 80, &pos, &at, &pc) == 0 && at == 10 * 80 && pc, "a picture kept with its palette is found");
+	pp = vc_pal(pc, &pn);
+	check(pp && pn == (long)sizeof(pal) && pp[0] == 9 && pp[19] == 9 && pc[15] == 7,
+	      "its palette, after the picture, is as it was kept");
+	check(vc_find(25 * 80, &pos, &at, &pc) == 0 && at == 20 * 80 && !vc_pal(pc, &pn) && pn == 0,
+	      "a picture kept without one has none");
+	check(!vc_pal(0, &pn) && pn == 0, "no picture, no palette");
+	vc_free();
+	free(buf);
+}
+
 static void test_whole(void)
 {
 	unsigned char e[16] = { 'E', 0, 0, 0, 0, 0, 0, 8, 0, 0, 'T', 'h', 'e', ' ', 'e', 'n' };
@@ -331,6 +360,7 @@ int main(void)
 	test_reuse();
 	test_snaps();
 	test_memory();
+	test_pal();
 	test_whole();
 	test_floor();
 	vc_free();

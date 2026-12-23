@@ -398,6 +398,10 @@ def main():
                     "-c:v", "ffv1", clip], check=True)
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=7",
                     "-c:v", "ffv1", os.path.join(www, "clip7.mkv")], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=0x203080:s=480x270:r=25:d=3,noise=alls=20:allf=t",
+                    "-f", "lavfi", "-i", "color=c=0xe08020:s=480x270:r=25:d=3,noise=alls=20:allf=t",
+                    "-filter_complex", "[0:v][1:v]concat=n=2:v=1[o]", "-map", "[o]", "-c:v", "ffv1",
+                    os.path.join(www, "scenes.mkv")], check=True)
     srv, wport = serve(www)
     media = "http://127.0.0.1:%d/clip.mkv" % wport
     page = "https://videos.example.org/watch?v=abc"
@@ -408,6 +412,8 @@ def main():
         home: {"title": "home", "duration": 4, "width": 480, "height": 270, "url": media},
         "http://127.0.0.1:%d/seven" % wport: {"title": "7 s", "duration": 7, "width": 320, "height": 180,
                                               "url": "http://127.0.0.1:%d/clip7.mkv" % wport},
+        "http://127.0.0.1:%d/scenes" % wport: {"title": "two scenes", "duration": 6, "width": 480, "height": 270,
+                                               "url": "http://127.0.0.1:%d/scenes.mkv" % wport},
         "https://videos.example.org/nourl": {"title": "x", "width": 480, "height": 270},
         "https://videos.example.org/broken": {"title": "x", "width": 480, "height": 270,
                                               "url": "http://127.0.0.1:%d/none.mkv" % wport},
@@ -423,7 +429,7 @@ def main():
     g = Gate(work, ["--allow-local"])
     try:
         s, _, b = g.get("/version")
-        check(s == 200 and b.startswith(b"videogate 1.10, ffmpeg ") and b"yt-dlp 2099.01.01" in b, "/version: %r" % b[:60])
+        check(s == 200 and b.startswith(b"videogate 1.11, ffmpeg ") and b"yt-dlp 2099.01.01" in b, "/version: %r" % b[:60])
         s, _, b = g.get("/nothing")
         check(s == 404, "an unknown page: 404")
         # the page's address must be checked: example.org's name may not resolve in a sandbox
@@ -500,6 +506,18 @@ def main():
         check(s == 200 and all(r == g_ == b_ for r, g_, b_ in palette_of(b)), "col=grey: a palette of greys")
         s, _, b = g.get("/play?" + q(url=url, fmt="st4", w=160, h=96, fps=1250, col="bw"))
         check(s == 200 and set(palette_of(b)) == {(0, 0, 0), (255, 255, 255)}, "col=bw: black and white")
+        # (1.11) a palette for each scene: two scenes of other colours, the second one's palette in the stream, the
+        # frame after it whole; one scene only one palette
+        s, _, b = g.get("/play?" + q(url="http://127.0.0.1:%d/scenes" % wport, fmt="st4", w=160, h=96, fps=1250))
+        pk, _ = packets(b)
+        ps = [i for i, x in enumerate(pk) if x[0] == "P"]
+        check(s == 200 and len(ps) == 2 and pk[ps[0]][2] != pk[ps[1]][2],
+              "two scenes: two palettes (%d), unlike" % len(ps))
+        nxt = [x for x in pk[ps[1]:] if x[0] in ("V", "Q")][0] if len(ps) == 2 else None
+        check(nxt is not None and nxt[1] & 1, "the frame after the new palette is a whole picture")
+        s, _, b = g.get("/play?" + q(url=url, fmt="st4", w=160, h=96, fps=1250))
+        pk, _ = packets(b)
+        check(s == 200 and sum(1 for x in pk if x[0] == "P") == 1, "one scene: one palette")
         mine = "ffffff000000ff000000ff00" + "0000ff" + "00ffff" + "ffff00" + "ff00ff" + "bbbbbb" * 8
         s, _, b = g.get("/play?" + q(url=url, fmt="st4", w=160, h=96, fps=1250, pal=mine))
         check(s == 200 and palette_of(b) == [tuple(bytes.fromhex(mine)[i:i + 3]) for i in range(0, 48, 3)],

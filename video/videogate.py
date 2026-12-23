@@ -192,9 +192,11 @@ import aeragate  # noqa: E402
 # 1.8: the session's bytes to the Atari and its time to the dashboard (aeragate.tell_rate), 16 Dec 2026
 # 1.9: UDP in bursts of two, its rate rising with up to one in forty lost; --band: a band of the picture
 # sent exactly each frame (19 Dec 2026)
-VERSION = "1.10"
+VERSION = "1.11"
 URL_MAX = 2048
 FORMATS = {"mono": 1, "st2": 2, "st4": 4, "f6": 6, "f8": 8, "tc16": 16, "c8": 108}
+WINDOW_S = 2.0                      # (1.11) seconds of video aeravid's palette is chosen from, a window each
+WINDOW_FRAMES = 12                  # of the frames of that window, evenly (aeravid's "W")
 PAL_SIZE = {"st2": 4, "st4": 16, "f6": 64, "f8": 256, "c8": 64}
 VQ_FORMATS = ("st4", "f6", "f8", "tc16")   # the codebook's (vq=1)
 VQ_CLEAR_S = 5                      # the book cleared each so many seconds of the video
@@ -1714,13 +1716,32 @@ class Handler(BaseHTTPRequestHandler):
         start = None
         waited = [0.0, 0.0]             # seconds waiting on ffmpeg, and on the Atari: which was the limit
         why = "ended"
+        # (1.11: a palette for each scene: the next 2 s read ahead, aeravid's palette chosen from them: "W", a
+        # sample of the window's frames, before them; aeravid puts a new one in where it is much nearer)
+        wlen = max(4, min(32, int(round(WINDOW_S * fps)))) if fmt in PAL_SIZE and not pal and col == "screen" else 0
+        ahead_q = []
         try:
             while True:
                 if stop is not None and stop.is_set():
                     why = "another video asked for"
                     break
                 t0 = time.time()
-                fr = read_exactly(dec.stdout, frame)
+                if wlen:
+                    if not ahead_q:
+                        for _ in range(wlen):
+                            f1 = read_exactly(dec.stdout, frame)
+                            if len(f1) < frame:
+                                break
+                            ahead_q.append(f1)
+                        if len(ahead_q) >= 2:
+                            npick = min(WINDOW_FRAMES, len(ahead_q))
+                            pick = [ahead_q[k * len(ahead_q) // npick] for k in range(npick)]
+                            enc.stdin.write(b"W" + bytes([len(pick)]) + b"".join(pick))
+                            enc.stdin.flush()
+                        ahead_q.reverse()
+                    fr = ahead_q.pop() if ahead_q else b""
+                else:
+                    fr = read_exactly(dec.stdout, frame)
                 if start is not None:
                     w = time.time() - t0
                     waited[0] += w

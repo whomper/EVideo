@@ -54,6 +54,12 @@ void vc_playing(long pos);
 /* the picture as it stands after the frame at ms, the next packet at pos:
    kept, its bytes copied (n of them); 0, or -1 (no room: not kept) */
 int vc_snap(long pos, unsigned long ms, const unsigned char *pic, long n);
+/* the same with the palette packet (its 8-byte header and body, pn bytes) the picture was shown in: kept after
+   it, in the picture's memory (a palette for each scene: a jump goes back to the colours it had) */
+int vc_snap_pal(long pos, unsigned long ms, const unsigned char *pic, long n, const unsigned char *pal, long pn);
+/* the palette packet kept with a picture (a vc_find's or vc_snap_get's *pic), its size in *pn; 0 (*pn 0) when
+   it has none */
+const unsigned char *vc_pal(const unsigned char *pic, long *pn);
 /* 1 when a picture is due: none kept yet, or VC_SNAP_MS since the last */
 int vc_snap_due(unsigned long ms);
 
