@@ -277,7 +277,24 @@ STV's player copies each frame's 8-bit sound into the STE's DMA ring and does no
 KB/s, against 12.3 KB/s for 8-bit mono.
 - **In Hatari** (Falcon:256, 30 s, per 10 s; the 250 Hz tick is under 1% of the time): 12-bit mono, unpacking 293-348 ms; 8-bit mono (SOUNDQUALITY=4), 0-73 ms
   with the volume 19-20 ms: the feed about half.
-- So the 8-bit mono step already in the quality list takes about half the sound's cost away (in Hatari); its
-  price is 16 dB more hiss (the 9 Dec 2026 decision's figure). Ways to keep quality without the unpacking, not yet
-  built: the Gateway shapes the 8-bit stream's quantisation noise (no cost to the Atari; to be heard before it is
-  decided), and the volume by the codec's attenuation instead of on the samples.
+- So the 8-bit mono step already in the quality list takes about half the sound's cost away (in Hatari); its price
+  is noise. Measured on the host (20 s of the typical film's sound, 12,292 Hz mono, A-weighted noise against
+  12-bit linear, `tools/framestudy` has no script for it: a numpy sketch of 40 lines):
+
+  | Sound | Normal level | A quiet passage (24 dB down) |
+  |---|---|---|
+  | 12-bit linear | 0 dB | 0 dB |
+  | 8-bit linear | +23.9 dB | +21.0 dB |
+  | Compact (G.711 u-law, 8-bit) | +13.8 dB | -4.5 dB |
+
+  The noise of 8-bit linear is 4 bits' worth, 24 dB, not the 16 dB the 9 Dec 2026 decision gave (that was against
+  Compact, I think; not rechecked). Compact is better than 12-bit on quiet passages and 14 dB worse on loud ones.
+- **Noise shaping the 8-bit stream does not help at this rate:** error feedback with a first or second order
+  high-pass shape (and TPDF dither) measured +26 to +34 dB, worse than plain 8-bit's +24, because a 12.3 kHz
+  stream has only 3 kHz between the speech band and its Nyquist for the noise to go to, and the ear's weighting is at
+  its highest there. Dropped.
+- **Compact costs as much processor as 12-bit** in Hatari (unpacking 221-435 ms in 10 s against 293-348): both
+  write four bytes a sample into the ring; Compact saves network bytes, not time.
+- What is left: 8-bit linear straight to the DMA (no unpacking; the volume by the codec's attenuation, 1.5 dB steps,
+  or on the bytes at about 20 ms), at +24 dB of noise, which is the owner's ear to judge; or an assembly unpack
+  (about a fifth off the 12-bit's, my estimate from the 1.1 change's instruction count, not measured).
