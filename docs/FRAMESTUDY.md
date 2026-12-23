@@ -302,7 +302,7 @@ KB/s, against 12.3 KB/s for 8-bit mono.
 ### 7.3 The palette (23 Dec 2026)
 
 aeravid chooses a stream's palette once, by a median cut of the first frame it is given, and videogate gives it
-none (but for black and white); STV sends a new palette at each scene (6-51 in the three files studied).
+none (but for black and white, or a `pal=` the Atari asks with, which 1.0's requests do not); STV sends a new palette at each scene (6-51 in the three files studied).
 `tools/framestudy/studypal.py` measures what that costs: 60 s of the film at 12.5 frames a second, 240×136, every
 frame drawn whole with a palette (the palette alone: no threshold), the study's error (4×4 cells' average colour
 against the film), the mean over the frames. Pillow's median cut stands in for aeravid's own. The three stretches
