@@ -212,3 +212,56 @@ Both fit the link at the full 12.5 frames a second.
 - the Pi's search time measured on the Pi.
 
 It would come as one release of EVideo with its Gateway.
+
+## 7. Later findings (23 Dec 2026): 8×8 tiles, and the sound's DMA
+
+### 7.1 Tiles in a book, from the STV format
+
+The STV format (the STVQVIEW player's, studied 23 Dec 2026) codes the picture as 8×8 tiles in a book of 2048 that
+both ends keep, new tiles coming in the stream (a u32 mask a column of tiles: a set bit, unchanged; then a u16 a
+changed tile). A tile is the dither's period (4) twice over, so a book tile put anywhere keeps its dither's phase:
+no row-phase rule (section 2's correction) and one number for 64 pixels, not 16.
+
+`tools/framestudy/studytile.py` codes the corpus that way (`tile@T`: the same change test as the groups' book, the
+cells' average colour within T) beside section 2's groups (`vq@T`), 20 s each at 12.5 frames a second, heights of a
+multiple of 8 (240×136, 320×184). Results: `results/studytile-*.txt`. KB/s at the same error (the error read off
+each curve), tiles against groups:
+
+| Case | Format | Highest quality (error ≈ 4-5; st4 ≈ 12-13) | Middle | Lowest rates |
+|---|---|---|---|---|
+| typical | st4 240×136 | -18% | -33% | -54 to -56% |
+| typical | f8 240×136 | +18% | -17% (error 9) | -36% (error 12) |
+| typical | f8 320×184 | +12% | -26% (error 9) | -46% (error 12) |
+| heavy | st4 240×136 | -38% | -57% | -67% |
+| heavy | f8 240×136 | -9% | -18% to -52% | -58% |
+| heavy | f8 320×184 | -10% | -22% to -58% | -65% |
+| zoom | st4 240×136 | -34% | -60% | -69 to -74% |
+| zoom | f8 240×136 | -16% | -49% | -64 to -69% |
+| zoom | f8 320×184 | -22% | -53% | -66 to -71% |
+
+So in 16 colours tiles are smaller at every error measured; in 256 colours they cost 12-18% more only at the very
+highest quality of an ordinary film (a tile is 64 bytes whole there) and save a third to two thirds elsewhere,
+most where the link is short and the picture busy.
+
+What this does not show:
+- **Unpacking on the Atari** is not measured; from STV's player a tile is eight long reads and eight `movep` writes
+  (some 290 cycles on a 68000) and from this study's 650 tiles a frame, the same order as the groups' copy.
+  It is to be timed with FSBENCH before any proposal.
+- **The Gateway's search** (1000 tiles against 2048, `search_ms_frame` in the results, 3-7 ms a frame in numpy on
+  this machine) is to be measured in C on the Pi, as section 4's was.
+- **Jumps** need the book as it was, as section 5 says of the groups' book.
+- The error is the study's measure; the eye is not measured.
+
+### 7.2 The sound's DMA
+
+STV's player copies each frame's 8-bit sound into the STE's DMA ring and does nothing else to it. EVideo's default
+(12-bit mono, 12.3 kHz) is unpacked into a 16-bit stereo ring: four bytes written to ST RAM for each sample, 49
+KB/s, against 12.3 KB/s for 8-bit mono.
+- **On a Falcon in 1.0** (a tester's log): the sound feed 0.9-1.4 s in each 10 s, the unpacking 0.7-1.3 s of it; the
+  250 Hz tick under 1%.
+- **In Hatari** (Falcon:256, 30 s, per 10 s): 12-bit mono, unpacking 293-348 ms; 8-bit mono (SOUNDQUALITY=4), 0-73 ms
+  with the volume 19-20 ms: the feed about half.
+- So the 8-bit mono step already in the quality list takes about 8-12% of a Falcon's processor from the sound; its
+  price is 16 dB more hiss (the 9 Dec 2026 decision's figure). Ways to keep quality without the unpacking, not yet
+  built: the Gateway shapes the 8-bit stream's quantisation noise (no cost to the Atari; to be heard before it is
+  decided), and the volume by the codec's attenuation instead of on the samples.
