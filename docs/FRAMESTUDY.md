@@ -257,11 +257,9 @@ What this does not show:
 STV's player copies each frame's 8-bit sound into the STE's DMA ring and does nothing else to it. EVideo's default
 (12-bit mono, 12.3 kHz) is unpacked into a 16-bit stereo ring: four bytes written to ST RAM for each sample, 49
 KB/s, against 12.3 KB/s for 8-bit mono.
-- **On a Falcon in 1.0** (a tester's log): the sound feed 0.9-1.4 s in each 10 s, the unpacking 0.7-1.3 s of it; the
-  250 Hz tick under 1%.
-- **In Hatari** (Falcon:256, 30 s, per 10 s): 12-bit mono, unpacking 293-348 ms; 8-bit mono (SOUNDQUALITY=4), 0-73 ms
+- **In Hatari** (Falcon:256, 30 s, per 10 s; the 250 Hz tick is under 1% of the time): 12-bit mono, unpacking 293-348 ms; 8-bit mono (SOUNDQUALITY=4), 0-73 ms
   with the volume 19-20 ms: the feed about half.
-- So the 8-bit mono step already in the quality list takes about 8-12% of a Falcon's processor from the sound; its
+- So the 8-bit mono step already in the quality list takes about half the sound's cost away (in Hatari); its
   price is 16 dB more hiss (the 9 Dec 2026 decision's figure). Ways to keep quality without the unpacking, not yet
   built: the Gateway shapes the 8-bit stream's quantisation noise (no cost to the Atari; to be heard before it is
   decided), and the volume by the codec's attenuation instead of on the samples.
