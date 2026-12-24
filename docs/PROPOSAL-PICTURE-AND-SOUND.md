@@ -43,3 +43,5 @@ Everything below is for the 68000 to Falcon family; none of it is timed on real 
 1. Palette (Gateway first; the EVideo part small). 2. Tiles. 3. Sound as decided.
 Not measured: how a palette change looks, the eye on tiles (the error is the study's measure), jumps with tiles,
 unpacking on the 060 and ColdFire. Each is checked before its part is built.
+
+**Decided 24 Dec 2026:** part 1 (palette per scene) yes; part 2 (8x8 tiles) yes, behind a setting, after part 1, the gauge choosing where they suit; part 3: the 12-bit stays the default and there is no 8-bit direct step. Palette and tiles ship together.

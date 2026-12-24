@@ -133,6 +133,7 @@ u32 length    the bytes after this 8-byte header; always even, so every packet s
 | `P` | u16 first pen, u16 count, then count x (R, G, B), 8 bits each; applies from the next `V` |
 | `V` | u32 time (ms from `at`), u16 runs, then each run: u16 skip (groups from the last run's end, in row order), u16 count, count x group bytes: exactly vidbench's `.VID` frame, so `vidcopy.S` is the copy |
 | `Q` | the codebook's frame (`vq=1`, st4, f6, f8, tc16; decided 12 Dec 2026, [FRAMESTUDY.md](FRAMESTUDY.md)): as `V`, but each run's groups a u16 each: under 0x8000 the book's group of that number, else 0x8000 \| N and the group's bytes, shown and put in the book as N (4096 groups of the screen's bytes). Flag 1 the whole picture, flag 2 the book cleared first (the first frame, and each 5 s of the video: EVideo keeps its pictures for a jump there). Played by common's `vid_frame_q`; an older Gateway ignores `vq` and sends `V` |
+| `T` | the tiles' frame (decided 24 Dec 2026; st4, f6, f8; asked for by `tiles=1`, the Gateway answering with `T` only where its gauge says tiles; else `V`/`Q`): the picture as 8 x 8 tiles, in a book of 2048 that both ends keep. u32 time, u16 n, then n new tiles, each u16 book number and the tile's bytes (8 rows, each the row's plane bytes, plane 0 first: 8 x planes bytes); then for each column of tiles, left to right, and in it for each chunk of 32 tile rows, a u32 mask (the top bit the chunk's first row, set: unchanged) and a u16 book number for each clear bit, in row order. Flag 1 the whole picture (every bit clear), flag 2 the book cleared first (the first frame, a new palette, each 5 s as `Q`). Played by common's `vid_frame_t` (a tile's row is one byte a plane, put with MOVEP); the screen's rows the tile covers are replaced, as the groups'. The new tiles are put in the book first |
 | `A` | u32 time (ms from `at`), then the samples as the head says, ready for the DMA (7): each packet follows the one before it with no gap, in time order with the frames |
 | `W` | u16 per mille or 0xFFFF, then a short text: the Gateway's Working phase (fetching, converting), before the first `V` |
 | `E` (last) | u16 0 the video ended, 1 an error, then a line of text; the Gateway then closes |
@@ -380,6 +381,12 @@ Each phase starts once it is approved (guidelines, Who decides what); each ends 
 | 0.6 | 240p where it keeps up (FireBee with corners cut, V4SA) | 1.0 proposed |
 
 ## 10. Decisions and questions
+
+**Picture and sound** (decided 24 Dec 2026, on [PROPOSAL-PICTURE-AND-SOUND.md](PROPOSAL-PICTURE-AND-SOUND.md)): the
+palette per scene (videogate 1.11) goes in; the 8x8 tiles go in after it, behind a setting, the Gateway's gauge
+(3.4) saying where they suit; the sound keeps the 12-bit as its default, with no 8-bit direct step. The palette
+and the tiles ship as one body of work (a feature ships whole), through the gate and the hub's family check.
+The setting's place and words are the owner's to decide; until then it is a plain INF key, not shown in Settings.
 
 **Decisions** (6 Dec 2026; the mock-ups they were taken on: `docs/mockups/`, Hatari shots of EPlay's window and
 the family's Settings dialog, changed; a throwaway copy, never released):
