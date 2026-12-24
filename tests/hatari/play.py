@@ -49,6 +49,8 @@ ap.add_argument("--perf", action="store_true", help="also: the Performance windo
                 "it plays, a click to its small view, the INF's LOADWINDOW at the end")
 ap.add_argument("--tiles", action="store_true", help="TILES=1 and the Gateway's gauge verdict said tiles (aeravid's "
                 "AERAVID_GAUGE_VERDICT=1): T frames from about 5 s of the video, the screen then compared with a V stream's")
+ap.add_argument("--back", action="store_true", help="after the end: Left (10 s back, in memory) and its picture in the palette it was shown in "
+                "(use with a clip of scenes: a palette each, videogate 1.11)")
 ap.add_argument("--old-aeravid", metavar="COMMIT", help="the Gateway's aeravid and videogate as they were at this "
                 "EVideo commit (an older Gateway's: f905a0da72, Gateway 1.89's and 1.90's, sends f8's palette as "
                 "registers 0-255, and V frames whatever vq asks)")
@@ -438,6 +440,15 @@ try:
     check(ended, "it played to the end")
     time.sleep(2)
     print(r.shot("ended"))
+    if a.back:
+        nm = count("jump in memory")
+        r.key("Left")
+        check(wait_count("jump in memory", nm, 15), "Left after the end: a jump back in memory")
+        check(any("the jump's palette: the picture's" in l or "the jump's palette: the stream's first" in l for l in lines()),
+              "the jump back: the palette the picture was shown in")
+        time.sleep(2)
+        away()
+        print(r.shot("back"))
     st = [l for l in lines() if l.startswith("EVIDEO status")]
     check(not any("damaged" in l or "doesn't" in l for l in lines()), "no frame refused, no error")
     if a.tiles:
@@ -486,6 +497,8 @@ try:
             kinds += chr(data[i])
             i += 8 + int.from_bytes(data[i + 4:i + 8], "big")
         sound = struct.unpack(">H", data[18:20])[0] if len(data) > 20 else 0
+        if r.m.screen in ("256", "16", "low", "ttmed"):
+            check(kinds[:2] == "HP", "the file's first packets: the head, then the palette the stream began with (%s)" % kinds[:4])
         # (the frames V, or the codebook's Q: not both in one file; the tiles' T among them where the gauge said)
         check(i == len(data) and kinds[0] == "H" and kinds[-1] == "E" and "K" in kinds and set(kinds) <= set("HPVQTKAE") and
               not ("V" in kinds and "Q" in kinds) and (kinds.count("V") + kinds.count("Q") + kinds.count("T")) > 0 and

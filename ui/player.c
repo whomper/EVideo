@@ -173,11 +173,11 @@ static void report_place(int to_end)
 static long play_pos;			/* the next packet to play, in the memory (vidcache) */
 static int fh = -1;			/* a file opened (File > Open...): read as the network would be */
 static char file_name[80];		/* its name, for the log and the title */
-static unsigned char head_pkt[8 + AVS_HEAD_MIN + AVS_TITLE_MAX + 2], pal_pkt[8 + 4 + 64 * 3];
+static unsigned char head_pkt[8 + AVS_HEAD_MIN + AVS_TITLE_MAX + 2], pal_pkt[8 + 4 + 256 * 3];
 /* a palette for each scene (videogate 1.11): the stream's first P is applied as it comes (pal0: what a jump to
    the start and a saved file begin with); the later ones wait in memory as markers and are applied where played.
    tpal: the last taken, kept with the pictures of a saved file's K packets */
-static unsigned char pal0_pkt[8 + 4 + 64 * 3], tpal_pkt[8 + 4 + 64 * 3];
+static unsigned char pal0_pkt[8 + 4 + 256 * 3], tpal_pkt[8 + 4 + 256 * 3];
 static long pal0_len, tpal_len;
 static int pal_taken;
 static void got_palette(const AVS_PKT *p);
@@ -1225,8 +1225,11 @@ static int seek_kept(unsigned long ms)
 		AVS_PKT pk;
 		if (!pic)
 			pn = pal0_len;
-		if (pp && pn > 0 && avs_next(pp, (unsigned long)pn, (unsigned long)pn, &pk) > 0 && pk.type == 'P')
+		if (pp && pn > 0 && avs_next(pp, (unsigned long)pn, (unsigned long)pn, &pk) > 0 && pk.type == 'P') {
 			got_palette(&pk);
+			say(pic ? "the jump's palette: the picture's" : "the jump's palette: the stream's first");
+		} else
+			say("the jump's palette: none kept");
 	}
 	vs_close();		/* (the sound again from the first frame shown) */
 	refill = 0;
