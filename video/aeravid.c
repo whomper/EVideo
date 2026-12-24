@@ -1040,6 +1040,8 @@ int main(int argc, char **argv)
 		tiles_opt = 0;		/* (no tiles for this format or this height: V and Q as before) */
 	if (tiles_opt == 1)
 		gauge_on = 1;		/* (its verdict decides) */
+	if (getenv("AERAVID_GAUGE_DEBUG"))
+		fprintf(stderr, "gauge: tiles %d, gauge %d, %s %d x %d\n", tiles_opt, gauge_on, FMT[fmt].name, W, H);
 	npal = FMT[fmt].pal;
 	resv = fmt == F_F8 && !palf;
 	fbytes = (long)W * H * 3;

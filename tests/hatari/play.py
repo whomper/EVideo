@@ -47,6 +47,8 @@ ap.add_argument("--clip", default=None, help="a film instead of the test card (b
 ap.add_argument("--inf", default="", help="more INF lines, as KEY=VALUE;KEY=VALUE (with --auto: AUTO=2,1;FPS=1)")
 ap.add_argument("--perf", action="store_true", help="also: the Performance window (open from the INF): its figures while "
                 "it plays, a click to its small view, the INF's LOADWINDOW at the end")
+ap.add_argument("--tiles", action="store_true", help="TILES=1 and the Gateway's gauge verdict said tiles (aeravid's "
+                "AERAVID_GAUGE_VERDICT=1): T frames from about 5 s of the video, the screen then compared with a V stream's")
 ap.add_argument("--old-aeravid", metavar="COMMIT", help="the Gateway's aeravid and videogate as they were at this "
                 "EVideo commit (an older Gateway's: f905a0da72, Gateway 1.89's and 1.90's, sends f8's palette as "
                 "registers 0-255, and V frames whatever vq asks)")
@@ -60,6 +62,9 @@ if a.ui and "UDP=" not in a.inf:
     # --udp-drop's, its rate the EtherNEC rig's, docs/UDP.md 1. UDP=1 runs it over UDP)
     a.inf = (a.inf + ";" if a.inf else "") + "UDP=0"
 
+if a.tiles:
+    a.inf = (a.inf + ";" if a.inf else "") + "TILES=1"
+    os.environ["AERAVID_GAUGE_VERDICT"] = "1"
 work = os.path.abspath(a.work)
 shutil.rmtree(work, ignore_errors=True)
 old_src = None
@@ -435,6 +440,11 @@ try:
     print(r.shot("ended"))
     st = [l for l in lines() if l.startswith("EVIDEO status")]
     check(not any("damaged" in l or "doesn't" in l for l in lines()), "no frame refused, no error")
+    if a.tiles:
+        # the tiles' frames (T) where the format has them: st4 (16 colours, ST low), f6 (256 colours), f8
+        want_t = r.m.screen in ("256", "16", "low")
+        check(any("the tiles' frames (T)" in l for l in lines()) == want_t,
+              "the stream's frames: %s" % ("V, then the tiles' (T)" if want_t else "V (no tiles for this screen)"))
     # the sound (DESIGN.md 7): on a machine with DMA or XBIOS sound it starts with the first frame and
     # is the clock; a plain ST asks for none
     if a.machine.split(":")[0] in ("STE", "TT", "Falcon", "Falcon-4", "FireBee"):
@@ -476,12 +486,12 @@ try:
             kinds += chr(data[i])
             i += 8 + int.from_bytes(data[i + 4:i + 8], "big")
         sound = struct.unpack(">H", data[18:20])[0] if len(data) > 20 else 0
-        # (the frames V, or the codebook's Q: not both in one file)
-        check(i == len(data) and kinds[0] == "H" and kinds[-1] == "E" and "K" in kinds and set(kinds) <= set("HPVQKAE") and
-              not ("V" in kinds and "Q" in kinds) and (kinds.count("V") + kinds.count("Q")) > 0 and
+        # (the frames V, or the codebook's Q: not both in one file; the tiles' T among them where the gauge said)
+        check(i == len(data) and kinds[0] == "H" and kinds[-1] == "E" and "K" in kinds and set(kinds) <= set("HPVQTKAE") and
+              not ("V" in kinds and "Q" in kinds) and (kinds.count("V") + kinds.count("Q") + kinds.count("T")) > 0 and
               (("A" in kinds) == (sound != 0)),
               "its packets whole: head, %d frames%s, %d pictures kept, %d of sound (%d), the end" %
-              (kinds.count("V") + kinds.count("Q"), " (Q)" if "Q" in kinds else "", kinds.count("K"), kinds.count("A"), sound))
+              (kinds.count("V") + kinds.count("Q") + kinds.count("T"), " (Q)" if "Q" in kinds else "", kinds.count("K"), kinds.count("A"), sound))
         gate.stop()             # (the Gateway gone: the file plays on its own)
         nf, ne = count("EVIDEO file opened"), count("EVIDEO ended")
         menu_key("ctrl+o", "EVIDEO open dialog")

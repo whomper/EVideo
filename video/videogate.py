@@ -1274,10 +1274,10 @@ def num(v, default=0):
         return default
 
 
-def fit(sw, sh, w, h, par):
+def fit(sw, sh, w, h, par, mult8=False):
     """the picture inside w x h screen pixels, the video's shape kept on a
     screen whose pixel is par wide (its width over its height): (pw, ph),
-    pw a multiple of 16"""
+    pw a multiple of 16 (ph too a multiple of 8 for the tiles' frames: 1.12, 8 x 8 tiles)"""
     if sw <= 0 or sh <= 0:
         return w, h
     shape = sw / sh                  # what the picture is, wide over high
@@ -1288,6 +1288,8 @@ def fit(sw, sh, w, h, par):
         ph = pw * par / shape
     pw = max(16, int(pw) // 16 * 16)
     ph = max(8, min(h, int(round(ph))))
+    if mult8:
+        ph = max(8, min(h // 8 * 8, int(round(ph / 8.0)) * 8))
     return pw, ph
 
 
@@ -1511,7 +1513,7 @@ class Handler(BaseHTTPRequestHandler):
         sound = sound_of(info, media) if snd else None
         if sound and sound != media and "_jf" not in info:
             checked_url(sound)
-        pw, ph = fit(num(info.get("width")), num(info.get("height")), w, h, par)
+        pw, ph = fit(num(info.get("width")), num(info.get("height")), w, h, par, tiles)
         live = bool(info.get("is_live"))
         dur = 0 if live else int(max(0, num(info.get("duration")) - at) * 1000)
         title = utf8(info.get("title") or "") if tenc == "utf8" else latin1(info.get("title") or "").encode("latin-1")
@@ -1846,7 +1848,7 @@ class Handler(BaseHTTPRequestHandler):
                         gauge[0] = p[2].decode("latin-1")     # (a report: not the Atari's)
                         continue
                     send(packet(p[0], p[2], p[1]))
-                    if p[0] in ("V", "Q"):
+                    if p[0] in ("V", "Q", "T"):
                         break
                 self.wfile.flush()
                 waited[1] += time.time() - t0
