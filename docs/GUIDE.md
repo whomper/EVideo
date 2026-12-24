@@ -47,7 +47,9 @@ an ST. STinG looks at the network card that often, and a video needs every byte 
 - **The picture in the screen's own colours:** in monochrome, black and white dots; in 4 and 16
   colours, the video's own colours while its window is on top (or the screen's, as Settings say);
   in 256 colours on a Falcon or TT, the video's own 239 colours, with the desktop's first 16 kept
-  (on a graphics card, 64 colours beside the desktop's own); in true colour, true colour.
+  (on a graphics card, 64 colours beside the desktop's own); in true colour, true colour. With a
+  newer Gateway the colours are chosen afresh for each scene of the film, not once from its first
+  picture (a jump back shows a scene in its own colours).
 - **With its sound** on an STE, a TT, a Falcon and a FireBee, as the machine plays it (12-bit mono
   at 12.5 kHz where 16-bit sound plays, else 8-bit mono, unless Settings say otherwise). A plain ST
   plays the picture only.
