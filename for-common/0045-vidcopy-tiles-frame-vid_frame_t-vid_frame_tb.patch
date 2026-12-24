@@ -1,0 +1,466 @@
+From 861b440f3cd58f57cd656b4463e2462a3936afa5 Mon Sep 17 00:00:00 2001
+From: AERA | Erez Yaary <yaary@me.com>
+Date: Thu, 24 Dec 2026 16:28:35 +0000
+Subject: [PATCH] vidcopy: the tiles' frame, vid_frame_t (MOVEP) and
+ vid_frame_tb (C, any CPU), with tests
+
+EVideo's T frame (decided 24 Dec 2026): 8x8 tiles in a book of 2048, each
+tile 8 rows of one byte a plane (4 st4, 6 f6 with planes 6 and 7 set, 8 f8);
+the frame's new tiles first, then for each column and chunk of 32 tile rows a
+u32 mask and a u16 book number for each clear bit.
+
+vid_frame_t (vidcopy.S): 68000 to 68040, one movep.l a 4 planes' row; no
+multiply. vid_frame_tb (vidtile.c): byte stores, the 68060's (no MOVEP) and
+the ColdFire's, where vid_frame_t is vid_frame_tb.
+
+tests/vidbench/test_vidtile.py: a model from the layout, random frames (new
+and book tiles, none, all, a column; 17, 45 and 1 tile rows past the chunk of
+32), the screen compared byte for byte under qemu m68000 (both functions) and
+cfv4e (vid_frame_tb), the window's surroundings untouched. make test passes.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SZeNoDgEdiAAvsfsmMXqtX
+---
+ common/atari/vidcopy.S                | 120 ++++++++++++++++++++++++++
+ common/atari/vidcopy.h                |  13 +++
+ common/atari/vidtile.c                |  64 ++++++++++++++
+ common/tests/vidbench/Makefile        |  17 +++-
+ common/tests/vidbench/test_vidtile.c  |  57 ++++++++++++
+ common/tests/vidbench/test_vidtile.py | 111 ++++++++++++++++++++++++
+ 6 files changed, 381 insertions(+), 1 deletion(-)
+ create mode 100644 common/atari/vidtile.c
+ create mode 100644 common/tests/vidbench/test_vidtile.c
+ create mode 100644 common/tests/vidbench/test_vidtile.py
+
+diff --git a/common/atari/vidcopy.S b/common/atari/vidcopy.S
+index 9743fe0..11a5d9d 100644
+--- a/common/atari/vidcopy.S
++++ b/common/atari/vidcopy.S
+@@ -272,4 +272,124 @@ vid_frame_q6:
+ 	move.l	%a0,%d0
+ 	movem.l	(%sp)+,%d2-%d7/%a2-%a4
+ 	rts
++
++| const u8 *vid_frame_t(const u8 *src, u8 *row, long stride, long tx, long ty, long planes, u8 *book)
++|
++| EVideo's tiles' frame (vidcopy.h; DESIGN.md 3.2 of EVideo), with MOVEP: a tile's row is 4, 6 or 8 bytes, one a
++| plane, and the screen's planes are words, so a tile at an even column is the words' high bytes and at an odd
++| one the low: movep.l puts four of them at once, 2 bytes apart. The 68000 to the 68040 (the 68060 has no MOVEP:
++| vid_frame_tb, vidtile.c, is its code). src at the frame's u16 count of new tiles; the book 2048 tiles of
++| 8 * planes bytes (a book number's place by shifts: no multiply).
++	.globl	vid_frame_t
++vid_frame_t:
++	movem.l	%d2-%d7/%a2-%a6,-(%sp)
++	lea	-16(%sp),%sp		| 0 the column, 4 tile rows left, 8 tx, 12 ty
++	move.l	64(%sp),%a0		| src
++	move.l	68(%sp),%a1		| the window's first line
++	move.l	72(%sp),%d5		| stride
++	move.l	76(%sp),8(%sp)
++	move.l	80(%sp),12(%sp)
++	move.l	84(%sp),%d4		| planes
++	move.l	88(%sp),%a5		| the book
++	move.l	%d5,%d3
++	lsl.l	#3,%d3			| a tile row's step: 8 lines
++	moveq	#0,%d2
++	move.w	(%a0)+,%d2		| the new tiles
++	bra.s	3f
++1:	moveq	#0,%d0
++	move.w	(%a0)+,%d0
++	bsr	toff
++	lea	0(%a5,%d0.l),%a3
++	move.l	%d4,%d1
++	add.w	%d1,%d1			| longs: planes * 2
++	subq.w	#1,%d1
++2:	move.l	(%a0)+,(%a3)+
++	dbra	%d1,2b
++3:	dbra	%d2,1b
++	clr.l	0(%sp)
++10:	move.l	0(%sp),%d0		| the next column
++	cmp.l	8(%sp),%d0
++	bhs	90f
++	move.l	%d0,%d1
++	lsr.l	#1,%d1
++	moveq	#3,%d7
++	cmp.w	#4,%d4
++	beq.s	11f
++	moveq	#4,%d7
++11:	lsl.l	%d7,%d1			| its 16-pixel group's place
++	and.l	#1,%d0
++	add.l	%d0,%d1			| the odd tile: the words' low bytes
++	lea	0(%a1,%d1.l),%a4
++	move.l	12(%sp),4(%sp)
++12:	move.w	(%a0)+,%d2		| a chunk of up to 32 tile rows: its mask
++	swap	%d2
++	move.w	(%a0)+,%d2
++	move.l	4(%sp),%d6
++	cmp.l	#32,%d6
++	bls.s	13f
++	moveq	#32,%d6
++13:	sub.l	%d6,4(%sp)
++	subq.w	#1,%d6
++	moveq	#31,%d1
++	move.l	%a4,%a6
++14:	btst	%d1,%d2
++	bne.s	20f
++	moveq	#0,%d0
++	move.w	(%a0)+,%d0
++	bsr	toff
++	lea	0(%a5,%d0.l),%a3
++	move.l	%a6,%a2
++	moveq	#7,%d7
++	cmp.w	#4,%d4
++	bne.s	15f
++16:	move.l	(%a3)+,%d0
++	movep.l	%d0,0(%a2)
++	add.l	%d5,%a2
++	dbra	%d7,16b
++	bra.s	20f
++15:	cmp.w	#8,%d4
++	bne.s	17f
++18:	move.l	(%a3)+,%d0
++	movep.l	%d0,0(%a2)
++	move.l	(%a3)+,%d0
++	movep.l	%d0,8(%a2)
++	add.l	%d5,%a2
++	dbra	%d7,18b
++	bra.s	20f
++17:	move.l	(%a3)+,%d0		| six planes, planes 6 and 7 set
++	movep.l	%d0,0(%a2)
++	move.w	(%a3)+,%d0
++	movep.w	%d0,8(%a2)
++	moveq	#-1,%d0
++	movep.w	%d0,12(%a2)
++	add.l	%d5,%a2
++	dbra	%d7,17b
++20:	add.l	%d3,%a6
++	subq.w	#1,%d1
++	dbra	%d6,14b
++	move.l	%d3,%d0
++	lsl.l	#5,%d0
++	add.l	%d0,%a4
++	tst.l	4(%sp)
++	bgt	12b
++	addq.l	#1,0(%sp)
++	bra	10b
++90:	move.l	%a0,%d0
++	lea	16(%sp),%sp
++	movem.l	(%sp)+,%d2-%d7/%a2-%a6
++	rts
++| d0 a book number -> its place in the book (planes 4: 32 bytes a tile, 6: 48, 8: 64); d7 spoiled
++toff:	cmp.w	#4,%d4
++	beq.s	1f
++	cmp.w	#8,%d4
++	beq.s	2f
++	move.l	%d0,%d7
++	lsl.l	#4,%d7
++	lsl.l	#5,%d0
++	add.l	%d7,%d0
++	rts
++1:	lsl.l	#5,%d0
++	rts
++2:	lsl.l	#6,%d0
++	rts
+ #endif
+diff --git a/common/atari/vidcopy.h b/common/atari/vidcopy.h
+index 55ca1cd..137df97 100644
+--- a/common/atari/vidcopy.h
++++ b/common/atari/vidcopy.h
+@@ -23,4 +23,17 @@ const unsigned char *vid_frame_q(const unsigned char *src, unsigned char *row,
+ /* the same for f6: 12 bytes come, 16 go to the screen and the book */
+ const unsigned char *vid_frame_q6(const unsigned char *src, unsigned char *row,
+                                   long stride, long upr, unsigned char *book);
++/* a tiles' frame (EVideo's T, decided 24 Dec 2026): src at its u16 count of new tiles (past its u32 time), row
++   the window's first line, stride the screen's bytes a line, tx and ty the window's tile columns and rows (of 8
++   pixels), planes 4 (st4), 6 (f6: planes 6 and 7 set, pens 192-255) or 8 (f8), book 2048 tiles of 8 * planes
++   bytes, the caller's. The new tiles are put in the book, then every tile named is drawn. vid_frame_tb: C with
++   byte stores, any CPU (the 68060 and ColdFire's); vid_frame_t: 68000 to 68040, MOVEP (vidcopy.S).
++   Returns src past the frame. */
++const unsigned char *vid_frame_tb(const unsigned char *src, unsigned char *row, long stride, long tx, long ty,
++                                  long planes, unsigned char *book);
++const unsigned char *vid_frame_t(const unsigned char *src, unsigned char *row, long stride, long tx, long ty,
++                                 long planes, unsigned char *book);
++#ifdef __mcoldfire__
++#define vid_frame_t vid_frame_tb	/* (no MOVEP: vid_frame_tb's code is the ColdFire's) */
++#endif
+ #endif
+diff --git a/common/atari/vidtile.c b/common/atari/vidtile.c
+new file mode 100644
+index 0000000..27f0f43
+--- /dev/null
++++ b/common/atari/vidtile.c
+@@ -0,0 +1,64 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * vidtile.c - vid_frame_tb (vidcopy.h): EVideo's tiles' frame (T) onto the screen, in C with byte stores: the
++ * same code on every CPU (the 68060 has no MOVEP; the ColdFire has none either; vid_frame_t's MOVEP code in
++ * vidcopy.S is for the 68000 to the 68040). The frame, decided 24 Dec 2026:
++ *   u16 n, then n new tiles (u16 book number, 8 rows of one byte a plane), put in the book;
++ *   then for each column of tiles, left to right, and in it for each chunk of 32 tile rows: a u32 mask (the top
++ *   bit the chunk's first row; set: unchanged) and a u16 book number for each clear bit, in row order.
++ * A tile row's bytes go one to each plane's word of the screen's group: byte x & 1 of word 2 * plane.
++ */
++#include "vidcopy.h"
++
++typedef unsigned short u16;
++typedef unsigned long u32;
++
++/* a book number's place (the tile's 32, 48 or 64 bytes) without a multiply: the 68000 has none */
++static u32 toff(u32 i, long planes)
++{
++	return planes == 4 ? i << 5 : planes == 8 ? i << 6 : (i << 5) + (i << 4);
++}
++
++const unsigned char *vid_frame_tb(const unsigned char *src, unsigned char *row, long stride, long tx, long ty,
++                                  long planes, unsigned char *book)
++{
++	u32 n = *(const u16 *)src;
++	long tb = planes * 8, gout = planes > 4 ? 16 : 8, x, y0, step = stride * 8;
++	src += 2;
++	while (n--) {
++		unsigned char *b = book + toff(*(const u16 *)src, planes);
++		const u16 *s = (const u16 *)(src + 2);
++		u16 *d = (u16 *)b;
++		long k;
++		for (k = 0; k < tb / 2; k++)
++			d[k] = s[k];
++		src += 2 + tb;
++	}
++	for (x = 0; x < tx; x++) {
++		unsigned char *col = row + (x >> 1) * gout + (x & 1), *cb = col;
++		for (y0 = 0; y0 < ty; y0 += 32) {
++			u32 m = (u32)((const u16 *)src)[0] << 16 | ((const u16 *)src)[1];
++			long r, rows = ty - y0 < 32 ? ty - y0 : 32;
++			unsigned char *d0 = cb;
++			src += 4;
++			for (r = 0; r < rows; r++, d0 += step) {
++				const unsigned char *t;
++				unsigned char *d = d0;
++				long k, q;
++				if (m & (0x80000000UL >> r))
++					continue;
++				t = book + toff(*(const u16 *)src, planes);
++				src += 2;
++				for (k = 0; k < 8; k++, d += stride, t += planes) {
++					for (q = 0; q < planes; q++)
++						d[q * 2] = t[q];
++					if (planes == 6)
++						d[12] = d[14] = 0xff;	/* (planes 6 and 7: pens 192-255) */
++				}
++			}
++			cb += step * 32;
++		}
++	}
++	return src;
++}
+diff --git a/common/tests/vidbench/Makefile b/common/tests/vidbench/Makefile
+index 1aef832..2da44db 100644
+--- a/common/tests/vidbench/Makefile
++++ b/common/tests/vidbench/Makefile
+@@ -64,7 +64,22 @@ $(B)/cf_vidcopy_s.o: $(A)/vidcopy.S | $(B)
+ 	$(CC) -mcpu=5475 -c -o $@ $<
+ $(B)/test_vidcopy_cf: $(B)/cf_rt.o $(B)/cf_libc.o $(B)/cf_test.o $(B)/cf_vidcopy.o $(B)/cf_vidcopy_s.o
+ 	$(CC) -mcpu=5475 -nostdlib -static -no-pie -Wl,-z,noexecstack -Wl,--gc-sections -o $@ $^ -lgcc
+-test: $(B)/test_vidcopy $(B)/test_vidcopy_cf
++# the tiles' frames (vidtile.c: vid_frame_tb; vidcopy.S: vid_frame_t, MOVEP), the same ways
++$(B)/q_tile.o: test_vidtile.c $(A)/vidcopy.h | $(B)
++	$(CC) $(TCFLAGS) -c -o $@ $<
++$(B)/q_vidtile.o: $(A)/vidtile.c $(A)/vidcopy.h | $(B)
++	$(CC) $(TCFLAGS) -I$(A) -c -o $@ $<
++$(B)/test_vidtile: $(B)/q_rt.o $(B)/q_libc.o $(B)/q_tile.o $(B)/q_vidtile.o $(B)/vidcopy.o $(B)/tos.o
++	$(CC) -m68000 -nostdlib -static -no-pie -Wl,-z,noexecstack -Wl,--gc-sections -o $@ $^
++$(B)/cf_tile.o: test_vidtile.c $(A)/vidcopy.h | $(B)
++	$(CC) $(CFFLAGS) -c -o $@ $<
++$(B)/cf_vidtile.o: $(A)/vidtile.c $(A)/vidcopy.h | $(B)
++	$(CC) $(CFFLAGS) -c -o $@ $<
++$(B)/test_vidtile_cf: $(B)/cf_rt.o $(B)/cf_libc.o $(B)/cf_tile.o $(B)/cf_vidtile.o $(B)/cf_vidcopy.o $(B)/cf_vidcopy_s.o
++	$(CC) -mcpu=5475 -nostdlib -static -no-pie -Wl,-z,noexecstack -Wl,--gc-sections -o $@ $^ -lgcc
++test: $(B)/test_vidcopy $(B)/test_vidcopy_cf $(B)/test_vidtile $(B)/test_vidtile_cf
++	python3 test_vidtile.py $(B)/test_vidtile
++	VIDCOPY_CPU=cfv4e python3 test_vidtile.py $(B)/test_vidtile_cf
+ 	python3 test_vidcopy.py $(B)/test_vidcopy
+ 	VIDCOPY_CPU=cfv4e python3 test_vidcopy.py $(B)/test_vidcopy_cf
+ $(B):
+diff --git a/common/tests/vidbench/test_vidtile.c b/common/tests/vidbench/test_vidtile.c
+new file mode 100644
+index 0000000..e87f37b
+--- /dev/null
++++ b/common/tests/vidbench/test_vidtile.c
+@@ -0,0 +1,57 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Copyright (C) 2026 AERA | Erez Yaary */
++/*
++ * test_vidtile: common's vid_frame_tb and vid_frame_t (the tiles' frames, atari/vidtile.c and vidcopy.S), as
++ * 68000 code under qemu-m68k -cpu m68000 (vid_frame_tb also as ColdFire code under -cpu cfv4e), every frame of
++ * a file test_vidtile.py made played into a window of a wider screen; the screen written out for it to compare
++ * with its own model, byte for byte.
++ *
++ *   test_vidtile IN OUT [m]     IN: u16 planes, tx, ty, frames, then each frame's u32 length and bytes;
++ *                               m: vid_frame_t (MOVEP) instead of vid_frame_tb
++ */
++#include "rt.h"
++#include "../../atari/vidcopy.h"
++
++static unsigned char in[1 << 20];
++static unsigned char book[2048 * 64];
++
++static unsigned be16(const unsigned char *p) { return (unsigned)p[0] << 8 | p[1]; }
++static unsigned long be32(const unsigned char *p) { return (unsigned long)be16(p) << 16 | be16(p + 2); }
++
++int main(int argc, char **argv)
++{
++	long n, fd, stride, at, gout;
++	unsigned planes, tx, ty, frames, i;
++	unsigned char *scr;
++	int movep = argc == 4 && argv[3][0] == 'm';
++	if (argc != 3 && !movep)
++		return 2;
++	n = read_file(argv[1], in, sizeof(in));
++	if (n < 8)
++		return 2;
++	planes = be16(in), tx = be16(in + 2), ty = be16(in + 4), frames = be16(in + 6);
++	gout = planes > 4 ? 16 : 8;
++	/* a window of tx x ty tiles in a screen 32 groups wider, so a tile drawn past its row would show */
++	stride = (long)(tx / 2 + 32) * gout;
++	scr = calloc((size_t)stride, ty * 8);
++	at = 8;
++	for (i = 0; i < frames && at + 4 <= n; i++) {
++		unsigned long len = be32(in + at);
++		const unsigned char *end = movep ? vid_frame_t(in + at + 4, scr, stride, tx, ty, planes, book) :
++			vid_frame_tb(in + at + 4, scr, stride, tx, ty, planes, book);
++		if (end != in + at + 4 + len) {
++			out("frame ");
++			out_num(i);
++			out(": it ended at the wrong place\n");
++			return 1;
++		}
++		at += 4 + len;
++	}
++	fd = sys_open(argv[2], 0x241, 0644);	/* O_WRONLY | O_CREAT | O_TRUNC */
++	sys_write(fd, scr, stride * ty * 8);
++	sys_close(fd);
++	out("frames ");
++	out_num(i);
++	out("\n");
++	return 0;
++}
+diff --git a/common/tests/vidbench/test_vidtile.py b/common/tests/vidbench/test_vidtile.py
+new file mode 100644
+index 0000000..19f6b24
+--- /dev/null
++++ b/common/tests/vidbench/test_vidtile.py
+@@ -0,0 +1,111 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: GPL-2.0-or-later
++# Copyright (C) 2026 AERA | Erez Yaary
++"""vid_frame_tb and vid_frame_t (EVideo's tiles' frames, decided 24 Dec 2026) against a model written here from
++the frame's layout: random frames of tiles (new ones into a book of 2048 and the book's again, a column of tiles
++all new, none changed, tile rows past a chunk of 32), 4, 6 and 8 planes, played by the 68000 code under
++qemu-m68k -cpu m68000 into a window of a wider screen; the screen compared byte for byte, its surroundings
++untouched (f6: planes 6 and 7 all ones). vid_frame_tb also as ColdFire code, and vid_frame_t (MOVEP), where the
++program has it.
++
++    python3 test_vidtile.py BUILD/test_vidtile [m]     (make test)
++    VIDCOPY_CPU=cfv4e python3 test_vidtile.py BUILD/test_vidtile_cf
++"""
++import os
++import random
++import struct
++import subprocess
++import sys
++import tempfile
++
++PROG = sys.argv[1]
++MOVEP = len(sys.argv) > 2 and sys.argv[2] == "m"
++CPU = os.environ.get("VIDCOPY_CPU", "m68000")
++failed = 0
++
++
++def check(ok, what):
++    global failed
++    print(("ok   " if ok else "FAIL ") + what, flush=True)
++    failed += not ok
++
++
++def make(planes, tx, ty, frames, rnd):
++    """the file for the C test, and the screen the model says: (file bytes, stride, bytes)"""
++    tb = 8 * planes
++    gout = 16 if planes > 4 else 8
++    stride = (tx // 2 + 32) * gout
++    scr = bytearray(stride * ty * 8)
++    if planes == 6:
++        for y in range(ty * 8):
++            for g in range(tx // 2 + 32):
++                scr[y * stride + g * 16 + 12:y * stride + g * 16 + 16] = b"\x00" * 4
++    book = [bytes(tb)] * 2048
++    out = struct.pack(">HHHH", planes, tx, ty, frames)
++    for f in range(frames):
++        kind = rnd.choice(["some", "some", "all", "none", "column"])
++        grid = {}
++        for x in range(tx):
++            for y in range(ty):
++                if kind == "all" or (kind == "column" and x == f % tx) or (kind == "some" and rnd.random() < 0.2):
++                    grid[(x, y)] = None
++        used = set()
++        new = []
++        for key in grid:
++            if rnd.random() < 0.4 and any(book[k] != bytes(tb) for k in range(8)) and f:
++                grid[key] = rnd.randrange(0, 2048) if rnd.random() < 0.5 else rnd.choice(sorted(used) or [0])
++            else:
++                k = rnd.randrange(2048)
++                while k in used:
++                    k = rnd.randrange(2048)
++                used.add(k)
++                new.append((k, bytes(rnd.randrange(256) for _ in range(tb))))
++                grid[key] = k
++        body = struct.pack(">H", len(new))
++        for k, t in new:
++            body += struct.pack(">H", k) + t
++            book[k] = t
++        for x in range(tx):
++            for y0 in range(0, ty, 32):
++                m, nums = 0, b""
++                for r in range(32):
++                    y = y0 + r
++                    if y >= ty or (x, y) not in grid:
++                        m |= 1 << (31 - r)
++                    else:
++                        nums += struct.pack(">H", grid[(x, y)])
++                body += struct.pack(">L", m) + nums
++        for (x, y), k in grid.items():
++            t = book[k]
++            for r in range(8):
++                base = (y * 8 + r) * stride + (x >> 1) * gout + (x & 1)
++                for q in range(planes):
++                    scr[base + 2 * q] = t[r * planes + q]
++                if planes == 6:
++                    scr[base + 12] = scr[base + 14] = 0xff
++        out += struct.pack(">L", len(body)) + body
++    return out, bytes(scr)
++
++
++def main():
++    rnd = random.Random(24)
++    work = tempfile.mkdtemp()
++    for planes, name in ((4, "st4"), (6, "f6"), (8, "f8")):
++        for tx, ty, frames in ((20, 17, 12), (30, 45, 8), (2, 1, 20)):
++            data, want = make(planes, tx, ty, frames, rnd)
++            src, dst = os.path.join(work, "in"), os.path.join(work, "out")
++            open(src, "wb").write(data)
++            if os.path.exists(dst):
++                os.unlink(dst)
++            args = ["qemu-m68k", "-cpu", CPU, PROG, src, dst] + (["m"] if MOVEP else [])
++            r = subprocess.run(args, capture_output=True, timeout=120)
++            got = open(dst, "rb").read() if os.path.exists(dst) else b""
++            check(r.returncode == 0 and got == want,
++                  "%s %dx%d tiles, %d frames%s: the screen as the model says (%s)" %
++                  (name, tx, ty, frames, ", MOVEP" if MOVEP else "", r.stdout.decode().strip() or r.stderr.decode().strip()))
++    print("vidtile: %s" % ("all passed" if not failed else "%d FAILED" % failed))
++    sys.exit(1 if failed else 0)
++
++
++if __name__ == "__main__":
++    main()
+-- 
+2.43.0
+
