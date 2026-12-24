@@ -417,6 +417,43 @@ def main():
         pk = wrun("f8", {0: A[:6], 25: B[:6]}, vq=True)
         ps = [i for i, p in enumerate(pk) if p[0] == "P"]
         check(len(ps) == 2 and pk[ps[1] + 1][0] == "Q" and pk[ps[1] + 1][1] & 2, "f8 --vq: the frame after the new palette clears the book")
+    # --gauge (videogate 1.12): after 40 frames a child codes them as groups and as 8 x 8 tiles; the answer comes as
+    # a "G" packet before a later frame, once, with a verdict; not for mono
+    import threading
+    import time
+    def moving(n):
+        out = []
+        for i in range(n):
+            fr = np.zeros((136, 240, 3), np.uint8)
+            fr[:] = (30, 60, 120)
+            fr[:, :, 1] = (np.arange(240) * 1)[None, :] % 200 + 20
+            y, x = 20 + (i * 3) % 90, 10 + (i * 5) % 200
+            fr[y:y + 24, x:x + 24] = (250, 200, 40)
+            out.append(fr)
+        return out
+    def grun(fmt, n, gap):
+        pr = subprocess.Popen([AERAVID, fmt, "240", "136", "--gauge"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        got = []
+        th = threading.Thread(target=lambda: got.append(pr.stdout.read()))
+        th.start()
+        for i, fr in enumerate(moving(n)):
+            pr.stdin.write(b"F" + bytes([0]) + struct.pack(">HL", 8 * 16, i * 80) + fr.tobytes())
+            pr.stdin.flush()
+            if i >= 40:
+                time.sleep(gap)
+        pr.stdin.write(b"Q")
+        pr.stdin.close()
+        th.join()
+        pr.wait()
+        return packets(got[0])
+    pk = grun("st4", 130, 0.1)
+    gs = [p for p in pk if p[0] == "G"]
+    txt = gs[0][2].decode() if gs else ""
+    check(len(gs) == 1 and txt.split()[0] in ("tiles", "groups", "marginal", "unsure") and "B/frame" in txt,
+          "--gauge: one G packet with a verdict (%s)" % txt[:60])
+    check(gs and pk.index(gs[0]) > 40 and all(p[0] in "PVG" for p in pk), "--gauge: after the 40 frames, among the frames' packets")
+    pk = grun("mono", 60, 0)
+    check(not any(p[0] == "G" for p in pk), "--gauge: not for mono")
     print("aeravid: %s" % ("all passed" if not failed else "%d FAILED" % failed))
     sys.exit(1 if failed else 0)
 

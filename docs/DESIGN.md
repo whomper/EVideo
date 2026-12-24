@@ -186,6 +186,14 @@ picture has changed so much that it no longer fits (a scene change, with a whole
   book cleared. The Atari applies the first `P` as it comes and the later ones where they are played (they wait
   in memory as markers); each kept picture holds the palette it was shown in, so a jump back, and a saved
   file's K packets (a `P` before each), go back to its colours. A Gateway before 1.11 sends one `P`: as before.
+- Would 8x8 tiles serve this film (decided 24 Dec 2026, videogate 1.12): a gauge, report only (the Atari has no
+  tiles yet). aeravid keeps the stream's first 40 frames and, in a niced child process (about 1 s of a PC's
+  processor, once a stream), codes them as 16 x 1 groups (a book of 4096, threshold 8) and as 8 x 8 tiles (a
+  book of 2048, thresholds 4 to 14), the study's models. The tiles' bytes at the groups' error are found
+  between the tiles' points: 15% fewer or better is "tiles", 5% more or worse "groups", between "marginal";
+  "unsure" where the groups' error lies outside the tiles' points. The line goes in the Gateway's log
+  ("8x8 tiles gauge: ..."), never to the Atari. It agrees with the study on its cases: st4 favours tiles
+  (0.57 and 0.78 of the groups' bytes), f8 at the highest quality does not (1.02, 0.91).
 - Pause: the Atari stops reading; TCP holds the Gateway; after 10 minutes paused the Gateway closes, and the
   Atari resumes with a new `/play` at the time it stopped.
 - One encoder runs a stream; `--jobs` (2) streams at once; ffmpeg and the encoder at a low priority, with

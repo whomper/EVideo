@@ -429,7 +429,7 @@ def main():
     g = Gate(work, ["--allow-local"])
     try:
         s, _, b = g.get("/version")
-        check(s == 200 and b.startswith(b"videogate 1.11, ffmpeg ") and b"yt-dlp 2099.01.01" in b, "/version: %r" % b[:60])
+        check(s == 200 and b.startswith(b"videogate 1.12, ffmpeg ") and b"yt-dlp 2099.01.01" in b, "/version: %r" % b[:60])
         s, _, b = g.get("/nothing")
         check(s == 404, "an unknown page: 404")
         # the page's address must be checked: example.org's name may not resolve in a sandbox
@@ -537,6 +537,9 @@ def main():
         cl = [struct.unpack(">L", p[2][:4])[0] for p in fr if p[1] & 2]
         check(s == 200 and len(cl) == 2 and cl[0] == 0 and 1900 <= cl[1] <= 2100,
               "vq=1 from 3 s: the book cleared at the first frame and at 5 s of the video (%s ms from at)" % cl)
+        # (1.12) aeravid's tile gauge is the Gateway's report: nothing of it reaches the Atari
+        s, _, b = g.get("/play?" + q(url=url7, fmt="st4", w=160, h=96, fps=1250))
+        check(s == 200 and not any(p[0] == "G" for p in packets(b)[0]) and packets(b)[1], "the gauge's G packet is not sent on")
         # udp= (1.5, docs/UDP.md): the same stream as datagrams, the token, healed loss, the refresh, the
         # fallback to TCP, the end when the Atari stops reporting
         s, _, tcp_b = g.get("/play?" + q(url=url, fmt="st4", w=160, h=96, fps=1250))

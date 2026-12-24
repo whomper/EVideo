@@ -11,7 +11,7 @@
  * videnc.py's, computed the same way, so the same frames and palette give
  * the same bytes (video/test_aeravid.py checks it).
  *
- *   aeravid FORMAT W H [--pal FILE] [--merge B] [--vq] [--band N]
+ *   aeravid FORMAT W H [--pal FILE] [--merge B] [--vq] [--band N] [--gauge]
  *
  * FORMAT mono, st2, st4, f6, f8, tc16, c8. W a multiple of 16.
  * --pal FILE: the palette, N x (R, G, B) bytes; without it the palette is
@@ -29,6 +29,10 @@
  * in where it is 25% nearer the frames than the palette in use (the 4 x 4 cells' mean difference over the N):
  * the next frame then goes with the new "P" packet, whole, and the book cleared. Only for the formats with
  * a palette and without --pal.
+ * "--gauge" (videogate 1.12, 24 Dec 2026): after the first 40 frames a child process codes them as 16 x 1 groups
+ * and as 8 x 8 tiles (the study's models) and puts a "G" packet out, once: a line of text, the verdict ("tiles",
+ * "marginal", "groups", "unsure"), the tiles' bytes over the groups' at the same error, and the figures. A report
+ * for the Gateway's log, not for the Atari. AERAVID_GAUGE_DEBUG=1: its points on stderr.
  * Out, on stdout: the stream's packets (DESIGN.md 3.2): a "P" packet
  * before the first frame where there is a palette, then a "V" packet for
  * every frame, written whole and flushed.
@@ -54,6 +58,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <errno.h>
+#include <time.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/wait.h>
 
 enum { F_MONO, F_ST2, F_ST4, F_F6, F_F8, F_TC16, F_C8 };
 static const struct { const char *name; int planes, gbytes, pal, bits; } FMT[] = {
@@ -627,6 +637,255 @@ static void window(const uint8_t *buf, int nfr, int first)
 	}
 }
 
+/* ---- the tile gauge (--gauge, videogate 1.12): would 8 x 8 tiles in a book serve this film better than the
+   16 x 1 groups? Report only: the Atari has no tiles yet (docs/FRAMESTUDY.md 7.1). The first GAUGE_N frames are
+   kept; a child process (fork, nice) then codes them both ways as the study's models do (studytile.py): groups
+   (a book of 4096, threshold 8) and tiles (a book of 2048, at 4 thresholds) and gives the bytes a frame and
+   the error (the 4 x 4 cells' mean difference to the film). The tiles' bytes at the groups' error are found
+   between its points, and the verdict is a "G" packet: tiles where they are 15% fewer or better, groups where
+   they are not, and "unsure" where the groups' error lies outside the tiles' points. The packet's text:
+   "verdict ratio | B/frame groups, tiles, at error | frames, changed units a frame" ---- */
+#define GAUGE_N 40
+#define GAUGE_G_THR 8.0
+static const double GAUGE_T_THR[4] = { 4, 6, 9, 14 };
+static uint8_t *gauge_fr[GAUGE_N];
+static int gauge_have;
+
+typedef struct { double bytes, err, chg; } GRES;
+
+static float absf(float v)
+{
+	return v < 0 ? -v : v;
+}
+
+static void unit_feat(const int16_t *r, int ux, int uy, int uw, int uh, float *f)
+{
+	int c, k, i, j;
+	if (uh == 1) {
+		const int16_t *p = r + ((long)uy * W + ux * uw) * 3;
+		for (c = 0; c < 4; c++)
+			for (k = 0; k < 3; k++) {
+				int s = 0;
+				for (i = 0; i < 4; i++)
+					s += p[(c * 4 + i) * 3 + k];
+				f[c * 3 + k] = s * 0.25f;
+			}
+	} else
+		for (c = 0; c < 4; c++)
+			for (k = 0; k < 3; k++) {
+				const int16_t *p = r + (((long)uy * uh + (c >> 1) * 4) * W + ux * uw + (c & 1) * 4) * 3 + k;
+				int s = 0;
+				for (j = 0; j < 4; j++)
+					for (i = 0; i < 4; i++)
+						s += p[((long)j * W + i) * 3];
+				f[c * 3 + k] = s * (1.0f / 16.0f);
+			}
+}
+
+/* the coder of one kind of unit, over the frames; frame 0 only fills the screen and the book */
+static GRES gauge_run(int16_t *const *R, uint8_t *const *F, int nfr, int uw, int uh, double thr, int K, long unit_b)
+{
+	int gx = W / uw, gy = H / uh, f, x, y, j, k, slot = 0, used = 0;
+	float *sf = malloc((size_t)gx * gy * 12 * sizeof(float));
+	float *bf = malloc((size_t)K * 12 * sizeof(float));
+	int16_t *br = malloc((size_t)K * uw * uh * 3 * sizeof(int16_t));
+	int16_t *sh = calloc((size_t)W * H * 3, sizeof(int16_t));
+	float *cf = malloc((size_t)gx * gy * 12 * sizeof(float));
+	GRES g = { 0, 0, 0 };
+	if (!sf || !bf || !br || !sh || !cf)
+		_exit(1);
+	for (j = 0; j < gx * gy * 12; j++)
+		sf[j] = 1e9f;
+	for (f = 0; f < nfr; f++) {
+		long body = 0, heads = 0, chn = 0;
+		double e = 0;
+		int cells = 0;
+		for (y = 0; y < gy; y++)
+			for (x = 0; x < gx; x++)
+				unit_feat(R[f], x, y, uw, uh, cf + ((long)y * gx + x) * 12);
+		for (y = 0; y < gy; y++) {
+			int prev = 0;
+			for (x = 0; x < gx; x++) {
+				float *c = cf + ((long)y * gx + x) * 12, *s = sf + ((long)y * gx + x) * 12;
+				float d = 0;
+				int hit = -1, r;
+				for (k = 0; k < 12; k++)
+					d += absf(c[k] - s[k]);
+				if (d / 12.0f <= (float)thr) {
+					prev = 0;
+					continue;
+				}
+				chn++;
+				if (!prev)
+					heads++;
+				prev = 1;
+				for (j = 0; j < used && hit < 0; j++) {
+					float dd = 0;
+					for (k = 0; k < 12 && dd <= (float)thr * 12; k++)
+						dd += absf(c[k] - bf[j * 12 + k]);
+					if (dd <= (float)thr * 12)
+						hit = j;
+				}
+				if (hit >= 0) {
+					body += 2;
+				} else {
+					hit = slot;
+					slot = (slot + 1) % K;
+					if (used < K)
+						used++;
+					memcpy(bf + hit * 12, c, 12 * sizeof(float));
+					for (r = 0; r < uh; r++)
+						memcpy(br + ((long)hit * uh + r) * uw * 3, R[f] + (((long)y * uh + r) * W + x * uw) * 3,
+						       (size_t)uw * 3 * sizeof(int16_t));
+					body += 2 + unit_b;
+				}
+				memcpy(s, bf + hit * 12, 12 * sizeof(float));
+				for (r = 0; r < uh; r++)
+					memcpy(sh + (((long)y * uh + r) * W + x * uw) * 3, br + ((long)hit * uh + r) * uw * 3,
+					       (size_t)uw * 3 * sizeof(int16_t));
+			}
+		}
+		if (uh == 1)
+			body += 6 + 4 * heads;
+		else
+			body += 4L * gx * ((gy + 31) / 32) + 24;
+		for (y = 0; y + 4 <= H; y += 4)
+			for (x = 0; x + 4 <= W; x += 4, cells++)
+				for (k = 0; k < 3; k++) {
+					int a = 0, b = 0, j2, i2;
+					for (j2 = 0; j2 < 4; j2++)
+						for (i2 = 0; i2 < 4; i2++) {
+							long o = (((long)y + j2) * W + x + i2) * 3 + k;
+							a += sh[o], b += F[f][o];
+						}
+					e += abs(a - b) / 16.0;
+				}
+		if (f) {
+			g.bytes += 8 + body;
+			g.err += cells ? e / (cells * 3.0) : 0;
+			g.chg += (double)chn;
+		}
+	}
+	g.bytes /= nfr - 1, g.err /= nfr - 1, g.chg /= nfr - 1;
+	free(sf), free(bf), free(br), free(sh), free(cf);
+	return g;
+}
+
+static void gauge_child(int fd)
+{
+	int16_t *R[GAUGE_N];
+	GRES g, t[4];
+	double ratio = 0, bt = 0;
+	const char *verdict;
+	char line[200];
+	int f, i, n = gauge_have;
+	if (nice(10) < 0) {
+		/* (no matter) */
+	}
+	for (f = 0; f < n; f++) {
+		reduce(gauge_fr[f]);
+		colours();
+		R[f] = malloc((size_t)W * H * 3 * sizeof(int16_t));
+		if (!R[f])
+			_exit(1);
+		memcpy(R[f], rgb, (size_t)W * H * 3 * sizeof(int16_t));
+	}
+	g = gauge_run(R, gauge_fr, n, 16, 1, GAUGE_G_THR, VQ_K, gb);
+	for (i = 0; i < 4; i++)
+		t[i] = gauge_run(R, gauge_fr, n, 8, 8, GAUGE_T_THR[i], 2048, 4L * gb);
+	if (getenv("AERAVID_GAUGE_DEBUG")) {
+		fprintf(stderr, "gauge: %.2f s of processor\n", (double)clock() / CLOCKS_PER_SEC);
+		for (i = 0; i < 4; i++)
+			fprintf(stderr, "gauge: tiles@%.0f %.0f B/frame err %.2f; groups %.0f err %.2f\n", GAUGE_T_THR[i], t[i].bytes, t[i].err, g.bytes, g.err);
+	}
+	verdict = "unsure";
+	for (i = 0; i < 3; i++)
+		if (g.err >= t[i].err && g.err <= t[i + 1].err && t[i + 1].err > t[i].err) {
+			double u = (g.err - t[i].err) / (t[i + 1].err - t[i].err);
+			bt = t[i].bytes * (1 - u) + t[i + 1].bytes * u;
+			ratio = bt / g.bytes;
+			verdict = ratio <= 0.85 ? "tiles" : ratio >= 0.95 ? "groups" : "marginal";
+		}
+	snprintf(line, sizeof(line), "%s %.2f | %.0f B/frame groups, %.0f tiles, at error %.2f | %d frames, %.0f groups, %.0f tiles changed a frame",
+		 verdict, ratio, g.bytes, bt, g.err, n, g.chg, t[1].chg);
+	if (write(fd, line, strlen(line)) < 0) {
+		/* (nobody listens) */
+	}
+	_exit(0);
+}
+
+static int gauge_fd = -1;
+static int gauge_on;
+
+/* each frame: kept while the first ones come, then the child; the child's answer put out as a "G" packet */
+static void gauge_frame(const uint8_t *frame)
+{
+	if (!gauge_on)
+		return;
+	if (gauge_have < GAUGE_N) {
+		gauge_fr[gauge_have] = malloc((size_t)W * H * 3);
+		if (!gauge_fr[gauge_have]) {
+			gauge_on = 0;
+			return;
+		}
+		memcpy(gauge_fr[gauge_have++], frame, (size_t)W * H * 3);
+		if (gauge_have == GAUGE_N) {
+			int pf[2];
+			pid_t pid;
+			if (pipe(pf)) {
+				gauge_on = 0;
+				return;
+			}
+			fflush(stdout);
+			signal(SIGCHLD, SIG_IGN);
+			pid = fork();
+			if (pid == 0) {
+				close(pf[0]);
+				close(0);
+				close(1);	/* (the stream's pipes are the parent's) */
+				gauge_child(pf[1]);
+			}
+			close(pf[1]);
+			if (pid < 0) {
+				close(pf[0]);
+				gauge_on = 0;
+				return;
+			}
+			fcntl(pf[0], F_SETFL, O_NONBLOCK);
+			gauge_fd = pf[0];
+		}
+	}
+}
+
+/* the child's answer, when it has come (a nonblocking read) */
+static void gauge_poll(void)
+{
+	char line[256];
+	ssize_t n;
+	int i;
+	if (gauge_fd < 0)
+		return;
+	n = read(gauge_fd, line, sizeof(line) - 1);
+	if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
+		close(gauge_fd);
+		gauge_fd = -1;
+		gauge_on = 0;
+		for (i = 0; i < gauge_have; i++)
+			free(gauge_fr[i]);
+		gauge_have = 0;
+		return;
+	}
+	if (n > 0) {
+		packet('G', 0, (const uint8_t *)line, n);
+		close(gauge_fd);
+		gauge_fd = -1;
+		gauge_on = 0;
+		for (i = 0; i < gauge_have; i++)
+			free(gauge_fr[i]);
+		gauge_have = 0;
+	}
+}
+
 int main(int argc, char **argv)
 {
 	int i, x, y, first = 1, whole;
@@ -635,7 +894,7 @@ int main(int argc, char **argv)
 	long fbytes;
 	static const int B4[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
 	if (argc < 4)
-		die("usage: aeravid FORMAT W H [--pal FILE] [--merge B] [--vq] [--band N]");
+		die("usage: aeravid FORMAT W H [--pal FILE] [--merge B] [--vq] [--band N] [--gauge]");
 	for (fmt = 0; fmt < (int)(sizeof(FMT) / sizeof(FMT[0])); fmt++)
 		if (!strcmp(argv[1], FMT[fmt].name))
 			break;
@@ -652,6 +911,8 @@ int main(int argc, char **argv)
 			merge = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--vq"))
 			vq = 1;
+		else if (!strcmp(argv[i], "--gauge"))
+			gauge_on = 1;
 		else if (!strcmp(argv[i], "--band") && i + 1 < argc)
 			band = atoi(argv[++i]);
 		else
@@ -661,6 +922,8 @@ int main(int argc, char **argv)
 			bayer[y][x] = ((float)B4[y][x] + 0.5f) / 16.0f - 0.5f;
 	upr = W / 16;
 	gb = FMT[fmt].gbytes;
+	if (gauge_on && (fmt == F_MONO || fmt == F_TC16 || !FMT[fmt].pal || W % 8 || H < 8))
+		gauge_on = 0;
 	npal = FMT[fmt].pal;
 	resv = fmt == F_F8 && !palf;
 	fbytes = (long)W * H * 3;
@@ -727,6 +990,7 @@ int main(int argc, char **argv)
 		reduce(in);
 		colours();
 		groups();
+		gauge_poll();
 		/* (the head's bit 1: a whole picture, every group, as the first:
 		   videogate's refresh, a UDP stream's frame lost too late, docs/UDP.md 3) */
 		whole = first || pal_new || (h[1] & 2);
@@ -745,6 +1009,7 @@ int main(int argc, char **argv)
 			packet('V', whole, out, n);
 		}
 		fflush(stdout);
+		gauge_frame(in);
 		first = 0;
 		band_k++;
 	}

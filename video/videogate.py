@@ -192,7 +192,7 @@ import aeragate  # noqa: E402
 # 1.8: the session's bytes to the Atari and its time to the dashboard (aeragate.tell_rate), 16 Dec 2026
 # 1.9: UDP in bursts of two, its rate rising with up to one in forty lost; --band: a band of the picture
 # sent exactly each frame (19 Dec 2026)
-VERSION = "1.11"
+VERSION = "1.12"
 URL_MAX = 2048
 FORMATS = {"mono": 1, "st2": 2, "st4": 4, "f6": 6, "f8": 8, "tc16": 16, "c8": 108}
 WINDOW_S = 2.0                      # (1.11) seconds of video aeravid's palette is chosen from, a window each
@@ -1589,6 +1589,10 @@ class Handler(BaseHTTPRequestHandler):
         if col == "bw" and fmt in PAL_SIZE:
             pal = b"\0\0\0" + b"\xff\xff\xff" * (PAL_SIZE[fmt] - 1)
         args = [Config.aeravid, fmt, str(pw), str(ph)] + (["--vq"] if vq else []) + ["--band", str(BAND)]
+        # (1.12: would 8 x 8 tiles serve this film better than the groups? aeravid's gauge, a report in the log)
+        gauge = [""]
+        if fmt in PAL_SIZE:
+            args.append("--gauge")
         if pal:
             fd, palfile = tempfile.mkstemp(prefix="videogate-pal-")
             os.write(fd, pal)
@@ -1823,6 +1827,9 @@ class Handler(BaseHTTPRequestHandler):
                     p = read_packet(enc.stdout)
                     if p is None:
                         raise Refused(502, "the encoder stopped")
+                    if p[0] == "G":
+                        gauge[0] = p[2].decode("latin-1")     # (a report: not the Atari's)
+                        continue
                     send(packet(p[0], p[2], p[1]))
                     if p[0] in ("V", "Q"):
                         break
@@ -1905,6 +1912,8 @@ class Handler(BaseHTTPRequestHandler):
         # frames left out behind real time, and where the time went: a slow Gateway (ffmpeg's decoding,
         # its load) or the Atari's reading (the network and the Atari)
         stepped = (", stepped to %d (%s)" % (step, ", ".join(steps_log[-6:]))) if steps_log else ""
+        if gauge[0]:
+            stepped += ", 8x8 tiles gauge: " + gauge[0]
         if late:
             try:
                 load = " %.1f" % os.getloadavg()[0]
