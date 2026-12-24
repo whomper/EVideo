@@ -11,7 +11,7 @@
  * videnc.py's, computed the same way, so the same frames and palette give
  * the same bytes (video/test_aeravid.py checks it).
  *
- *   aeravid FORMAT W H [--pal FILE] [--merge B] [--vq] [--band N] [--gauge]
+ *   aeravid FORMAT W H [--pal FILE] [--merge B] [--vq] [--band N] [--gauge] [--tiles auto|on]
  *
  * FORMAT mono, st2, st4, f6, f8, tc16, c8. W a multiple of 16.
  * --pal FILE: the palette, N x (R, G, B) bytes; without it the palette is
@@ -645,6 +645,7 @@ static void window(const uint8_t *buf, int nfr, int first)
    between its points, and the verdict is a "G" packet: tiles where they are 15% fewer or better, groups where
    they are not, and "unsure" where the groups' error lies outside the tiles' points. The packet's text:
    "verdict ratio | B/frame groups, tiles, at error | frames, changed units a frame" ---- */
+static float t_rho = 0.75f;	/* the tiles' threshold over the groups' at the same error (the gauge's; 0.75 the study's) */
 #define GAUGE_N 40
 #define GAUGE_G_THR 8.0
 static const double GAUGE_T_THR[4] = { 4, 6, 9, 14 };
@@ -775,7 +776,7 @@ static void gauge_child(int fd)
 {
 	int16_t *R[GAUGE_N];
 	GRES g, t[4];
-	double ratio = 0, bt = 0;
+	double ratio = 0, bt = 0, rho = 0;
 	const char *verdict;
 	char line[200];
 	int f, i, n = gauge_have;
@@ -804,10 +805,11 @@ static void gauge_child(int fd)
 			double u = (g.err - t[i].err) / (t[i + 1].err - t[i].err);
 			bt = t[i].bytes * (1 - u) + t[i + 1].bytes * u;
 			ratio = bt / g.bytes;
+			rho = (GAUGE_T_THR[i] * (1 - u) + GAUGE_T_THR[i + 1] * u) / GAUGE_G_THR;
 			verdict = ratio <= 0.85 ? "tiles" : ratio >= 0.95 ? "groups" : "marginal";
 		}
-	snprintf(line, sizeof(line), "%s %.2f | %.0f B/frame groups, %.0f tiles, at error %.2f | %d frames, %.0f groups, %.0f tiles changed a frame",
-		 verdict, ratio, g.bytes, bt, g.err, n, g.chg, t[1].chg);
+	snprintf(line, sizeof(line), "%s %.2f | %.0f B/frame groups, %.0f tiles, at error %.2f | %d frames, %.0f groups, %.0f tiles changed a frame | tiles at %.2f of the threshold",
+		 verdict, ratio, g.bytes, bt, g.err, n, g.chg, t[1].chg, rho);
 	if (write(fd, line, strlen(line)) < 0) {
 		/* (nobody listens) */
 	}
@@ -816,12 +818,19 @@ static void gauge_child(int fd)
 
 static int gauge_fd = -1;
 static int gauge_on;
+static int gauge_verdict;		/* the last answer: 0 none yet, 1 tiles, 2 anything else */
+static int gauge_again;			/* --tiles auto: another gauge after this many frames (every 300, 24 s) */
+static int gauge_wait;
 
 /* each frame: kept while the first ones come, then the child; the child's answer put out as a "G" packet */
 static void gauge_frame(const uint8_t *frame)
 {
 	if (!gauge_on)
 		return;
+	if (gauge_wait > 0) {
+		gauge_wait--;
+		return;
+	}
 	if (gauge_have < GAUGE_N) {
 		gauge_fr[gauge_have] = malloc((size_t)W * H * 3);
 		if (!gauge_fr[gauge_have]) {
@@ -858,32 +867,133 @@ static void gauge_frame(const uint8_t *frame)
 }
 
 /* the child's answer, when it has come (a nonblocking read) */
+static void gauge_done(int again)
+{
+	int i;
+	close(gauge_fd);
+	gauge_fd = -1;
+	for (i = 0; i < gauge_have; i++)
+		free(gauge_fr[i]);
+	gauge_have = 0;
+	if (again)
+		gauge_wait = 300;
+	else
+		gauge_on = 0;
+}
+
 static void gauge_poll(void)
 {
 	char line[256];
 	ssize_t n;
-	int i;
 	if (gauge_fd < 0)
 		return;
 	n = read(gauge_fd, line, sizeof(line) - 1);
 	if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
-		close(gauge_fd);
-		gauge_fd = -1;
-		gauge_on = 0;
-		for (i = 0; i < gauge_have; i++)
-			free(gauge_fr[i]);
-		gauge_have = 0;
+		gauge_done(gauge_again);
 		return;
 	}
 	if (n > 0) {
+		line[n] = 0;
+		gauge_verdict = !strncmp(line, "tiles ", 6) ? 1 : 2;
+		if (getenv("AERAVID_GAUGE_VERDICT"))	/* (the tests: the verdict said) */
+			gauge_verdict = atoi(getenv("AERAVID_GAUGE_VERDICT"));
+		{
+			const char *r = strstr(line, "| tiles at ");
+			if (r && atof(r + 11) > 0.2 && atof(r + 11) < 3)
+				t_rho = (float)atof(r + 11);
+		}
 		packet('G', 0, (const uint8_t *)line, n);
-		close(gauge_fd);
-		gauge_fd = -1;
-		gauge_on = 0;
-		for (i = 0; i < gauge_have; i++)
-			free(gauge_fr[i]);
-		gauge_have = 0;
+		gauge_done(gauge_again);
 	}
+}
+
+/* ---- the tiles' frame ("T", --tiles, videogate 1.12; DESIGN.md 3.2): the picture as 8 x 8 tiles in a book of 2048
+   that both ends keep. u32 time, u16 n new tiles (u16 book number, the tile's bytes: 8 rows of one byte a plane),
+   then for each column of tiles and each chunk of 32 tile rows a u32 mask (top bit the first row, set: unchanged)
+   and a u16 book number for each clear bit. A tile changed by more than the threshold (its four 4 x 4 cells'
+   mean colour, as the gauge's) is found in the book within the threshold, or put in it, the oldest place first
+   (not one this frame already uses: a tile named in the frame is the book's as the frame ends) ---- */
+#define TILE_K 2048
+static int tiles_opt;			/* 0 off, 1 auto (the gauge's verdict), 2 always */
+static int tmode, tnew;			/* sending T frames now; the mode just changed: whole, book cleared */
+static float *t_shown, *t_bfeat;	/* the screen's tiles' features (1e9: none yet), the book's */
+static int t_slot, t_used;
+static uint8_t *t_inuse;		/* TILE_K: named in this frame */
+static int *t_ref;			/* the frame's tiles: book number or -1 */
+
+static void tiles_clear(void)
+{
+	long i, n = (long)(W / 8) * (H / 8) * 12;
+	for (i = 0; i < n; i++)
+		t_shown[i] = 1e9f;
+	t_slot = t_used = 0;
+}
+
+static long encode_tiles(uint32_t ms, double thr)
+{
+	int gx = W / 8, gy = H / 8, x, y, k, j, planes = gb / 2, tb = 8 * planes, nnew = 0, r, p;
+	long n = 6, at;
+	float t = (float)(thr * t_rho < 2 ? 2 : thr * t_rho);
+	need(6 + (long)gx * gy * (tb + 4) + (long)gx * ((gy + 31) / 32) * 4 + 64);
+	memset(t_inuse, 0, TILE_K);
+	/* (the new tiles first, as the Atari puts them in its book before it reads the references) */
+	for (y = 0; y < gy; y++)
+		for (x = 0; x < gx; x++) {
+			float f[12], *s = t_shown + ((long)y * gx + x) * 12, d = 0;
+			int hit = -1;
+			unit_feat(rgb, x, y, 8, 8, f);
+			for (k = 0; k < 12; k++)
+				d += absf(f[k] - s[k]);
+			if (d / 12.0f <= t) {
+				t_ref[(long)y * gx + x] = -1;
+				continue;
+			}
+			for (j = 0; j < t_used && hit < 0; j++) {
+				float dd = 0;
+				for (k = 0; k < 12 && dd <= t * 12; k++)
+					dd += absf(f[k] - t_bfeat[j * 12 + k]);
+				if (dd <= t * 12)
+					hit = j;
+			}
+			if (hit < 0) {
+				int tries = 0;
+				while (t_inuse[t_slot] && tries++ < TILE_K)
+					t_slot = (t_slot + 1) % TILE_K;
+				hit = t_slot;
+				t_slot = (t_slot + 1) % TILE_K;
+				if (t_used < TILE_K && hit >= t_used)
+					t_used = hit + 1;
+				memcpy(t_bfeat + hit * 12, f, sizeof(f));
+				put16(out + n, (unsigned)hit);
+				n += 2;
+				for (r = 0; r < 8; r++)
+					for (p = 0; p < planes; p++)
+						out[n++] = gr[((long)(y * 8 + r) * upr + (x >> 1)) * gb + 2 * p + (x & 1)];
+				nnew++;
+			}
+			t_inuse[hit] = 1;
+			memcpy(s, t_bfeat + hit * 12, 12 * sizeof(float));
+			t_ref[(long)y * gx + x] = hit;
+		}
+	put32(out, ms);
+	put16(out + 4, (unsigned)nnew);
+	at = n;
+	for (x = 0; x < gx; x++)
+		for (y = 0; y < gy; y += 32) {
+			uint32_t m = 0;
+			long mpos = at;
+			at += 4;
+			for (r = 0; r < 32; r++) {
+				if (y + r >= gy || t_ref[(long)(y + r) * gx + x] < 0)
+					m |= 1UL << (31 - r);
+				else {
+					put16(out + at, (unsigned)t_ref[(long)(y + r) * gx + x]);
+					at += 2;
+				}
+			}
+			put32(out + mpos, m);
+		}
+	return at;
 }
 
 int main(int argc, char **argv)
@@ -894,7 +1004,7 @@ int main(int argc, char **argv)
 	long fbytes;
 	static const int B4[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
 	if (argc < 4)
-		die("usage: aeravid FORMAT W H [--pal FILE] [--merge B] [--vq] [--band N] [--gauge]");
+		die("usage: aeravid FORMAT W H [--pal FILE] [--merge B] [--vq] [--band N] [--gauge] [--tiles auto|on]");
 	for (fmt = 0; fmt < (int)(sizeof(FMT) / sizeof(FMT[0])); fmt++)
 		if (!strcmp(argv[1], FMT[fmt].name))
 			break;
@@ -913,6 +1023,8 @@ int main(int argc, char **argv)
 			vq = 1;
 		else if (!strcmp(argv[i], "--gauge"))
 			gauge_on = 1;
+		else if (!strcmp(argv[i], "--tiles") && i + 1 < argc)
+			tiles_opt = !strcmp(argv[++i], "on") ? 2 : !strcmp(argv[i], "auto") ? 1 : 0;
 		else if (!strcmp(argv[i], "--band") && i + 1 < argc)
 			band = atoi(argv[++i]);
 		else
@@ -922,8 +1034,12 @@ int main(int argc, char **argv)
 			bayer[y][x] = ((float)B4[y][x] + 0.5f) / 16.0f - 0.5f;
 	upr = W / 16;
 	gb = FMT[fmt].gbytes;
-	if (gauge_on && (fmt == F_MONO || fmt == F_TC16 || !FMT[fmt].pal || W % 8 || H < 8))
+	if (gauge_on && (fmt == F_MONO || fmt == F_TC16 || !FMT[fmt].pal || W % 8 || H % 8))
 		gauge_on = 0;
+	if (tiles_opt && ((fmt != F_ST4 && fmt != F_F6 && fmt != F_F8) || H % 8))
+		tiles_opt = 0;		/* (no tiles for this format or this height: V and Q as before) */
+	if (tiles_opt == 1)
+		gauge_on = 1;		/* (its verdict decides) */
 	npal = FMT[fmt].pal;
 	resv = fmt == F_F8 && !palf;
 	fbytes = (long)W * H * 3;
@@ -944,6 +1060,16 @@ int main(int argc, char **argv)
 		if (!vq_bytes || !vq_rgb)
 			die("no memory");
 		vq_clear();
+	}
+	if (tiles_opt) {
+		t_shown = malloc((size_t)(W / 8) * (H / 8) * 12 * sizeof(float));
+		t_bfeat = malloc((size_t)TILE_K * 12 * sizeof(float));
+		t_inuse = malloc(TILE_K);
+		t_ref = malloc((size_t)(W / 8) * (H / 8) * sizeof(int));
+		if (!t_shown || !t_bfeat || !t_inuse || !t_ref)
+			die("no memory");
+		tiles_clear();
+		gauge_again = tiles_opt == 1;
 	}
 	if (palf) {
 		FILE *f = fopen(palf, "rb");
@@ -991,12 +1117,24 @@ int main(int argc, char **argv)
 		colours();
 		groups();
 		gauge_poll();
+		if (tiles_opt) {
+			int want = tiles_opt == 2 || (tiles_opt == 1 && gauge_verdict == 1);
+			if (want != tmode)
+				tmode = want, tnew = 1;
+		}
 		/* (the head's bit 1: a whole picture, every group, as the first:
 		   videogate's refresh, a UDP stream's frame lost too late, docs/UDP.md 3) */
-		whole = first || pal_new || (h[1] & 2);
-		refresh = !first && (pal_new || (h[1] & 2));
+		whole = first || pal_new || tnew || (h[1] & 2);
+		refresh = !first && (pal_new || tnew || (h[1] & 2));
 		pal_new = 0;
-		if (vq) {
+		if (tmode) {
+			int clear = whole || (h[1] & 1);
+			if (clear)
+				tiles_clear();
+			n = encode_tiles((uint32_t)h[4] << 24 | (uint32_t)h[5] << 16 | (uint32_t)h[6] << 8 | h[7],
+					 (double)((unsigned)h[2] << 8 | h[3]) / 16.0);
+			packet('T', whole | clear << 1, out, n);
+		} else if (vq) {
 			int clear = whole || (h[1] & 1);
 			if (clear)
 				vq_clear();
@@ -1008,11 +1146,12 @@ int main(int argc, char **argv)
 				   (double)((unsigned)h[2] << 8 | h[3]) / 16.0, whole);
 			packet('V', whole, out, n);
 		}
+		tnew = 0;
 		fflush(stdout);
 		gauge_frame(in);
 		first = 0;
 		band_k++;
 	}
-	free(in), free(px), free(rgb), free(shown_rgb), free(gr), free(shown), free(chg), free(out), free(vq_bytes), free(vq_rgb);
+	free(in), free(px), free(rgb), free(shown_rgb), free(gr), free(shown), free(chg), free(out), free(vq_bytes), free(vq_rgb), free(t_shown), free(t_bfeat), free(t_inuse), free(t_ref);
 	return 0;
 }

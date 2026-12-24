@@ -91,6 +91,14 @@ void avs_apply(const AVS_PKT *p, const AVS_HEAD *h, unsigned char *pic, long str
 void avs_apply_q(const AVS_PKT *p, const AVS_HEAD *h, unsigned char *pic, long stride, unsigned char *book);
 void avs_apply6(const AVS_PKT *p, const AVS_HEAD *h, unsigned char *pic, long stride);
 
+/* the tiles' frame (T, decided 24 Dec 2026): 8 x 8 tiles in a book of AVS_TILES, each tile 8 rows of one byte a plane
+   (planes = gbytes / 2: 4, 6, 8: its bytes, 8 * planes). avs_check_frame checks it (a width and height of
+   multiples of 8, every book number inside the book, the length exactly the body's). avs_apply_t: the new tiles
+   put in the book (tbook, AVS_TILES x 8 * planes bytes, the caller's), then every tile named drawn into the
+   picture's groups (f6: planes 6 and 7 all ones). The host's copy; the Atari's is common's vid_frame_t */
+#define AVS_TILES 2048
+void avs_apply_t(const AVS_PKT *p, const AVS_HEAD *h, unsigned char *pic, long stride, unsigned char *tbook);
+
 /* the end packet: 0 ended, 1 failed; its text (up to n-1 characters) */
 int avs_end(const AVS_PKT *p, char *text, int n);
 

@@ -16,7 +16,7 @@
 int main(int argc, char **argv)
 {
 	FILE *f;
-	unsigned char *buf, *pic = 0, *qpic = 0, *book = 0;
+	unsigned char *buf, *pic = 0, *qpic = 0, *book = 0, *tbook = 0;
 	int qout = 0;
 	long n, at = 0;
 	AVS_HEAD h;
@@ -83,6 +83,26 @@ int main(int argc, char **argv)
 			}
 			avs_apply_q(&p, &h, qpic, (long)h.upr * qout, book);
 			frames++;
+		} else if (p.type == 'T') {
+			/* (the tiles' frames: the picture in the screen's groups, f6's 16, the tiles in their book) */
+			unsigned long ms;
+			if (!tbook) {
+				qout = h.format == AVS_F6 ? 16 : h.gbytes;
+				tbook = calloc(AVS_TILES, (size_t)(4 * h.gbytes));
+				qpic = calloc((size_t)h.h * h.upr, (size_t)qout);
+				if (h.format == AVS_F6) {
+					long g;
+					for (g = 0; g < (long)h.h * h.upr; g++)
+						memset(qpic + g * 16 + 12, 0xff, 4);
+				}
+			}
+			if (avs_check_frame(&p, &h, &ms)) {
+				fprintf(stderr, "frame %d damaged\n", frames);
+				free(buf), free(pic), free(qpic), free(tbook);
+				return 1;
+			}
+			avs_apply_t(&p, &h, qpic, (long)h.upr * qout, tbook);
+			frames++;
 		} else if (p.type == 'A') {
 			unsigned long ms;
 			const unsigned char *d;
@@ -116,6 +136,6 @@ int main(int argc, char **argv)
 		fwrite(pic, (size_t)h.gbytes, (size_t)h.h * h.upr, f);
 		fclose(f);
 	}
-	free(buf), free(pic), free(qpic), free(book);
+	free(buf), free(pic), free(qpic), free(book), free(tbook);
 	return 0;
 }

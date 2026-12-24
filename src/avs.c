@@ -144,12 +144,49 @@ int avs_palette(const AVS_PKT *p, int *first, int *count, const unsigned char **
 	return 0;
 }
 
+static int check_tiles(const AVS_PKT *p, const AVS_HEAD *h, unsigned long *ms)
+{
+	const unsigned char *b = p->body;
+	unsigned long tb = 4UL * (unsigned long)h->gbytes, at = 6, n, gx, gy, x, y;
+	if (p->len < 6 || (h->w & 7) || (h->h & 7) || h->gbytes < 8 || h->format == AVS_TC16 || h->format == AVS_MONO)
+		return -1;
+	*ms = be32(b);
+	n = be16(b + 4);
+	gx = (unsigned long)h->w / 8, gy = (unsigned long)h->h / 8;
+	while (n--) {
+		if (at + 2 + tb > p->len || be16(b + at) >= AVS_TILES)
+			return -1;
+		at += 2 + tb;
+	}
+	for (x = 0; x < gx; x++)
+		for (y = 0; y < gy; y += 32) {
+			unsigned long m, r, rows = gy - y < 32 ? gy - y : 32;
+			if (at + 4 > p->len)
+				return -1;
+			m = be32(b + at);
+			at += 4;
+			for (r = 0; r < 32; r++) {
+				if (r >= rows) {
+					if (!(m >> (31 - r) & 1))
+						return -1;
+				} else if (!(m >> (31 - r) & 1)) {
+					if (at + 2 > p->len || be16(b + at) >= AVS_TILES)
+						return -1;
+					at += 2;
+				}
+			}
+		}
+	return at == p->len || at + 1 == p->len ? 0 : -1;
+}
+
 int avs_check_frame(const AVS_PKT *p, const AVS_HEAD *h, unsigned long *ms)
 {
 	const unsigned char *b = p->body;
 	unsigned long at = 6, pos = 0, total = (unsigned long)h->upr * (unsigned long)h->h, col = 0;
 	unsigned long upr = h->upr;
 	unsigned runs, i;
+	if (p->type == 'T')
+		return check_tiles(p, h, ms);
 	if ((p->type != 'V' && p->type != 'Q') || p->len < 6)
 		return -1;
 	*ms = be32(b);
@@ -248,6 +285,38 @@ void avs_apply_q(const AVS_PKT *p, const AVS_HEAD *h, unsigned char *pic, long s
 			pos++;
 		}
 	}
+}
+
+void avs_apply_t(const AVS_PKT *p, const AVS_HEAD *h, unsigned char *pic, long stride, unsigned char *tbook)
+{
+	const unsigned char *s = p->body + 6;
+	unsigned long n = be16(p->body + 4), gx = (unsigned long)h->w / 8, gy = (unsigned long)h->h / 8, x, y, r;
+	int planes = h->gbytes / 2, tb = 8 * planes, gout = h->format == AVS_F6 ? 16 : h->gbytes, k;
+	while (n--) {
+		memcpy(tbook + (long)be16(s) * tb, s + 2, (size_t)tb);
+		s += 2 + tb;
+	}
+	for (x = 0; x < gx; x++)
+		for (y = 0; y < gy; y += 32) {
+			unsigned long m = be32(s);
+			s += 4;
+			for (r = 0; r < 32 && y + r < gy; r++) {
+				const unsigned char *t;
+				unsigned char *d;
+				if (m >> (31 - r) & 1)
+					continue;
+				t = tbook + (long)be16(s) * tb;
+				s += 2;
+				d = pic + (long)((y + r) * 8) * stride + (long)(x >> 1) * gout + (long)(x & 1);
+				for (k = 0; k < 8; k++, d += stride) {
+					int q;
+					for (q = 0; q < planes; q++)
+						d[2 * q] = t[k * planes + q];
+					for (; q < gout / 2; q++)
+						d[2 * q] = 0xff;	/* (f6: planes 6 and 7) */
+				}
+			}
+		}
 }
 
 void avs_apply6(const AVS_PKT *p, const AVS_HEAD *h, unsigned char *pic, long stride)

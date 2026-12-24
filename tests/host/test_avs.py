@@ -80,6 +80,28 @@ def main():
             want = b"".join(want[i:i + 12] + b"\xff" * 4 for i in range(0, len(want), 12))
         check(rc == 0 and pic == want and "%d frames" % len(clip) in out,
               "%s Q: the stream read whole, the picture as aeravid --vq sent it (%s)" % (fmt, (out or err).strip().splitlines()[-1]))
+    # the tiles' T frames (decided 24 Dec 2026): read to the picture an independent decoder (the test's own) makes
+    tclip = ta.videnc.frames(src, 0, 1, 12.5, 160, 96)
+    for fmt in ("st4", "f6", "f8"):
+        body = b"".join(pk(t, b, fl) for t, fl, b in ta.run(fmt, tclip, 8, tiles="on", clear=(6,)))
+        rc, out, err, pic = read(head(fmt, 160, 96) + body + pk("E", b"\0\0The end"))
+        want = ta.screen_t(ta.packets(body), fmt, 160, 96)
+        check(rc == 0 and pic == want and "%d frames" % len(tclip) in out,
+              "%s T: the stream read whole, the picture as the packet layout says (%s)" % (fmt, (out or err).strip().splitlines()[-1]))
+    t1 = [(t, fl, b) for t, fl, b in ta.run("st4", tclip, 8, tiles="on")]
+    tb = t1[1][2]
+    hd = head("st4", 160, 96)
+    rc, _, err, _ = read(hd + pk("T", tb[:-6], 0))
+    check(rc == 1, "refused: a T frame cut short (%s)" % err.strip())
+    rc, _, err, _ = read(hd + pk("T", tb + bytes(8), 0))
+    check(rc == 1, "refused: a T frame longer than its masks (%s)" % err.strip())
+    bad_t = struct.pack(">LH", 0, 1) + struct.pack(">H", 2048) + bytes(32)
+    rc, _, err, _ = read(hd + pk("T", bad_t + bytes(4 * 20 * 2), 0))
+    check(rc == 1, "refused: a T tile's place past the book (%s)" % err.strip())
+    # a mask naming a tile row past the picture's last
+    m = struct.pack(">LH", 0, 0) + b"".join(struct.pack(">L", 0) for _ in range(20))
+    rc, _, err, _ = read(hd + pk("T", m, 0))
+    check(rc == 1, "refused: a mask's bit past the picture's last row (%s)" % err.strip())
     clip = ta.videnc.frames(src, 0, 1, 12.5, 160, 96)
     good = head("st4", 160, 96) + frames_of("st4", clip)
     goodq = head("st4", 160, 96) + b"".join(pk(t, b, fl) for t, fl, b in ta.run("st4", clip, 8, vq=True))

@@ -45,10 +45,10 @@ def packets(data):
     return out
 
 
-def run(fmt, clip, thresh, pal=None, fps=12.5, vq=False, clear=(), whole=(), band=0):
+def run(fmt, clip, thresh, pal=None, fps=12.5, vq=False, clear=(), whole=(), band=0, tiles=None):
     """clear: the frames whose head asks the book cleared (--vq); whole: a whole picture (the refresh)"""
     n, h, w, _ = clip.shape
-    args = [AERAVID, fmt, str(w), str(h)] + (["--vq"] if vq else []) + (["--band", str(band)] if band else [])
+    args = [AERAVID, fmt, str(w), str(h)] + (["--vq"] if vq else []) + (["--band", str(band)] if band else []) + (["--tiles", tiles] if tiles else [])
     tmp = None
     if pal is not None:
         tmp = tempfile.NamedTemporaryFile(delete=False)
@@ -102,6 +102,65 @@ def screen(pk, fmt, w, h):
             i += 4 + cnt * gb
             pos += cnt
         assert i == len(body), "a frame's length"
+    return bytes(scr)
+
+
+def screen_t(pk, fmt, w, h):
+    """V and T frames played: the picture's groups, f6's as the screen's 16 bytes. T by the packet's layout
+    (DESIGN.md 3.2), independent of the C: the new tiles into the book of 2048, then each named tile, 8 rows of
+    one byte a plane, onto the groups"""
+    upr, gb = w // 16, GB[fmt]
+    gout = 16 if fmt == "f6" else gb
+    planes, tb = gb // 2, 4 * gb
+    scr = bytearray(upr * h * gout)
+    if fmt == "f6":
+        for g in range(upr * h):
+            scr[g * 16 + 12:g * 16 + 16] = b"\xff" * 4    # (the screen's planes 6 and 7, pens 192-255)
+    book = [bytes(tb)] * 2048
+    gx, gy = w // 8, h // 8
+    for t, _, body in pk:
+        if t == "V":
+            runs = struct.unpack(">H", body[4:6])[0]
+            i, pos = 6, 0
+            for _ in range(runs):
+                skip, cnt = struct.unpack(">HH", body[i:i + 4])
+                pos += skip
+                for g in range(cnt):
+                    d = body[i + 4 + g * gb:i + 4 + (g + 1) * gb]
+                    if fmt == "f6":
+                        d += b"\xff" * 4
+                    scr[(pos + g) * gout:(pos + g + 1) * gout] = d
+                i += 4 + cnt * gb
+                pos += cnt
+            continue
+        if t != "T":
+            continue
+        n = struct.unpack(">H", body[4:6])[0]
+        i = 6
+        for _ in range(n):
+            k = struct.unpack(">H", body[i:i + 2])[0]
+            assert k < 2048
+            book[k] = body[i + 2:i + 2 + tb]
+            i += 2 + tb
+        for x in range(gx):
+            for y0 in range(0, gy, 32):
+                m = struct.unpack(">L", body[i:i + 4])[0]
+                i += 4
+                for r in range(32):
+                    bit = m >> (31 - r) & 1
+                    if y0 + r >= gy:
+                        assert bit, "a mask's bit past the last row"
+                        continue
+                    if bit:
+                        continue
+                    k = struct.unpack(">H", body[i:i + 2])[0]
+                    i += 2
+                    tile = book[k]
+                    for row in range(8):
+                        base = ((y0 + r) * 8 + row) * upr * gout + (x >> 1) * gout + (x & 1)
+                        for q in range(gout // 2):
+                            scr[base + 2 * q] = tile[row * planes + q] if q < planes else 0xff
+        assert i == len(body) or i + 1 == len(body), "a T frame's length"
     return bytes(scr)
 
 
@@ -454,6 +513,86 @@ def main():
     check(gs and pk.index(gs[0]) > 40 and all(p[0] in "PVG" for p in pk), "--gauge: after the 40 frames, among the frames' packets")
     pk = grun("mono", 60, 0)
     check(not any(p[0] == "G" for p in pk), "--gauge: not for mono")
+    # --tiles on (videogate 1.12): T frames; the picture they make as near the film as the groups'
+    def moving_clip(n, w=240, h=136):
+        out = []
+        for i in range(n):
+            fr = np.zeros((h, w, 3), np.uint8)
+            fr[:] = (30, 60, 120)
+            fr[:, :, 1] = (np.arange(w) * 1)[None, :] % 200 + 20
+            fr[:, :, 0] = (np.arange(h) * 2)[:, None] % 180 + 30
+            y, x = 20 + (i * 3) % (h - 40), 10 + (i * 5) % (w - 40)
+            fr[y:y + 24, x:x + 24] = (250, 200, 40)
+            out.append(fr)
+        return np.array(out)
+    def pal_of(pk):
+        p = [x for x in pk if x[0] == "P"][0][2]
+        first, n = struct.unpack(">HH", p[:4])
+        return first, np.frombuffer(p[4:4 + 3 * n], np.uint8).reshape(n, 3)
+    tclip = moving_clip(30)
+    for fmt in ("st4", "f6", "f8"):
+        pk = run(fmt, tclip, 8, tiles="on", clear=(20,))
+        fr = [x for x in pk if x[0] in "VQT"]
+        check(all(x[0] == "T" for x in fr) and len(fr) == 30 and fr[0][1] == 3,
+              "%s --tiles on: T frames, the first whole with the book cleared (%s)" % (fmt, "".join(x[0] for x in fr)[:8]))
+        check(fr[20][1] & 2 and not fr[21][1] & 2, "%s --tiles on: the book cleared where the head asked" % fmt)
+        got = screen_t(pk, fmt, 240, 136)
+        want = screen_t(run(fmt, tclip, 8), fmt, 240, 136)
+        first, pal = pal_of(pk)
+        pens = lambda scr: pixels(scr, "st4" if fmt == "st4" else "f8", 240, 136)
+        if fmt == "f6":
+            # (the screen's pens 192-255: planes 6 and 7 set, the pen number the six low planes' value + 192)
+            full = lambda scr: np.frombuffer(scr, ">u2").reshape(136, 15, 8)
+            def pen_of(scr):
+                a = full(scr)
+                bits = (a[..., :, None] >> np.arange(15, -1, -1)) & 1
+                return sum(bits[:, :, q, :].astype(np.int32) << q for q in range(8)).reshape(136, 240) - 192
+            ca, cb = pal[pen_of(got)], pal[pen_of(want)]
+        elif fmt == "f8":
+            full = lambda scr: np.frombuffer(scr, ">u2").reshape(136, 15, 8)
+            def pen_of(scr):
+                a = full(scr)
+                bits = (a[..., :, None] >> np.arange(15, -1, -1)) & 1
+                return sum(bits[:, :, q, :].astype(np.int32) << q for q in range(8)).reshape(136, 240) - first
+            ca, cb = pal[pen_of(got)], pal[pen_of(want)]
+        else:
+            ca, cb = pal[pens(got)], pal[pens(want)]
+        ea, eb = cell_err(ca, tclip[-1]), cell_err(cb, tclip[-1])
+        check(ea <= eb + 4, "%s --tiles on: the last picture as near the film as the groups' (%.1f against %.1f)" % (fmt, ea, eb))
+    pk = run("st4", tclip, 8, tiles="auto")
+    check(all(x[0] == "V" for x in pk if x[0] in "VQT"), "st4 --tiles auto: no verdict yet, V frames")
+    # --tiles auto: V frames until the gauge's verdict, then T (whole, the book cleared); a verdict of groups: back to V
+    def auto_run(verdict, n=140):
+        env = dict(os.environ, AERAVID_GAUGE_VERDICT=str(verdict))
+        pr = subprocess.Popen([AERAVID, "st4", "240", "136", "--tiles", "auto"], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, env=env)
+        got = []
+        th = threading.Thread(target=lambda: got.append(pr.stdout.read()))
+        th.start()
+        for i, fr in enumerate(moving_clip(n)):
+            pr.stdin.write(b"F" + bytes([0]) + struct.pack(">HL", 8 * 16, i * 80) + fr.tobytes())
+            pr.stdin.flush()
+            if i >= 40:
+                time.sleep(0.05)
+        pr.stdin.write(b"Q")
+        pr.stdin.close()
+        th.join()
+        pr.wait()
+        return packets(got[0])
+    pk = auto_run(1)
+    kinds = "".join(x[0] for x in pk if x[0] in "VT")
+    ts = kinds.find("T")
+    check(ts > 40 and "V" not in kinds[ts:] and kinds[:ts] == "V" * ts,
+          "st4 --tiles auto, the verdict tiles: V frames, then T from frame %d on" % ts)
+    ft = [x for x in pk if x[0] == "T"]
+    check(ft and ft[0][1] == 3, "the first T frame whole, the book cleared")
+    got = screen_t(pk, "st4", 240, 136)
+    first, pal = pal_of(pk)
+    check(cell_err(pal[pixels(got, "st4", 240, 136)], moving_clip(140)[-1]) < 12, "the mixed stream's last picture is the film's")
+    pk = auto_run(2, 90)
+    check(not any(x[0] == "T" for x in pk), "st4 --tiles auto, the verdict groups: V frames throughout")
+    pk = run("mono", tclip[:5], 0, tiles="on")
+    check(all(x[0] == "V" for x in pk if x[0] in "VQT"), "mono --tiles on: not for mono, V frames")
     print("aeravid: %s" % ("all passed" if not failed else "%d FAILED" % failed))
     sys.exit(1 if failed else 0)
 

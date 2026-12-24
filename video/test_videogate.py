@@ -537,6 +537,13 @@ def main():
         cl = [struct.unpack(">L", p[2][:4])[0] for p in fr if p[1] & 2]
         check(s == 200 and len(cl) == 2 and cl[0] == 0 and 1900 <= cl[1] <= 2100,
               "vq=1 from 3 s: the book cleared at the first frame and at 5 s of the video (%s ms from at)" % cl)
+        # tiles=1 (1.12): asked for, the answer is V frames until aeravid's gauge says tiles (not within a short test)
+        s, _, b = g.get("/play?" + q(url=url7, fmt="st4", w=160, h=96, fps=1250, tiles=1))
+        pk, whole = packets(b)
+        fr = [p for p in pk if p[0] in "VQT"]
+        check(s == 200 and whole and fr and all(p[0] in "VT" for p in fr), "tiles=1: a stream of V and T frames (%d)" % len(fr))
+        s, _, b = g.get("/play?" + q(url=url7, fmt="st4", w=160, h=96, fps=1250, tiles=2))
+        check(s == 400, "tiles=2: 400")
         # (1.12) aeravid's tile gauge is the Gateway's report: nothing of it reaches the Atari
         s, _, b = g.get("/play?" + q(url=url7, fmt="st4", w=160, h=96, fps=1250))
         check(s == 200 and not any(p[0] == "G" for p in packets(b)[0]) and packets(b)[1], "the gauge's G packet is not sent on")

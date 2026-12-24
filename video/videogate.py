@@ -50,6 +50,8 @@ beside this file). The Atari only copies. The protocol is EVideo's
         col   screen (the default), grey, or bw (black and white)
         tenc  latin1 (the default) or utf8: the title's encoding; utf8 marks
               the head (its flags' bit 0) and keeps every script (Hebrew)
+        tiles 1: the 8 x 8 tiles' frames (T) for st4, f6 and f8, where the gauge says
+              they serve the film (1.12; a height of a multiple of 8)
         vq    1: the codebook's frames (Q) for st4, f6, f8 and tc16, the
               others' V as ever (decided 12 Dec 2026, docs/FRAMESTUDY.md);
               an older service ignores it and sends V
@@ -103,6 +105,12 @@ beside this file). The Atari only copies. The protocol is EVideo's
            P  u16 first pen, u16 count, count x R, G, B
            V  u32 time in ms from `at`, u16 runs, the runs (flag 1: the
               whole picture)
+           T  (tiles=1, 1.12) the 8 x 8 tiles' frame, where the gauge says they
+              serve the film: u32 time, u16 n, n new tiles (u16 book number
+              of 2048, 8 rows of one byte a plane), then for each column of
+              tiles and chunk of 32 rows a u32 mask (set: unchanged) and a u16
+              number for each clear bit (DESIGN.md 3.2). Flag 1 the whole
+              picture, flag 2 the book cleared
            Q  (vq=1) as V, but each run's groups a u16 each: under 0x8000
               the book's group of that number; 0x8000 | N the group's
               bytes follow, shown and put in the book as N (a book of
@@ -199,6 +207,7 @@ WINDOW_S = 2.0                      # (1.11) seconds of video aeravid's palette 
 WINDOW_FRAMES = 12                  # of the frames of that window, evenly (aeravid's "W")
 PAL_SIZE = {"st2": 4, "st4": 16, "f6": 64, "f8": 256, "c8": 64}
 VQ_FORMATS = ("st4", "f6", "f8", "tc16")   # the codebook's (vq=1)
+TILE_FORMATS = ("st4", "f6", "f8")          # (1.12) the tiles' (tiles=1)
 VQ_CLEAR_S = 5                      # the book cleared each so many seconds of the video
 BASE_THRESH = {"mono": 0}           # the rest 8: videnc.py's defaults
 LEAD = 2.0                          # seconds sent ahead: the preroll
@@ -1431,10 +1440,14 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(400, "vq: 0 or 1")
         vq = vq == "1" and fmt in VQ_FORMATS
         udp = int(number("udp", 1, 65535, 0)) if q.get("udp") else 0
-        return fmt, w, h, fps, at, kbs, par, col, pal, ahead, snd, tenc, vq, udp
+        tiles = q.get("tiles", "0")
+        if tiles not in ("0", "1"):
+            raise Refused(400, "tiles: 0 or 1")
+        tiles = tiles == "1" and fmt in TILE_FORMATS
+        return fmt, w, h, fps, at, kbs, par, col, pal, ahead, snd, tenc, vq, udp, tiles
 
     def play(self, q):
-        fmt, w, h, fps, at, kbs, par, col, pal, ahead, snd, tenc, vq, udp = self.params(q)
+        fmt, w, h, fps, at, kbs, par, col, pal, ahead, snd, tenc, vq, udp, tiles = self.params(q)
         jf = "jf" in q
         if jf:
             url, host = None, "Jellyfin"
@@ -1464,7 +1477,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 info = probe_kept(url, h, stop, snd is not None)
                 info["_fresh"] = lambda: probe_kept(url, h, None, snd is not None, fresh=True)
-            why = self.stream(info, fmt, w, h, fps, at, kbs, par, sent, col, pal, ahead, stop, snd, tenc, vq, udp)
+            why = self.stream(info, fmt, w, h, fps, at, kbs, par, sent, col, pal, ahead, stop, snd, tenc, vq, udp, tiles)
         except Refused:
             raise
         except OSError:
@@ -1488,7 +1501,7 @@ class Handler(BaseHTTPRequestHandler):
             tell(self.client_address[0], "out", sent[1], int((time.time() - t0) * 1000))
 
     def stream(self, info, fmt, w, h, fps, at, kbs, par, sent, col="screen", pal=None, ahead=LEAD, stop=None, snd=None,
-               tenc="latin1", vq=False, udp=0):
+               tenc="latin1", vq=False, udp=0, tiles=False):
         media = media_of(info)
         if not media:
             aeragate.say("videogate: no stream for that video: " + why_none(info))
@@ -1589,6 +1602,8 @@ class Handler(BaseHTTPRequestHandler):
         if col == "bw" and fmt in PAL_SIZE:
             pal = b"\0\0\0" + b"\xff\xff\xff" * (PAL_SIZE[fmt] - 1)
         args = [Config.aeravid, fmt, str(pw), str(ph)] + (["--vq"] if vq else []) + ["--band", str(BAND)]
+        if tiles:
+            args += ["--tiles", "auto"]       # (T frames where aeravid's gauge says they serve this film)
         # (1.12: would 8 x 8 tiles serve this film better than the groups? aeravid's gauge, a report in the log)
         gauge = [""]
         if fmt in PAL_SIZE:
@@ -1814,7 +1829,7 @@ class Handler(BaseHTTPRequestHandler):
                 t0 = time.time()
                 # (vq: the book cleared at each 5 s of the video, where the Atari keeps a picture)
                 block = int((at + pts) // VQ_CLEAR_S)
-                clear = vq and block != last_block
+                clear = (vq or tiles) and block != last_block
                 last_block = block
                 whole = bool(sink and sink.take_refresh())     # (udp: a frame lost too late: a whole picture)
                 if stop is not None and sink and stop.is_set():
