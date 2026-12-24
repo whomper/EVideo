@@ -921,11 +921,14 @@ static int t_slot, t_used;
 static uint8_t *t_inuse;		/* TILE_K: named in this frame */
 static int *t_ref;			/* the frame's tiles: book number or -1 */
 
-static void tiles_clear(void)
+/* the book emptied (a frame whose flag 2 is set): what is on the screen stays, its features kept: the picture
+   is not sent again; whole (the first frame, a new palette, a change of kind, a refresh): the screen unknown too */
+static void tiles_clear(int whole)
 {
 	long i, n = (long)(W / 8) * (H / 8) * 12;
-	for (i = 0; i < n; i++)
-		t_shown[i] = 1e9f;
+	if (whole)
+		for (i = 0; i < n; i++)
+			t_shown[i] = 1e9f;
 	t_slot = t_used = 0;
 }
 
@@ -1070,7 +1073,7 @@ int main(int argc, char **argv)
 		t_ref = malloc((size_t)(W / 8) * (H / 8) * sizeof(int));
 		if (!t_shown || !t_bfeat || !t_inuse || !t_ref)
 			die("no memory");
-		tiles_clear();
+		tiles_clear(1);
 		gauge_again = tiles_opt == 1;
 	}
 	if (palf) {
@@ -1132,7 +1135,7 @@ int main(int argc, char **argv)
 		if (tmode) {
 			int clear = whole || (h[1] & 1);
 			if (clear)
-				tiles_clear();
+				tiles_clear(whole);
 			n = encode_tiles((uint32_t)h[4] << 24 | (uint32_t)h[5] << 16 | (uint32_t)h[6] << 8 | h[7],
 					 (double)((unsigned)h[2] << 8 | h[3]) / 16.0);
 			packet('T', whole | clear << 1, out, n);

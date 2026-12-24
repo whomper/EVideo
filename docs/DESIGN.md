@@ -195,6 +195,13 @@ picture has changed so much that it no longer fits (a scene change, with a whole
   "unsure" where the groups' error lies outside the tiles' points. The line goes in the Gateway's log
   ("8x8 tiles gauge: ..."), never to the Atari. It agrees with the study on its cases: st4 favours tiles
   (0.57 and 0.78 of the groups' bytes), f8 at the highest quality does not (1.02, 0.91).
+- The tiles in the stream (decided 24 Dec 2026, videogate 1.12): `tiles=1` (the INF key TILES=1 on the Atari; its
+  place in Settings is the owner's to decide) asks for T frames for st4, f6 and f8. aeravid `--tiles auto` starts as
+  V (or Q), runs the gauge on the first 40 frames and again each 24 s, and goes over to T where the verdict says
+  tiles, back where it says anything else: each way a whole picture with the book cleared (flags 1 and 2), so the
+  Atari's screen and book are right at the switch. The tiles' threshold is the gauge's equal-error ratio of the
+  groups' (0.65 to 0.8). The picture's height is a multiple of 8 for it (a 16:9 picture's 90 becomes 88). A frame
+  asking for the book cleared (each 5 s) clears it too. An older Gateway ignores `tiles` and sends V.
 - Pause: the Atari stops reading; TCP holds the Gateway; after 10 minutes paused the Gateway closes, and the
   Atari resumes with a new `/play` at the time it stopped.
 - One encoder runs a stream; `--jobs` (2) streams at once; ffmpeg and the encoder at a low priority, with

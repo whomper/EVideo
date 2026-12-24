@@ -536,6 +536,7 @@ def main():
         check(all(x[0] == "T" for x in fr) and len(fr) == 30 and fr[0][1] == 3,
               "%s --tiles on: T frames, the first whole with the book cleared (%s)" % (fmt, "".join(x[0] for x in fr)[:8]))
         check(fr[20][1] & 2 and not fr[21][1] & 2, "%s --tiles on: the book cleared where the head asked" % fmt)
+        check(len(fr[20][2]) < len(fr[0][2]) / 2, "%s --tiles on: a cleared book is not a whole picture again (%d against %d bytes)" % (fmt, len(fr[20][2]), len(fr[0][2])))
         got = screen_t(pk, fmt, 240, 136)
         want = screen_t(run(fmt, tclip, 8), fmt, 240, 136)
         first, pal = pal_of(pk)

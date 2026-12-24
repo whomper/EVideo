@@ -351,6 +351,7 @@ note above each. Settings writes it; it can also be edited by hand while EVideo 
 | ROUTE | play through: 0 the Gateway, 1 Direct |
 | UDP | Network: 1 (the default) the video by UDP where it works, else TCP; 0 TCP always |
 | CODEBOOK | Frames: 0 Original (the default), 1 Codebook |
+| TILES | 1: 8 x 8 tiles in the video where the Gateway finds they suit the film (16 and 256 colours); 0 (the default) never. Not in Settings yet |
 | SOUNDAUTO | 1 (the default): Lower it when the network is short |
 | LOG | 1: Write a log |
 | SYSFSEL | 1: Use the system file selector |
