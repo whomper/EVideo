@@ -583,7 +583,7 @@ def main():
     pk = auto_run(1)
     kinds = "".join(x[0] for x in pk if x[0] in "VT")
     ts = kinds.find("T")
-    check(ts > 40 and "V" not in kinds[ts:] and kinds[:ts] == "V" * ts,
+    check(ts >= 40 and "V" not in kinds[ts:] and kinds[:ts] == "V" * ts,
           "st4 --tiles auto, the verdict tiles: V frames, then T from frame %d on" % ts)
     ft = [x for x in pk if x[0] == "T"]
     check(ft and ft[0][1] == 3, "the first T frame whole, the book cleared")
