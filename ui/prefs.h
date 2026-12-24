@@ -33,6 +33,7 @@ int prefs_sysfsel(void);
 int prefs_sound(void);		/* Settings' Sound: on */
 int prefs_sound_auto(void);
 extern int nf_log;		/* NFLOG=1 (a rig's, with NATFEATS=1): the log's lines on the emulator's console */	/* SOUNDAUTO=1: the sound's quality lowered when the network is short */
+int prefs_tiles(void);		/* TILES=1: the tiles' frames where the Gateway says they serve (an INF key only) */
 int prefs_codebook(void);	/* CODEBOOK=1: the codebook's frames (Settings' Frames) */
 int prefs_udp(void);		/* UDP=0 in the INF: TCP always (docs/UDP.md 10) */
 int prefs_direct(void);		/* Settings' Play through: Direct (an MP4's address decoded here) */

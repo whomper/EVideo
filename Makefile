@@ -44,7 +44,7 @@ OWN     := main draw prefs urldlg strip player about evlog vfile perfwin vsound 
 OWNA    := plat_tos hwpal
 OWNS    := avs vidcache autofit udpring
 CSRC    := util futil conn charset bidi dirlist medialib libjf json http scrfmt inflate pic png jpegdc ovl resamp g711 urlhist
-CATARI  := libc tos gem crash net_tos sting vidcopy_cf bigbuf snd feed term sndvol tls_ovl dirread
+CATARI  := libc tos gem crash net_tos sting vidcopy_cf vidtile bigbuf snd feed term sndvol tls_ovl dirread
 CUI     := mbar alert dialog field clip text settings dlgbuild popup click busy picpens eye av aboutbox aboutline help transport cpucheck filepick fsel loadwin libwin libgem tcpix tcyuv tcyuv8 urlrows
 # (common's backrun.c once synced: EVideo's main.c has a stand-in before it)
 CUI     += $(if $(wildcard common/ui/backrun.c),backrun)

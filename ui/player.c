@@ -95,8 +95,16 @@ static unsigned char *off;		/* the picture off the screen, the screen's format *
 static unsigned char *book;
 static short book_gbs;
 static int qf;
+/* the tiles' frames (T, tiles=1; decided 24 Dec 2026, DESIGN.md 3.2): 2048 tiles of 8 rows of one byte a plane, and
+   whether the frame being applied is one */
+static unsigned char *tbook;
+static short tbook_bytes;
+static int tf;
+static int t_seen;
 static int q_seen;			/* this stream's Q frames said in the log */
 static int vq_format(void);
+static int tile_format(void);
+static int tile_book(void);
 static long off_stride;
 static unsigned long base, last_pts, paused_at, last_turn, last_second;
 static int any_frame, ended;
@@ -922,6 +930,9 @@ static int start(int join)
 	}
 	if (prefs_codebook() && vq_format() && book)
 		n += snprintf(req + n, sizeof(req) - (size_t)n, "&vq=1");
+	/* the tiles where the Gateway's gauge finds they serve (TILES=1; an older Gateway sends V all the same) */
+	if (prefs_tiles() && tile_book())
+		n += snprintf(req + n, sizeof(req) - (size_t)n, "&tiles=1");
 	if (prefs_colours() == COL_GREY)
 		n += snprintf(req + n, sizeof(req) - (size_t)n, "&col=grey");
 	else if (prefs_colours() == COL_BW)
@@ -1101,8 +1112,8 @@ static void stop_quiet(void)
 
 static long settings_sig(void)
 {
-	return ((((((long)prefs_size() * 8 + prefs_fps()) * 8 + prefs_colours()) * 2 + prefs_own_colours()) * 2 +
-		 prefs_sound()) * 16 + vs_quality(prefs_quality())) * 4 + prefs_codebook() * 2 + prefs_udp();
+	return (((((((long)prefs_size() * 8 + prefs_fps()) * 8 + prefs_colours()) * 2 + prefs_own_colours()) * 2 +
+		 prefs_sound()) * 16 + vs_quality(prefs_quality())) * 4 + prefs_codebook() * 2 + prefs_udp()) * 2 + prefs_tiles();
 }
 
 static int settings_changed(void)
@@ -1582,6 +1593,44 @@ static void got_palette(const AVS_PKT *p)
 
 /* a checked frame: into the picture off the screen, and into the screen */
 /* the formats the codebook has (st4, f6, f8, tc16) */
+/* a group's bytes in the stream (f6: 12, where the screen's are 16) */
+static int gbs_in(void)
+{
+	return fmt == AVS_F6 ? 12 : gbs;
+}
+
+/* MOVEP: the 68000 to the 68040; not the 68060 (no MOVEP), the ColdFire, nor an Apollo 68080 (not trusted) */
+static int tile_movep(void)
+{
+#ifdef __mcoldfire__
+	return 0;
+#else
+	static int m = -1;
+	if (m < 0)
+		m = get_cookie(0x5F435055L) < 60 && !cpu_is_080();
+	return m;
+#endif
+}
+
+/* the formats the tiles have (st4, f6, f8) */
+static int tile_format(void)
+{
+	return fmt == AVS_ST4 || fmt == AVS_F6 || fmt == AVS_F8;
+}
+
+/* the tiles' book, made when it is first wanted (the request's, or a saved file's T frames): 1 when there is one */
+static int tile_book(void)
+{
+	if (!tile_format())
+		return 0;
+	if (tbook_bytes != 4 * gbs_in()) {
+		free(tbook);
+		tbook = malloc((size_t)AVS_TILES * 4 * (size_t)gbs_in());
+		tbook_bytes = tbook ? (short)(4 * gbs_in()) : 0;
+	}
+	return tbook != 0;
+}
+
 static int vq_format(void)
 {
 	return fmt == AVS_ST4 || fmt == AVS_F6 || fmt == AVS_F8 || fmt == AVS_TC16;
@@ -1607,7 +1656,13 @@ static const unsigned char *past(const unsigned char *r, unsigned long cnt)
    screen's format, dst its first line, stride its bytes a line */
 static void apply(const unsigned char *src, unsigned char *dst, long stride)
 {
-	if (qf) {
+	if (tf) {
+		/* (the 68060 has no MOVEP: common's byte-store tiles; the ColdFire's too) */
+		if (!tile_movep())
+			vid_frame_tb(src, dst, stride, head.w / 8, head.h / 8, gbs_in() / 2, tbook);
+		else
+			vid_frame_t(src, dst, stride, head.w / 8, head.h / 8, gbs_in() / 2, tbook);
+	} else if (qf) {
 		if (fmt == AVS_F6)
 			vid_frame_q6(src, dst, stride, head.w / 16, book);
 		else
@@ -1703,6 +1758,39 @@ static void redraw_runs(const unsigned char *src)
 	main_redraw(&b);
 }
 
+/* a T frame's changed tiles (src at its u16 count of new tiles): with scr, each tile's group row (the screen's
+   bytes) copied from the picture off the screen (its neighbour's bytes in the same words with it: the same
+   as off holds); with y0 and y1, the tile rows they span (y0 > y1: none) */
+static void tiles_walk(const unsigned char *src, unsigned char *scr, long bpl, unsigned long *y0, unsigned long *y1)
+{
+	unsigned long n = (unsigned long)(src[0] << 8 | src[1]), x, y, tx = (unsigned long)head.w / 8, ty = (unsigned long)head.h / 8;
+	const unsigned char *r = src + 2 + n * (2 + (unsigned long)gbs_in() * 4);
+	if (y0)
+		*y0 = ~0UL, *y1 = 0;
+	for (x = 0; x < tx; x++)
+		for (y = 0; y < ty; y += 32) {
+			unsigned long m = (unsigned long)r[0] << 24 | (unsigned long)r[1] << 16 | (unsigned long)r[2] << 8 | r[3], k;
+			r += 4;
+			for (k = 0; k < 32 && y + k < ty; k++) {
+				long row, o;
+				if (m >> (31 - k) & 1)
+					continue;
+				r += 2;
+				if (y0) {
+					if (y + k < *y0)
+						*y0 = y + k;
+					if (y + k > *y1)
+						*y1 = y + k;
+				}
+				if (!scr)
+					continue;
+				o = (long)(x >> 1) * gbs;
+				for (row = (long)(y + k) * 8; row < (long)(y + k) * 8 + 8; row++)
+					memcpy(scr + row * bpl + o, off + row * off_stride + o, (size_t)gbs);
+			}
+		}
+}
+
 /* show()'s on a screen of another form than the stream's (deep) */
 static void show_deep(const unsigned char *src)
 {
@@ -1710,6 +1798,11 @@ static void show_deep(const unsigned char *src)
 	if (fresh || deep_dirty) {
 		fresh = 0;
 		deep_dirty = 1;		/* (made whole by copy_rect) */
+		main_redraw(&pic);
+		return;
+	}
+	if (tf) {
+		deep_dirty = 1;		/* (the tiles' frame: the whole picture made the screen's, as after a jump) */
 		main_redraw(&pic);
 		return;
 	}
@@ -1740,6 +1833,7 @@ static void show(const AVS_PKT *p)
 	const unsigned char *src = p->body + 4;
 	short mx, my, mb, d;
 	qf = p->type == 'Q';
+	tf = p->type == 'T';
 	apply(src, off, off_stride);
 	if (deep) {
 		show_deep(src);
@@ -1764,7 +1858,9 @@ static void show(const AVS_PKT *p)
 			wind_update(BEG_UPDATE);
 		if (hide)
 			graf_mouse(M_OFF, 0);
-		if (qf)
+		if (tf)
+			tiles_walk(src, scr, bytes_line(), 0, 0);
+		else if (qf)
 			copy_runs(src, scr, bytes_line());
 		else
 			apply(src, scr, bytes_line());
@@ -1772,9 +1868,19 @@ static void show(const AVS_PKT *p)
 			graf_mouse(M_ON, 0);
 		if (took)
 			wind_update(END_UPDATE);
-	} else if (!bytes_line())
-		redraw_runs(src);
-	else
+	} else if (!bytes_line()) {
+		if (tf) {
+			unsigned long y0, y1;
+			tiles_walk(src, 0, 0, &y0, &y1);
+			if (y0 <= y1) {
+				GRECT b = pic;
+				b.y = (short)(pic.y + (short)(y0 * 8));
+				b.h = (short)((y1 - y0 + 1) * 8);
+				main_redraw(&b);
+			}
+		} else
+			redraw_runs(src);
+	} else
 		main_redraw(&pic);
 }
 
@@ -2080,12 +2186,16 @@ static void take(void)
 				t[i - 2] = 0;
 				status(t);
 			}
-		} else if (p.type == 'V' || (p.type == 'Q' && book)) {
+		} else if (p.type == 'V' || (p.type == 'Q' && book) || (p.type == 'T' && tile_book())) {
 			unsigned long ms;
 			unsigned char *t = ring + rd + 8;
 			if (p.type == 'Q' && !q_seen) {
 				q_seen = 1;
 				say("the codebook's frames (Q)");
+			}
+			if (p.type == 'T' && !t_seen) {
+				t_seen = 1;
+				say("the tiles' frames (T)");
 			}
 			if (avs_check_frame(&p, &rx_head, &ms)) {
 				fail("The video's stream is damaged.");
@@ -2158,7 +2268,7 @@ static int replay(void)
 		long n = vc_get(play_pos, &b);
 		if (n <= 0 || avs_next(b, (unsigned long)n, (unsigned long)n, &p) != n)
 			return n == 0;	/* (n 0: not come yet; else gone: played from here) */
-		if (p.type != 'V' && p.type != 'Q' && p.type != 'E') {
+		if (p.type != 'V' && p.type != 'Q' && p.type != 'T' && p.type != 'E') {
 			play_pos += n;	/* (the sound and the rest between the frames: passed over,
 					   the sound starting at the place itself) */
 			vc_playing(play_pos);
@@ -2169,6 +2279,7 @@ static int replay(void)
 			break;
 		}
 		qf = p.type == 'Q';
+		tf = p.type == 'T';
 		apply(p.body + 4, off, off_stride);
 		deep_dirty = 1;		/* (deep: made the screen's whole when shown) */
 		play_pos += n;
@@ -2332,7 +2443,7 @@ static int packets(int did)
 			fail("The video kept in memory is damaged.");
 			return shown;
 		}
-		if (p.type == 'V' || p.type == 'Q') {
+		if (p.type == 'V' || p.type == 'Q' || p.type == 'T') {
 			unsigned long ms = be32(p.body);
 			unsigned long clock;
 			/* (with sound: the first frame when half a second of the video
@@ -2363,7 +2474,7 @@ static int packets(int did)
 			/* (a Q stream's picture kept before each frame that clears the
 			   book: a jump replays from there with the book as empty as the
 			   Gateway's, every number after it put after it) */
-			if (p.type == 'Q' && (p.flags & 2) && any_frame && last_pts)
+			if ((p.type == 'Q' || p.type == 'T') && (p.flags & 2) && any_frame && last_pts)
 				vc_snap_pal(play_pos, last_pts, off, off_need, pal_pkt, pal_len);
 			{
 				unsigned long t = tos_ms();

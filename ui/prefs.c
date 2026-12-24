@@ -50,8 +50,9 @@ static struct {
 					   (decided 13 Dec 2026: the original looked more natural) */
 	short sauto;			/* SOUNDAUTO: the quality taken down when the network is short (decided
 					   13 Dec 2026: the picture comes before the sound), on */
+	short tiles;			/* TILES: the tiles' frames (1) where the Gateway's gauge says they serve; an INF key only (Settings' place and words are decided later) */
 } o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 1, -1, SND_VOL_MAX, 0, 0, 1, 0,
-	1 };
+	1, 0 };
 
 /* the library (File > Library..., vlib.c): its platform (0 none, 1
    Jellyfin: ml_adapter's number), the account (EPlay's keys: LIBRARY,
@@ -136,6 +137,7 @@ void prefs_read(void)
 	o.sound = (short)num("SOUND", 0, 1, 1);
 	o.udp = (short)num("UDP", 0, 1, 1);
 	o.codebook = (short)num("CODEBOOK", 0, 1, 0);
+	o.tiles = (short)num("TILES", 0, 1, 0);
 	o.sauto = (short)num("SOUNDAUTO", 0, 1, 1);
 	o.direct = (short)num("ROUTE", 0, 1, 0);
 	/* (SOUNDQUALITY in the list's order since 0.9, 12-bit first; 0.8's
@@ -252,6 +254,8 @@ static const char *note(const char *key)
 		return "; Network: 1 UDP where it works (else TCP), the default; 0 TCP always";
 	if (!strcmp(key, "CODEBOOK"))
 		return "; Frames: 0 Original, the default; 1 Codebook (fewer bytes)";
+	if (!strcmp(key, "TILES"))
+		return "; 8 x 8 tiles in the stream where the Gateway finds they serve the film: 1 yes; 0 no, the default";
 	if (!strcmp(key, "SOUNDAUTO"))
 		return "; The sound's quality lowered when the network is short: 1 yes, the default; 0 no";
 	if (!strcmp(key, "ROUTE"))
@@ -343,6 +347,7 @@ void prefs_flush(void)
 	PUTN("SOUND", o.sound);
 	PUTN("UDP", o.udp);
 	PUTN("CODEBOOK", o.codebook);
+	PUTN("TILES", o.tiles);
 	PUTN("SOUNDAUTO", o.sauto);
 	PUTN("ROUTE", o.direct);
 	if (o.quality >= 0)
@@ -405,6 +410,7 @@ int prefs_sysfsel(void) { return o.sysfsel; }
 int prefs_sound(void) { return o.sound; }
 int prefs_udp(void) { return o.udp; }
 int prefs_codebook(void) { return o.codebook; }
+int prefs_tiles(void) { return o.tiles; }
 int prefs_sound_auto(void) { return o.sauto; }
 int nf_log;
 int prefs_direct(void) { return o.direct; }
