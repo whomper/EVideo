@@ -51,6 +51,8 @@ ap.add_argument("--tiles", action="store_true", help="TILES=1 and the Gateway's 
                 "AERAVID_GAUGE_VERDICT=1): T frames from about 5 s of the video, the screen then compared with a V stream's")
 ap.add_argument("--back", action="store_true", help="after the end: Left (10 s back, in memory) and its picture in the palette it was shown in "
                 "(use with a clip of scenes: a palette each, videogate 1.11)")
+ap.add_argument("--prg", default=os.path.join(ROOT, "binary", "evideo.prg"), help="another evideo.prg (an older release against this Gateway)")
+ap.add_argument("--shots", default="", help="seconds of the video to take a shot at while it plays, 2,4 (shot-2s.png...)")
 ap.add_argument("--old-aeravid", metavar="COMMIT", help="the Gateway's aeravid and videogate as they were at this "
                 "EVideo commit (an older Gateway's: f905a0da72, Gateway 1.89's and 1.90's, sends f8's palette as "
                 "registers 0-255, and V frames whatever vq asks)")
@@ -94,7 +96,7 @@ r = speed.Rig(os.path.join(work, "atari"), a.machine, nvdi=a.nvdi, display=a.dis
 r.extra += r.m.network(a.rate, udp_drop=a.udp_drop, udp_swap=a.udp_swap)
 fifo = os.path.join(work, "cmd.fifo")
 r.extra += ["--cmd-fifo", fifo]
-r.put(os.path.join(ROOT, "binary", "evideo.prg"))
+r.put(a.prg)
 r.write("evideo.inf", "NATFEATS=1\n\nLOG=1\n\nGATE=127.0.0.1\n\nGATEPORT=%d\n\nADDRESS=%s\n" % (gate.port, page) +
         ("\nLOADWINDOW=0,0,1,0\n" if a.perf else "") +
         # (the size and rate Auto's first video plays at, held: Auto's change mid-video, in its own run,
@@ -191,6 +193,11 @@ try:
     r.key("space")
     check(wait_for("request sent", 60), "the request went to the Gateway")
     check(wait_for("EVIDEO status: Playing", 120), "frames came and play")
+    for sec in [int(v) for v in a.shots.split(",") if v]:
+        end = time.time() + 60
+        while time.time() < end and not any(l.startswith("EVIDEO status: Playing: 0:%02d" % sec) for l in lines()):
+            time.sleep(0.2)
+        print(r.shot("shot-%ds" % sec))
     time.sleep(2)
     away()
     # the codebook's frames (vq=1) for st4, f6, f8 and tc16 from this Gateway, only with Settings' Frames on

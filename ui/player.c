@@ -933,6 +933,8 @@ static int start(int join)
 	/* the tiles where the Gateway's gauge finds they serve (TILES=1; an older Gateway sends V all the same) */
 	if (prefs_tiles() && tile_book())
 		n += snprintf(req + n, sizeof(req) - (size_t)n, "&tiles=1");
+	/* a palette for each scene (videogate 1.13): applied where it is played (1.3); an older Gateway ignores it */
+	n += snprintf(req + n, sizeof(req) - (size_t)n, "&scenes=1");
 	if (prefs_colours() == COL_GREY)
 		n += snprintf(req + n, sizeof(req) - (size_t)n, "&col=grey");
 	else if (prefs_colours() == COL_BW)
