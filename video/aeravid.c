@@ -918,6 +918,20 @@ static int tiles_opt;			/* 0 off, 1 auto (the gauge's verdict), 2 always */
 static int tmode, tnew;			/* sending T frames now; the mode just changed: whole, book cleared */
 static float *t_shown, *t_bfeat;	/* the screen's tiles' features (1e9: none yet), the book's */
 static int t_slot, t_used;
+/* the book's tiles in buckets of their colour sum (the four cells' three guns' means added, 0-765, in steps of 8): a
+   tile within t of another (the 12 features' mean difference) has a sum within 3 t of it, so only the buckets near
+   its sum are looked at (the Pi's search was 5 ms a frame on this computer, brute force) */
+#define TB 96
+static int t_head[TB], t_nxt[TILE_K], t_prv[TILE_K], t_bk[TILE_K];
+static int tsum_bucket(const float *f)
+{
+	float s = 0;
+	int k, b;
+	for (k = 0; k < 12; k++)
+		s += f[k];
+	b = (int)(s * 0.25f) >> 3;
+	return b < 0 ? 0 : b >= TB ? TB - 1 : b;
+}
 static uint8_t *t_inuse;		/* TILE_K: named in this frame */
 static int *t_ref;			/* the frame's tiles: book number or -1 */
 
@@ -930,6 +944,10 @@ static void tiles_clear(int whole)
 		for (i = 0; i < n; i++)
 			t_shown[i] = 1e9f;
 	t_slot = t_used = 0;
+	for (i = 0; i < TB; i++)
+		t_head[i] = -1;
+	for (i = 0; i < TILE_K; i++)
+		t_bk[i] = -1;
 }
 
 static long encode_tiles(uint32_t ms, double thr)
@@ -951,12 +969,25 @@ static long encode_tiles(uint32_t ms, double thr)
 				t_ref[(long)y * gx + x] = -1;
 				continue;
 			}
-			for (j = 0; j < t_used && hit < 0; j++) {
-				float dd = 0;
-				for (k = 0; k < 12 && dd <= t * 12; k++)
-					dd += absf(f[k] - t_bfeat[j * 12 + k]);
-				if (dd <= t * 12)
-					hit = j;
+			{
+				float sum = 0;
+				int b0, b1, b;
+				for (k = 0; k < 12; k++)
+					sum += f[k];
+				sum *= 0.25f;
+				b0 = (int)((sum - 3 * t) / 8) - 1, b1 = (int)((sum + 3 * t) / 8) + 1;
+				if (b0 < 0)
+					b0 = 0;
+				if (b1 >= TB)
+					b1 = TB - 1;
+				for (b = b0; b <= b1 && hit < 0; b++)
+					for (j = t_head[b]; j >= 0 && hit < 0; j = t_nxt[j]) {
+						float dd = 0;
+						for (k = 0; k < 12 && dd <= t * 12; k++)
+							dd += absf(f[k] - t_bfeat[j * 12 + k]);
+						if (dd <= t * 12)
+							hit = j;
+					}
 			}
 			if (hit < 0) {
 				int tries = 0;
@@ -966,7 +997,22 @@ static long encode_tiles(uint32_t ms, double thr)
 				t_slot = (t_slot + 1) % TILE_K;
 				if (t_used < TILE_K && hit >= t_used)
 					t_used = hit + 1;
+				if (t_bk[hit] >= 0) {		/* (a place taken again: out of its old bucket) */
+					int o = t_bk[hit];
+					if (t_prv[hit] >= 0)
+						t_nxt[t_prv[hit]] = t_nxt[hit];
+					else
+						t_head[o] = t_nxt[hit];
+					if (t_nxt[hit] >= 0)
+						t_prv[t_nxt[hit]] = t_prv[hit];
+				}
 				memcpy(t_bfeat + hit * 12, f, sizeof(f));
+				t_bk[hit] = tsum_bucket(f);
+				t_prv[hit] = -1;
+				t_nxt[hit] = t_head[t_bk[hit]];
+				if (t_nxt[hit] >= 0)
+					t_prv[t_nxt[hit]] = hit;
+				t_head[t_bk[hit]] = hit;
 				put16(out + n, (unsigned)hit);
 				n += 2;
 				for (r = 0; r < 8; r++)
