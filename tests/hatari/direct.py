@@ -10,7 +10,7 @@ screenshots while it plays, and checks the picture against the card's.
 
     python3 tests/hatari/direct.py WORK [MACHINE] [--secs N] [--size WxH] [--file] [--no-sound]
 
-MACHINE: FireBee:65536 (the default: a 68060 in true colour).
+MACHINE: FireBee:65536 (the default: a 68060 in true color).
 Exit 1 when it didn't play to the end, or showed too few pictures.
 """
 import argparse
@@ -171,23 +171,23 @@ try:
     if not a.no_sound:
         check("sound" in l and " Hz" in l, "the sound opened")
     if pal:
-        # 256 colours (decided 10 Dec 2026): the picture's registers 16-231 set while EVideo is on
-        # top, read back as they were once it isn't (EVideo reads them), the desktop's colours
+        # 256 colors (decided 10 Dec 2026): the picture's registers 16-231 set while EVideo is on
+        # top, read back as they were once it isn't (EVideo reads them), the desktop's colors
         # (GEM's pens 0-15) the same before and after
-        check(any("colours held" in x for x in lines()), "256 colours: the picture's registers set (held)")
+        check(any("colors held" in x for x in lines()), "256 colors: the picture's registers set (held)")
         r.key("ctrl+q")
         check(wait_for("EVIDEO registers as they were", 30) and
               not any("registers not as they were" in x for x in lines()),
-              "256 colours: at the end the registers read back as they were before")
+              "256 colors: at the end the registers read back as they were before")
         wait_for("EVIDEO done", 30)
         time.sleep(2)
         desk1 = r.shot("desk-after")
         from PIL import Image
-        # (after the quit only colours the screen had before the video: none of the picture's
+        # (after the quit only colors the screen had before the video: none of the picture's
         # left in a register; what the window covered then, the desktop's icons, may show now)
         c0 = set(c for _, c in Image.open(desk0).convert("RGB").getcolors(1 << 16))
         c1 = set(c for _, c in Image.open(desk1).convert("RGB").getcolors(1 << 16))
-        check(c1 <= c0, "256 colours: after the quit the screen's colours all as before (%d of them; new: %s)" %
+        check(c1 <= c0, "256 colors: after the quit the screen's colors all as before (%d of them; new: %s)" %
               (len(c1), sorted(c1 - c0)[:4] or "none"))
     if a.https:
         m = re.search(r"TLS\.OVL \S+ loaded from (\S+?),", l)

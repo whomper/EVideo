@@ -263,8 +263,8 @@ def named_then_taken(pk, gb):
     return n
 
 
-def colours_of(scr, fmt, w, h, pal):
-    """the screen as colours (h, w, 3)"""
+def colors_of(scr, fmt, w, h, pal):
+    """the screen as colors (h, w, 3)"""
     if fmt == "tc16":
         p = np.frombuffer(scr, ">u2").reshape(h, w).astype(np.int32)
         return np.stack([(p >> 11) * 255 // 31, (p >> 5 & 63) * 255 // 63, (p & 31) * 255 // 31], -1)
@@ -272,7 +272,7 @@ def colours_of(scr, fmt, w, h, pal):
 
 
 def cell_err(a, b):
-    """the mean difference of 4 x 4 cells' average colour (docs/FRAMESTUDY.md's error)"""
+    """the mean difference of 4 x 4 cells' average color (docs/FRAMESTUDY.md's error)"""
     h, w = a.shape[0] // 4 * 4, a.shape[1] // 4 * 4
     f = lambda x: x[:h, :w].reshape(h // 4, 4, w // 4, 4, 3).astype(np.float32).mean((1, 3))
     return float(np.abs(f(a) - f(b)).mean())
@@ -362,8 +362,8 @@ def main():
         check([i for i, f in enumerate(flags) if f & 2] == [0, 10] and flags[0] & 1,
               "%s --vq: the book cleared at the first frame and where asked (frame 10)" % fmt)
         if scr:
-            e = cell_err(colours_of(scr, fmt, w, h, pal), clip[-1])
-            ev = cell_err(colours_of(screen(run(fmt, clip, 8, pal), fmt, w, h), fmt, w, h, pal), clip[-1])
+            e = cell_err(colors_of(scr, fmt, w, h, pal), clip[-1])
+            ev = cell_err(colors_of(screen(run(fmt, clip, 8, pal), fmt, w, h), fmt, w, h, pal), clip[-1])
             check(e < ev + 4, "%s --vq: the last picture near the frame (error %.1f; V's %.1f)" % (fmt, e, ev))
         bq = sum(len(p[2]) + 8 for p in run(fmt, clip, 8, pal, vq=True))
         bv = sum(len(p[2]) + 8 for p in run(fmt, clip, 8, pal))
@@ -401,7 +401,7 @@ def main():
         cnt = groups_in(f, GB["st4"])
         check(f[1] & 1 and cnt == 10 * 96 and (not vqm or f[1] & 2) and
               not (pk[11][1] & 1) and not (pk[13][1] & 1),
-              "the refresh (%s): frame 12 whole (flags %d, %d groups), its neighbours not" % ("Q" if vqm else "V", f[1], cnt))
+              "the refresh (%s): frame 12 whole (flags %d, %d groups), its neighbors not" % ("Q" if vqm else "V", f[1], cnt))
     for fmt in ("mono", "c8", "st2"):
         r = subprocess.run([AERAVID, fmt, "160", "96", "--vq"], input=b"Q", capture_output=True)
         check(r.returncode == 2, "%s --vq: refused (no codebook for it)" % fmt)
@@ -420,7 +420,7 @@ def main():
         none = gb_(run("st4", dim, 16, pal, vq=vqm))
         band4 = gb_(run("st4", dim, 16, pal, vq=vqm, band=4))
         band1 = gb_(run("st4", dim, 16, pal, vq=vqm, band=1))
-        # (a handful of groups jump a palette step with the +6 whatever the threshold: the reduced colour is
+        # (a handful of groups jump a palette step with the +6 whatever the threshold: the reduced color is
         # compared; the clip is ffmpeg's, a little different each run)
         check(sum(none[1:]) <= 24 and all(g > 40 for g in band4[1:5]) and band4[5] == 0 and sum(band4[1:]) <= 10 * 96
               and band1[1] > 100 and sum(band1[2:]) == 0,

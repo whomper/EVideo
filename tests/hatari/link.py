@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 AERA | Erez Yaary
 """The owner's conditions (decided 13 Dec 2026): a busy film at 240x144 in 256
-colours, 12.5 frames a second, with sound, through the real videogate and
+colors, 12.5 frames a second, with sound, through the real videogate and
 FAKESTNG, the serial bridge held to a home link's rate. What it measures is
 what a user sees: the frames shown each second, the holds for the network
 (how many, how long) and the frames the Gateway left out.

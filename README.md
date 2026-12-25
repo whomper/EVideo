@@ -6,7 +6,7 @@
 
 EVideo is a video player for the Atari, with sound: videos from YouTube and most video sites, your
 own films and series from Jellyfin, videos saved on your disk, and MP4s from the web. It plays on
-everything from an 8 MHz ST in monochrome to a Falcon in true colour, and on the accelerated
+everything from an 8 MHz ST in monochrome to a Falcon in true color, and on the accelerated
 machines: the CT60/CT63, the V4SA and the FireBee, which also play MP4s all by themselves.
 
 **Highlights**
@@ -19,17 +19,17 @@ machines: the CT60/CT63, the V4SA and the FireBee, which also play MP4s all by t
   where you stopped it, even if you stopped it on the TV.
 - **The fast machines play by themselves.** A CT60/CT63, a V4SA or a FireBee decodes H.264 and AAC
   itself, from its disk or the web (`https://` too), without the Gateway.
-- **Looks right on your screen:** monochrome on an SM124, 16 colours on an ST, 256 colours or true
-  colour on a Falcon, a graphics card's 16, 24 or 32 bits; each picture made for that screen.
-- **Colours chosen for each scene,** not once from a film's first picture: a dark opening no longer
-  leaves the rest of the film with the wrong colours (with the AERA Gateway 2.10).
+- **Looks right on your screen:** monochrome on an SM124, 16 colors on an ST, 256 colors or true
+  color on a Falcon, a graphics card's 16, 24 or 32 bits; each picture made for that screen.
+- **Colors chosen for each scene,** not once from a film's first picture: a dark opening no longer
+  leaves the rest of the film with the wrong colors (with the AERA Gateway 2.10).
 - **Auto plays the best your Atari can:** it finds the largest picture and the most frames a second
   your machine and network keep up with, and changes without a pause.
 - **Back and on without waiting:** what has come stays in memory, so a jump back is instant, and a
   whole video can be saved to disk and watched again without the network.
 - **Any language's titles:** Hebrew reads right to left, accents arrive whole.
 
-![EVideo on a Falcon in 256 colours: Big Buck Bunny (CC BY 3.0, the Blender Foundation) through the Gateway at 480 x 300](docs/evideo.png)
+![EVideo on a Falcon in 256 colors: Big Buck Bunny (CC BY 3.0, the Blender Foundation) through the Gateway at 480 x 300](docs/evideo.png)
 
 ## Getting started
 
@@ -86,7 +86,7 @@ and the video service with a stand-in yt-dlp. The rigs play a test card and real
 [docs/CORPUS.md](docs/CORPUS.md)) through the real service (`tests/hatari/play.py`) and an MP4 Direct
 (`direct.py`), and time each action on the stock ST and Falcon (`speed.py`).
 
-## Licence
+## License
 
 GNU GPL 2 or later; see [COPYING](COPYING). Copyright (C) 2026 AERA | Erez Yaary.
 

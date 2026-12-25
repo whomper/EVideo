@@ -1,10 +1,10 @@
 # EVideo - user guide
 
 EVideo plays videos on every Atari with a screen 640 pixels wide: the ST and STE in monochrome or
-medium resolution, the TT, the Falcon in 16 or 256 colours or true colour, the FireBee, and a graphics
-card in 256 colours or 15, 16, 24 or 32-bit colour. Give it a video's
+medium resolution, the TT, the Falcon in 16 or 256 colors or true color, the FireBee, and a graphics
+card in 256 colors or 15, 16, 24 or 32-bit color. Give it a video's
 address, from YouTube or most video sites, and it plays in a window, the picture in the screen's own
-colours.
+colors.
 
 ## Getting started
 
@@ -44,12 +44,12 @@ an ST. STinG looks at the network card that often, and a video needs every byte 
 
 - **Plays a video by its address:** YouTube's, and those of the other sites the Gateway knows, or a
   link to an MP4 file.
-- **The picture in the screen's own colours:** in monochrome, black and white dots; in 4 and 16
-  colours, the video's own colours while its window is on top (or the screen's, as Settings say);
-  in 256 colours on a Falcon or TT, the video's own 239 colours, with the desktop's first 16 kept
-  (on a graphics card, 64 colours beside the desktop's own); in true colour, true colour. With a
-  newer Gateway the colours are chosen afresh for each scene of the film, not once from its first
-  picture (a jump back shows a scene in its own colours).
+- **The picture in the screen's own colors:** in monochrome, black and white dots; in 4 and 16
+  colors, the video's own colors while its window is on top (or the screen's, as Settings say);
+  in 256 colors on a Falcon or TT, the video's own 239 colors, with the desktop's first 16 kept
+  (on a graphics card, 64 colors beside the desktop's own); in true color, true color. With a
+  newer Gateway the colors are chosen afresh for each scene of the film, not once from its first
+  picture (a jump back shows a scene in its own colors).
 - **With its sound** on an STE, a TT, a Falcon and a FireBee, as the machine plays it (12-bit mono
   at 12.5 kHz where 16-bit sound plays, else 8-bit mono, unless Settings say otherwise). A plain ST
   plays the picture only.
@@ -64,15 +64,15 @@ an ST. STinG looks at the network card that often, and a video needs every byte 
   while the processor has room (it is used to the full), the network brings what the next step needs,
   every frame comes on time and the sound stays whole; it steps back at once when it is too much. Each step joins without a pause: the video plays on
   from what has come while the next comes. The window's info line shows the size and rate playing.
-  The first video starts small (160 x 96 in colour, 320 x 200 in monochrome, 12.5 frames a
+  The first video starts small (160 x 96 in color, 320 x 200 in monochrome, 12.5 frames a
   second) and Auto measures once the first seconds have come; the next video starts at the step
   Auto reached.
 - **Fewer bytes for the same picture:** with the AERA Gateway 1.91 or later, the pictures in 16 and
-  256 colours, ST low and true colour come as a codebook: a group of dots seen before is sent as its
+  256 colors, ST low and true color come as a codebook: a group of dots seen before is sent as its
   number. **Settings > Picture > Frames: Codebook** asks for it, and an older Gateway sends the pictures as
   before.
 - **Tiles, fewer bytes still:** **Frames: Tiles** (with the AERA Gateway 2.10 or later; 16 and 256
-  colours) sends the picture as 8 x 8 tiles seen before where the Gateway finds, from the film's first
+  colors) sends the picture as 8 x 8 tiles seen before where the Gateway finds, from the film's first
   seconds and again each half minute, that they serve it better than the codebook; where they don't,
   the codebook's frames. Frames: Original, the default, is the picture as always.
 
@@ -145,7 +145,7 @@ top, and each 5 seconds while another window is (the window's drawing then takes
   the Gateway a few seconds are enough; a video all in memory has the rest of it ready.
 - **Kept:** how much of the video is kept in memory to jump back in, of its length, and the memory it
   takes.
-- **The line at the bottom:** the picture's size and colours, then the network: for example
+- **The line at the bottom:** the picture's size and colors, then the network: for example
   "240x144, 239 Col; UDP 46 KB/s, top 97; reads 17 ms": the way the video comes (UDP or TCP, see
   [[The Gateway]]), the rate it comes at now, the most it came at ("top"), and the longest wait
   between two reads of the network ("reads"). "from a file"
@@ -163,8 +163,8 @@ again, and the picture stays on the screen meanwhile. The log says which it was,
 kept, the part of the video memory held.
 
 Once a video has come whole, from its start to its end, **File > Save as...** writes it to a disk as an
-`.evd` file, in the screen's own colours and size. **File > Open...** plays such a file without the
-Gateway, on a screen with as many colours. A file larger than the memory EVideo keeps a video in can't
+`.evd` file, in the screen's own colors and size. **File > Open...** plays such a file without the
+Gateway, on a screen with as many colors. A file larger than the memory EVideo keeps a video in can't
 be opened on that machine.
 
 On a machine that plays Direct, **File > Open...** also plays an MP4 file from the disk, decoded on
@@ -185,11 +185,11 @@ play an MP4 itself, without the Gateway: H.264 pictures and AAC sound, decoded o
   give parts (most do). An `https://` address takes `tls.ovl` (on a CT63 `tls060.ovl`) and
   `cacert.pem` beside `evideo.prg`, as the zip has them.
 
-Direct plays in true colour, and in 256 colours (the Falcon's, or a graphics card's) in 216
-colours (registers 16 to 231), dithered, held while EVideo's window is on top. The video plays at
+Direct plays in true color, and in 256 colors (the Falcon's, or a graphics card's) in 216
+colors (registers 16 to 231), dithered, held while EVideo's window is on top. The video plays at
 its own size; small ones (up to 256 x 144 or so) suit these machines best. Where the machine can't
 keep up, EVideo leaves pictures out and keeps to the sound. With **Write a log** on, `evideo.log`
-has a line for each second of a Direct video: the time its pictures, their colours and its sound
+has a line for each second of a Direct video: the time its pictures, their colors and its sound
 took, and the pictures shown and left out. YouTube needs the Gateway.
 
 ## Keyboard
@@ -219,21 +219,21 @@ default button.
 **Picture:**
 
 - **Size:** the picture's size on the screen: Auto, 160 x 96, 240 x 144, 320 x 200, 480 x 300, or 640 x 400
-  where the screen has the room (480 x 300 and 640 x 400 are greyed on a screen under 400 lines). The picture keeps the video's shape inside it. Auto measures and
+  where the screen has the room (480 x 300 and 640 x 400 are grayed on a screen under 400 lines). The picture keeps the video's shape inside it. Auto measures and
   climbs (as above). A larger picture
   needs more of the network and of the processor: if a size you choose can't keep up (the sound
   crackles, or the picture stops and goes), choose a smaller size or fewer frames a second.
-- **Colours:** the screen's colours, grey, or black and white. Grey and black and white need less
-  of the network on a screen of 16 or 256 colours.
+- **Colors:** the screen's colors, gray, or black and white. Gray and black and white need less
+  of the network on a screen of 16 or 256 colors.
 - **Frames a second:** Auto, 6.25, 10, 12.5 or 25. With one of the two on Auto and the other chosen,
   Auto chooses only the one.
 - **Frames:** **Original** (the default), **Codebook** or **Tiles**. Codebook sends a picture's repeated
   parts once and needs fewer bytes of the network, but its picture is coarser; Original's looks more
   natural. Tiles sends 8 x 8 tiles seen before where the Gateway finds they serve the film better,
-  the codebook's frames elsewhere (16 and 256 colours; with the AERA Gateway 2.10 or later).
-- **The video's own colours:** with 16 or 4 colours, the picture takes the screen's colours while
+  the codebook's frames elsewhere (16 and 256 colors; with the AERA Gateway 2.10 or later).
+- **The video's own colors:** with 16 or 4 colors, the picture takes the screen's colors while
   its window is on top, and the desktop's come back as soon as another window is on top. Untick it
-  to keep the desktop's colours: the picture is then dotted in them.
+  to keep the desktop's colors: the picture is then dotted in them.
 - **Use the system file selector:** File > Open... and Save as... through the system's file selector
   in place of the family's file dialog.
 
@@ -245,7 +245,7 @@ default button.
   sound plays, 18 KB a second of the network), "12-bit mono, 25 kHz", "12-bit stereo, 25 kHz",
   "Compact mono, 12.5 kHz" (the least: 12 KB a second, a little rougher), the 8-bit ones (the first
   on an STE or TT, 12 KB a second at 12.5 kHz), and 16-bit stereo up to 49 kHz on a Falcon. 12-bit
-  and Compact are made into 16-bit on the Atari. What the Atari doesn't play is greyed. More quality
+  and Compact are made into 16-bit on the Atari. What the Atari doesn't play is grayed. More quality
   takes more of the network: on a slow one, the picture keeps fewer frames.
 - **Lower it when the network is short** (on): when the network can't bring the video and the sound
   together (the video stops for the network, or the Gateway leaves out a fifth of the frames), the
@@ -255,7 +255,7 @@ default button.
 
 The sound is the video's clock: when the network falls behind, the sound pauses a moment and the
 picture waits with it. Another program playing sound keeps it: the video then plays without, and
-the info line says so. A plain ST has no sound EVideo plays: the page is greyed there.
+the info line says so. A plain ST has no sound EVideo plays: the page is grayed there.
 
 **Library:** the platform (None or Jellyfin; "Jellyfin beside the AERA Gateway."), the server, your
 user name and password, and **Sign in** (see [[The library]]); "Signed in" beside it once Jellyfin
@@ -312,16 +312,16 @@ says "The video stopped at the site:" and why.
   the address or port is wrong. On the Gateway, `aera-gateway status` lists what runs.
 - **"There is no network"** Start STinG or MiNTnet first.
 - **The picture stops and goes on:** the network can't carry the picture as it is. Choose a smaller
-  Size or fewer Frames a second in Settings, or Grey.
-- **The desktop's colours change while a video plays:** in 16 or 4 colours the picture takes them
-  while its window is on top. Untick "The video's own colours" in Settings to keep them.
+  Size or fewer Frames a second in Settings, or Gray.
+- **The desktop's colors change while a video plays:** in 16 or 4 colors the picture takes them
+  while its window is on top. Untick "The video's own colors" in Settings to keep them.
 - **"No video at that address"** The Gateway can't find a video there: check the address.
 - **The Gateway's other reasons**, shown as it gives them: "Not a video's address" (not a video
   site's page or a video file), "The address is on the home network" (the Gateway fetches only from
   the internet), "No such host", "The site took too long", "Too many videos at once" (another is still
   playing from the Gateway: wait a moment), "No such video in Jellyfin", "Jellyfin isn't answering on
   the Gateway.".
-- **"EVideo plays on screens of 2, 4, 16 or 256 colours, true colour and monochrome."** The screen's
+- **"EVideo plays on screens of 2, 4, 16 or 256 colors, true color and monochrome."** The screen's
   mode isn't one EVideo draws in: choose another in the desktop.
 - **"EVideo: not enough memory for the video."**, **"There isn't enough memory to play the video."**,
   **"Not enough memory to save the video."** Close another program, or choose a smaller Size.
@@ -329,7 +329,7 @@ says "The video stopped at the site:" and why.
   large for this machine.
 - **"EVideo can't open that file."**, **"EVideo can't write that file."**, **"The video couldn't be
   written: is the disk full?"** The disk or the folder.
-- **"This video was saved on a screen of another kind: it plays only on one with as many colours."**
+- **"This video was saved on a screen of another kind: it plays only on one with as many colors."**
 - **"EVideo can't play this MP4 here: ..."**, **"EVideo can't play this video: ..."** Direct: the file
   isn't H.264 and AAC, or the machine can't play it (see [[Direct]]).
 - **"The video's stream is damaged."**, **"The Gateway sent another picture format than asked
@@ -352,9 +352,9 @@ note above each. Settings writes it; it can also be edited by hand while EVideo 
 |---|---|
 | GATE, GATEPORT | the Gateway's address and its video service's port (8780) |
 | SIZE | 0 Auto, 1 160x96, 2 240x144, 3 320x200, 5 480x300, 4 640x400 |
-| COLOURS | 0 the screen's, 1 grey, 2 black and white |
+| COLORS | 0 the screen's, 1 gray, 2 black and white |
 | FPS | 0 Auto, 1 6.25, 2 10, 3 12.5, 4 25 |
-| OWNCOLOURS | 1: with 16 or 4 colours, the video's own while its window is on top |
+| OWNCOLORS | 1: with 16 or 4 colors, the video's own while its window is on top |
 | SOUND, SOUNDQUALITY, VOLUME | sound on (1) or off (0); its quality, 0 to 10 as the Quality list; the volume, 0 silent to 24 full |
 | ROUTE | play through: 0 the Gateway, 1 Direct |
 | UDP | Network: 1 (the default) the video by UDP where it works, else TCP; 0 TCP always |

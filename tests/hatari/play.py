@@ -43,7 +43,7 @@ ap.add_argument("--udp-drop", type=int, default=0, help="every Nth datagram lost
 ap.add_argument("--udp-swap", type=int, default=0, help="every Nth datagram behind the next")
 ap.add_argument("--title", default="", help="the card's title (its window's title shows it)")
 ap.add_argument("--clip", default=None, help="a film instead of the test card (build/clips/zoom.mp4: large frames in "
-                "true colour)")
+                "true color)")
 ap.add_argument("--inf", default="", help="more INF lines, as KEY=VALUE;KEY=VALUE (with --auto: AUTO=2,1;FPS=1)")
 ap.add_argument("--perf", action="store_true", help="also: the Performance window (open from the INF): its figures while "
                 "it plays, a click to its small view, the INF's LOADWINDOW at the end")
@@ -53,6 +53,8 @@ ap.add_argument("--back", action="store_true", help="after the end: Left (10 s b
                 "(use with a clip of scenes: a palette each, videogate 1.11)")
 ap.add_argument("--prg", default=os.path.join(ROOT, "binary", "evideo.prg"), help="another evideo.prg (an older release against this Gateway)")
 ap.add_argument("--shots", default="", help="seconds of the video to take a shot at while it plays, 2,4 (shot-2s.png...)")
+ap.add_argument("--radio", action="store_true", help="Frames: Tiles chosen in Settings (the radio, OK) instead of CODEBOOK=2 in the INF; "
+                "with the gauge's verdict forced as --tiles: T frames, and CODEBOOK=2 in the INF at the end")
 ap.add_argument("--old-aeravid", metavar="COMMIT", help="the Gateway's aeravid and videogate as they were at this "
                 "EVideo commit (an older Gateway's: f905a0da72, Gateway 1.89's and 1.90's, sends f8's palette as "
                 "registers 0-255, and V frames whatever vq asks)")
@@ -68,6 +70,7 @@ if a.ui and "UDP=" not in a.inf:
 
 if a.tiles:
     a.inf = (a.inf + ";" if a.inf else "") + "CODEBOOK=2"
+if a.tiles or a.radio:
     os.environ["AERAVID_GAUGE_VERDICT"] = "1"
 work = os.path.abspath(a.work)
 shutil.rmtree(work, ignore_errors=True)
@@ -185,11 +188,25 @@ try:
         undo()
     menu0 = None
     if r.m.screen == "256":
-        # (GEM's colours, its registers 0-15 and 255, never the picture's: the menu bar's colours while
+        # (GEM's colors, its registers 0-15 and 255, never the picture's: the menu bar's colors while
         # it plays as before it, decided 10 Dec 2026; an older Gateway sends 0-255, --old-aeravid)
         away()
         r.still(most=10)
         menu0 = r.shot("menu-before")
+    if a.radio:
+        # Settings' Frames row, the third radio (decided 25 Dec 2026): Tiles, then OK (the dialog's pixel offsets: the
+        # radio, OK); the request that follows asks for tiles, and the INF has CODEBOOK=2 at the end
+        n = count("EVIDEO settings")
+        r.key("ctrl+comma")
+        check(wait_count("EVIDEO settings", n, 30), "Settings opened for the Frames radio")
+        time.sleep(2)
+        sx, sy = [int(v) for v in [l for l in lines() if l.startswith("EVIDEO settings")][-1].split()[2:4]]
+        r.click(sx + 409, sy + 109)
+        time.sleep(1)
+        print(r.shot("settings-tiles"))
+        r.click(sx + 399, sy + 232)
+        time.sleep(2)
+        away()
     r.key("space")
     check(wait_for("request sent", 60), "the request went to the Gateway")
     check(wait_for("EVIDEO status: Playing", 120), "frames came and play")
@@ -205,7 +222,7 @@ try:
     q = any("the codebook's frames" in l for l in lines())
     old_vg = subprocess.run(["git", "-C", ROOT, "show", "%s:video/videogate.py" % a.old_aeravid], stdout=subprocess.PIPE,
                             check=True).stdout if a.old_aeravid else b""
-    want_q = (("CODEBOOK=1" in a.inf or "CODEBOOK=2" in a.inf) and r.m.screen in ("256", "16", "low", "ttmed", "65536") and
+    want_q = (("CODEBOOK=1" in a.inf or "CODEBOOK=2" in a.inf or a.radio) and r.m.screen in ("256", "16", "low", "ttmed", "65536") and
               (not a.old_aeravid or b"vq=1" in old_vg))
     check(q == want_q, "the stream's frames: %s" % ("the codebook's (Q)" if q else "V"))
     playing = r.shot("playing")
@@ -215,7 +232,7 @@ try:
         bar = (0, 0, 640, 18)
         c0 = set(c for _, c in Image.open(menu0).convert("RGB").crop(bar).getcolors(1 << 16))
         c1 = set(c for _, c in Image.open(playing).convert("RGB").crop(bar).getcolors(1 << 16))
-        check(c1 == c0, "256 colours: the menu bar's colours while it plays as before (%d; new: %s)" %
+        check(c1 == c0, "256 colors: the menu bar's colors while it plays as before (%d; new: %s)" %
               (len(c1), sorted(c1 - c0)[:4]))
     if a.perf:
         # View > Performance, open at the start as the INF says (its place none on the desk: the
@@ -264,8 +281,8 @@ try:
             time.sleep(1)
             r.xdo("mousemove_relative", "--", "2", "0")
         # (pressed while paused: with the network quiet the rig loses no mouse packet, as the volume's)
-        held = [l for l in lines() if l.startswith("EVIDEO colours")]
-        given = count("EVIDEO colours given")
+        held = [l for l in lines() if l.startswith("EVIDEO colors")]
+        given = count("EVIDEO colors given")
         np_ = count("status: Paused")
         r.key("space")
         wait_count("status: Paused", np_, 10)
@@ -277,9 +294,9 @@ try:
               [l for l in lines() if l.startswith("EVIDEO load window")][-1].endswith("line"),
               "a click: the small view")
         if held and held[-1].endswith("held"):
-            # the Performance window is EVideo's own: on top, the video keeps its colours (a click on it
+            # the Performance window is EVideo's own: on top, the video keeps its colors (a click on it
             # gave them back, 7 Dec 2026)
-            check(count("EVIDEO colours given") == given, "the video's colours kept with the Performance window on top")
+            check(count("EVIDEO colors given") == given, "the video's colors kept with the Performance window on top")
         r.key("space")
         time.sleep(3)
         away()
@@ -365,13 +382,13 @@ try:
         top = (wx, wy, wx + ww, wy + 24)
         pb = Image.open(before).convert("RGB").crop(top)
         pd = Image.open(during).convert("RGB").crop(top)
-        # (a cleared picture is one colour, black or the video's pen 192, all over; the test card kept has
-        # many, or on a mono screen a dither of both: the commonest colour's share tells them apart)
+        # (a cleared picture is one color, black or the video's pen 192, all over; the test card kept has
+        # many, or on a mono screen a dither of both: the commonest color's share tells them apart)
         def most(im):
             px = list(im.getdata())
             return max(px.count(c) for c in set(px)) * 100 // len(px)
         check(most(pd) < 95, "Left: the picture kept on the screen while the Gateway answers "
-              "(the commonest colour %d%% of it, %d%% before)" % (most(pd), most(pb)))
+              "(the commonest color %d%% of it, %d%% before)" % (most(pd), most(pb)))
         check(wait_for("EVIDEO status: Playing", 60) and len([l for l in lines() if "request sent" in l]) > n,
               "Left: 10 s back, before what is kept: a new request, playing again")
         # a dialog over the playing picture, then closed: the picture drawn again from the copy kept off
@@ -458,8 +475,8 @@ try:
         print(r.shot("back"))
     st = [l for l in lines() if l.startswith("EVIDEO status")]
     check(not any("damaged" in l or "doesn't" in l for l in lines()), "no frame refused, no error")
-    if a.tiles:
-        # the tiles' frames (T) where the format has them: st4 (16 colours, ST low), f6 (256 colours), f8
+    if a.tiles or a.radio:
+        # the tiles' frames (T) where the format has them: st4 (16 colors, ST low), f6 (256 colors), f8
         want_t = r.m.screen in ("256", "16", "low")
         check(any("the tiles' frames (T)" in l for l in lines()) == want_t,
               "the stream's frames: %s" % ("V, then the tiles' (T)" if want_t else "V (no tiles for this screen)"))
@@ -565,6 +582,9 @@ try:
         check(not bad_jumps, "%d jumps in memory, each playing from its place%s" %
               (jumps, (": " + ", ".join(bad_jumps)) if bad_jumps else ""))
     check(done, "quit")
+    if a.radio:
+        inf = open(os.path.join(r.hd, "evideo.inf"), errors="replace").read()
+        check("CODEBOOK=2" in inf, "Frames: Tiles chosen in Settings: CODEBOOK=2 in the INF at the end")
     check(any(l.startswith("AERA term") for l in r.console().splitlines()),
           "the terminate handler ran at the end (common's term.c: nothing left to put away)")
     if a.ui and sound_here:

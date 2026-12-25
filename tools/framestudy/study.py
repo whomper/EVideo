@@ -15,7 +15,7 @@ error, and the groups left more than 3 x the threshold off).
 The ways (a token is a run's u16 skip and u16 count, as today's run):
   today    aeravid's runs: every changed group's bytes
   mask     each sent group's planes that changed only (a byte saying which)
-  fill     a run of a group repeated (a flat colour: the dither's period is 4)
+  fill     a run of a group repeated (a flat color: the dither's period is 4)
   up4      a run the same as the groups 4 rows above, already drawn
   move     a run copied from the old screen at the frame's motion (dx in groups, dy rows)
   tok      fill + up4 + move, the rest as today; tok+mask the rest by planes
@@ -234,7 +234,7 @@ def run(clip, fmt, mode):
                     else:
                         tb += b"\x80"
         acc["tok_deflate"] += HEAD + 4 + len(zlib.compress(bytes(tb), 6))
-        # the screen after: near moves bring the old screen's colours
+        # the screen after: near moves bring the old screen's colors
         new_rgb = rgb if shown_rgb is None else shown_rgb.copy()
         if shown_rgb is not None:
             sel = np.repeat(ch, 16, axis=1)

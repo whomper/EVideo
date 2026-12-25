@@ -21,7 +21,7 @@
  *
  * Colours: on 256 colours the picture takes the family's picture pens
  * 192-255 while its window is on top (picpens.c, guidelines 5.2); on 16
- * and 4, the screen's pens when "The video's own colours" is ticked
+ * and 4, the screen's pens when "The video's own colors" is ticked
  * (decided 6 Dec 2026), else the Gateway is sent the screen's colours
  * and dithers to them. Given back the moment the window isn't on top.
  */
@@ -594,7 +594,7 @@ void player_topped(int on)
 	}
 	if (pal_held != was) {
 		lib_palette();	/* (the library window's pictures to the pens as they are now) */
-		nf_debug(pal_held ? "EVIDEO colours held\n" : "EVIDEO colours given\n");
+		nf_debug(pal_held ? "EVIDEO colors held\n" : "EVIDEO colors given\n");
 	}
 }
 
@@ -1051,7 +1051,7 @@ void player_play(const char *u, unsigned long from)
 		rep_done = 0;		/* (the same again, from a place) */
 	stop_quiet();
 	if (!fmt && !(prefs_direct() && dv_url(u) && dv_capable(0) && DV_SCREEN)) {
-		alert(1, "[1][EVideo plays on screens of 2, 4,|16 or 256 colours, true colour|and monochrome.][ OK ]");
+		alert(1, "[1][EVideo plays on screens of 2, 4,|16 or 256 colors, true color|and monochrome.][ OK ]");
 		return;
 	}
 	if (!ring) {
@@ -1290,7 +1290,7 @@ int player_open_file(const char *path)
 		const char *why;
 		if (!dv_capable(&why) || !DV_SCREEN) {
 			alert(1, "[1][EVideo can't play this MP4 here:|%.40s.][ OK ]",
-			      !DV_SCREEN ? "Direct plays in 256 colours or true colour" : why);
+			      !DV_SCREEN ? "Direct plays in 256 colors or true color" : why);
 			return 0;
 		}
 		b = strrchr(path, '\\');
@@ -1300,7 +1300,7 @@ int player_open_file(const char *path)
 		return dv_start(path, 0);
 	}
 	if (!fmt) {
-		alert(1, "[1][EVideo plays on screens of 2, 4,|16 or 256 colours, true colour|and monochrome.][ OK ]");
+		alert(1, "[1][EVideo plays on screens of 2, 4,|16 or 256 colors, true color|and monochrome.][ OK ]");
 		return 0;
 	}
 	if (!ring)
@@ -1494,7 +1494,7 @@ static int got_head(const AVS_PKT *p)
 		return 0;
 	}
 	if (head.format != fmt) {
-		fail(file_name[0] ? "This video was saved on a screen of another kind: it plays only on one with as many colours." :
+		fail(file_name[0] ? "This video was saved on a screen of another kind: it plays only on one with as many colors." :
 		     "The Gateway sent another picture format than asked for.");
 		return 0;
 	}
@@ -2941,8 +2941,8 @@ static int dv_start(const char *src, unsigned long from)
 	busy_bee(0);
 	evlog("Direct: %d x %d, %ld.%02ld frames a second, %ld s; sound %s %ld Hz, %d channels, at %ld Hz; vdec %s, "
 	      "the screen %s", dinfo.w, dinfo.h, dinfo.fps_x100 / 100, dinfo.fps_x100 % 100, dinfo.length_ms / 1000,
-	      dinfo.sound ? "" : "none", dinfo.rate, dinfo.channels, d_rate, dv_version(), tc_ok ? tc_name(&tcf) : fmt == AVS_C8 ? "256 colours, a byte a pixel (c8)" :
-	      fmt == AVS_F8 ? "256 colours, the Falcon's planes, 216 of them the picture's (f8)" : "256 colours, the Falcon's planes (f6)");
+	      dinfo.sound ? "" : "none", dinfo.rate, dinfo.channels, d_rate, dv_version(), tc_ok ? tc_name(&tcf) : fmt == AVS_C8 ? "256 colors, a byte a pixel (c8)" :
+	      fmt == AVS_F8 ? "256 colors, the Falcon's planes, 216 of them the picture's (f8)" : "256 colors, the Falcon's planes (f6)");
 	/* the head as the Gateway's would say it: the window's size, title, length */
 	memset(&head, 0, sizeof(head));
 	head.w = (dinfo.w + 15) & ~15;	/* (16s: the VDI's copy; the rest black) */

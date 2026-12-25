@@ -3,7 +3,7 @@
 # Copyright (C) 2026 AERA | Erez Yaary
 """The tiles' search on the Gateway, its input (as vqfeat.py's for groups):
 each frame's changed 8x8 tiles as studytile.py's tile@T finds them (12
-floats a tile: the four 4x4 cells' average colour), for vqsearch.c to time
+floats a tile: the four 4x4 cells' average color), for vqsearch.c to time
 (cc -O2 -DK=2048 -o vqsearch vqsearch.c).
 
     python3 tools/framestudy/tilefeat.py OUT CASE FMT WxH [--secs 20] [--thr 12]

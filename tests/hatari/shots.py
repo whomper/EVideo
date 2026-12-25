@@ -4,7 +4,7 @@
 """The showcase picture (the guidelines' 1.5, decided 10 Dec 2026): EVideo
 playing a film of the corpus (docs/CORPUS.md: Big Buck Bunny, CC BY 3.0,
 the Blender Foundation; tools/clips.sh fetches it) through the real video
-service, 480x300 in 256 colours, on the reference configuration
+service, 480x300 in 256 colors, on the reference configuration
 (Falcon-4:256, TOS 4.04, NVDI), paused on its first picture (sent whole), the pointer
 out of the way; saved as a palette PNG.
 
@@ -60,4 +60,4 @@ from PIL import Image  # noqa: E402
 im = Image.open(shot).convert("RGB")
 n = len(im.getcolors(1 << 16) or [])
 im.convert("P", palette=Image.ADAPTIVE, colors=256).save(out, optimize=True)
-print("shots: %s, %dx%d, %d colours" % (out, im.width, im.height, n))
+print("shots: %s, %dx%d, %d colors" % (out, im.width, im.height, n))

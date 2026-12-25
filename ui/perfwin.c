@@ -148,7 +148,7 @@ bars:
 			/* (short, so the reads' gap fits: decided 10 Dec 2026) */
 			n = snprintf(a, sizeof(a), "%dx%d, %d Col; ", l.w, l.h, l.colours);
 		else
-			n = snprintf(a, sizeof(a), "%dx%d, true colour; ", l.w, l.h);
+			n = snprintf(a, sizeof(a), "%dx%d, true color; ", l.w, l.h);
 		if (l.file)
 			snprintf(a + n, sizeof(a) - (size_t)n, "from a file");
 		else if (l.whole)

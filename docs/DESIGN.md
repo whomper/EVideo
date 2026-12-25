@@ -19,7 +19,7 @@ Decided 5 Dec 2026: the user picks the route in Settings.
 | Who fetches | the AERA Gateway's `video` service, port 8780, with yt-dlp | the Atari, over HTTP(S) (TLS.OVL / TLSFB.OVL) or from its disk |
 | Who decodes | ffmpeg on the AERA Gateway | FFmpeg 7.1 (LGPL; h264 + aac) on the Atari, as an overlay |
 | What reaches the Atari | the picture already in the screen's own format, as the 16-pixel groups that changed (section 3), and sound as the machine plays it | an MP4 (H.264 + AAC) |
-| The Atari's work | copy bytes to the screen and the sound ring | decode, convert colour, copy |
+| The Atari's work | copy bytes to the screen and the sound ring | decode, convert color, copy |
 | What limits it | the network (2) | the CPU (2) |
 
 **Direct cannot play YouTube.** yt-dlp is what finds a YouTube video's streams: Python, kept up to date
@@ -37,7 +37,7 @@ on the Atari) and the hub's QEMU counts of FFmpeg 7.1.
 **Through the Gateway, the Atari's CPU is never the limit; the network is.** At 12.5 frames a second, with an
 ordered (Bayer 4x4) dither and a lossy delta threshold (a group is sent only when it differs from what the
 screen shows by more than 8 a gun, on average); both are essential: a Floyd-Steinberg dither's dots crawl, and
-exact deltas resend every group whose dots flipped between two near colours.
+exact deltas resend every group whose dots flipped between two near colors.
 
 | Format | Picture | KB/s at 12.5 fps |
 |---|---|---|
@@ -50,14 +50,14 @@ exact deltas resend every group whose dots flipped between two near colours.
 
 What the network gives is not measured yet for EVideo (the NetUSBee's rate is being asked for). The family's
 one figure: EFTP's downloads on a real Falcon with a NetUSBee went from 40 to 75 KB/s with STinG's Delay at
-10 (guidelines 7.1). If that holds, through the Gateway the picture is **mono 320x200 or a 160x96 colour
-picture at 12.5 fps**, plus the sound (7), and larger or more colourful pictures need a lower frame rate or
-the disk (section 10, D4). The design does not depend on the figure: the user sets size, colours and rate,
+10 (guidelines 7.1). If that holds, through the Gateway the picture is **mono 320x200 or a 160x96 color
+picture at 12.5 fps**, plus the sound (7), and larger or more colorful pictures need a lower frame rate or
+the disk (section 10, D4). The design does not depend on the figure: the user sets size, colors and rate,
 and the Gateway paces itself to what the link takes (3.4).
 
 **Direct, the CPU is the limit** (instructions a second, counted under QEMU):
 
-| Stream | Decode | With colour conversion |
+| Stream | Decode | With color conversion |
 |---|---|---|
 | 144p H.264 | 57-72 M | ~74-88 M |
 | 240p H.264 | 153-196 M | ~198-239 M |
@@ -104,8 +104,8 @@ Its refusals: 403 "Jellyfin refused the key", 404 "no such video in Jellyfin", 4
 | `fmt` | `mono`, `st2`, `st4`, `f6`, `f8`, `tc16`, `c8` (`c16` with 0.5) | the screen's own format (3.3) |
 | `w`, `h` | w a multiple of 16, 16-640; h 8-480 | the most the picture may take, in the screen's pixels: the Gateway fits the video inside, its shape kept, the width a multiple of 16, and says the size in `H` |
 | `par` | 25-400 (100) | the screen's pixel, its width over its height x 100 (ST medium 50) |
-| `col` | `screen`, `grey`, `bw` | Settings' Colours: grey turns the video grey before it is reduced, bw also gives the palette black and white only |
-| `pal` | 4 or 16 x `RRGGBB` | `st2`, `st4` with "The video's own colours" off: the screen's colours, which the Gateway dithers to (the Atari's palette left alone) |
+| `col` | `screen`, `gray`, `bw` | Settings' Colors: gray turns the video gray before it is reduced, bw also gives the palette black and white only |
+| `pal` | 4 or 16 x `RRGGBB` | `st2`, `st4` with "The video's own colors" off: the screen's colors, which the Gateway dithers to (the Atari's palette left alone) |
 | `fps` | 100 x frames a second, 200-2500 | 12.5 fps is 1250 |
 | `snd` | `none`, `u8m`, `s8m`, `s8s`, `s16s`, with `@RATE` | the sound as the machine's hardware plays it (7) |
 | `at` | seconds | where to start: seeking is a new `/play` |
@@ -150,15 +150,15 @@ the group's bytes).
 |---|---|---|---|
 | `mono` | ST high, TT and Falcon mono, any 1-plane screen | 2 | a set bit is black |
 | `st2` | ST medium (2 interleaved planes) | 4 | 4: the screen's own, or set while playing (D2) |
-| `st4` | ST low, TT medium, Falcon 16 colours (4 interleaved planes) | 8 | 16: as `st2` (D2) |
-| `f6` | 256 colours, interleaved (Falcon, TT low) | 12, written into an 8-plane group with planes 6 and 7 set | 64: pens 192-255, the family's picture pens (guidelines 5.2, `picpens.c`) |
-| `f8` | 256 colours, the whole palette | 16 | 256 (only full screen, D2) |
-| `tc16` | Falcon true colour | 32 | none: RGB565 |
+| `st4` | ST low, TT medium, Falcon 16 colors (4 interleaved planes) | 8 | 16: as `st2` (D2) |
+| `f6` | 256 colors, interleaved (Falcon, TT low) | 12, written into an 8-plane group with planes 6 and 7 set | 64: pens 192-255, the family's picture pens (guidelines 5.2, `picpens.c`) |
+| `f8` | 256 colors, the whole palette | 16 | 256 (only full screen, D2) |
+| `tc16` | Falcon true color | 32 | none: RGB565 |
 | `c8`, `c16` | a graphics card's packed pixels (CT63's Radeon, FireBee's, V4SA's SAGA), as NVDI/EdDI's `vq_scrninfo` describes | 16, 32 | 64 pens 192-255 / none |
 
 `f6` is new beside vidbench's formats (its copy writes six words, then two of all ones: a variant of
-`vidcopy.S`'s loop, as 12 is no power of two): on a 256-colour screen the video takes the family's 64 picture pens
-and leaves the desktop's colours alone, and sends 12 bytes a group instead of 16 (a quarter less than `f8`).
+`vidcopy.S`'s loop, as 12 is no power of two): on a 256-color screen the video takes the family's 64 picture pens
+and leaves the desktop's colors alone, and sends 12 bytes a group instead of 16 (a quarter less than `f8`).
 The palette is the clip's own, chosen by the Gateway over the first seconds and sent again (`P`) only when the
 picture has changed so much that it no longer fits (a scene change, with a whole picture after it).
 
@@ -180,20 +180,20 @@ picture has changed so much that it no longer fits (a scene change, with a whole
   the format's own 8 left 9-13% of the pixels off the exact reduction, as patches and lines in motion, with
   the link idle; 2 halves that for about 30% more bytes.
 - A palette for each scene (decided 23 Dec 2026, videogate 1.11, FRAMESTUDY.md 7.3): for the formats with a
-  palette (st2, st4, f6, f8, c8; not with `pal=`, not grey or black and white) the Gateway reads the next 2 s
+  palette (st2, st4, f6, f8, c8; not with `pal=`, not gray or black and white) the Gateway reads the next 2 s
   ahead, and hands aeravid a sample of up to 12 of its frames (`W`) before them. The first window is the
   stream's palette (not one dark first frame's); a later one is put in only where it is 25% nearer the window
   (the 4 x 4 cells' mean difference) than the palette in use: a `P` packet, then the next frame whole with the
   book cleared. The Atari applies the first `P` as it comes and the later ones where they are played (they wait
   in memory as markers); each kept picture holds the palette it was shown in, so a jump back, and a saved
-  file's K packets (a `P` before each), go back to its colours. A Gateway before 1.11 sends one `P`: as before.
+  file's K packets (a `P` before each), go back to its colors. A Gateway before 1.11 sends one `P`: as before.
 - Would 8x8 tiles serve this film (decided 24 Dec 2026, videogate 1.12): a gauge, report only (the Atari has no
   tiles yet). aeravid keeps the stream's first 40 frames and, in a niced child process (about 1 s of a PC's
   processor, once a stream), codes them as 16 x 1 groups (a book of 4096, threshold 8) and as 8 x 8 tiles (a
   book of 2048, thresholds 4 to 14), the study's models. The tiles' bytes at the groups' error are found
   between the tiles' points: 15% fewer or better is "tiles", 5% more or worse "groups", between "marginal";
   "unsure" where the groups' error lies outside the tiles' points. The line goes in the Gateway's log
-  ("8x8 tiles gauge: ..."), never to the Atari. It agrees with the study on its cases: st4 favours tiles
+  ("8x8 tiles gauge: ..."), never to the Atari. It agrees with the study on its cases: st4 favors tiles
   (0.57 and 0.78 of the groups' bytes), f8 at the highest quality does not (1.02, 0.91).
 - The tiles in the stream (decided 24 Dec 2026, videogate 1.12): `tiles=1` (Settings > Picture > Frames: Tiles on the Atari, decided 25 Dec 2026, default Original; Frames: Original,
   Codebook, Tiles; Tiles asks for the codebook's frames too, where the gauge says no) asks for T frames for st4, f6 and f8. aeravid `--tiles auto` starts as
@@ -213,7 +213,7 @@ picture has changed so much that it no longer fits (a scene change, with a whole
   `w` x `h` (with the pixel aspect of the Atari's mode), and dithers: `paletteuse=dither=bayer` (the same
   ordered dither as videnc.py) for the palette formats, a Bayer step before RGB565, a threshold for mono.
 - In `f6` and `c8` the palette's last pen, 255, is black: TOS's VDI shows hardware register 255 as its pen 1, so it
-  can't be set; the median cut chooses the other 63. In the video's own 16 colours (`st4`) the first pen is
+  can't be set; the median cut chooses the other 63. In the video's own 16 colors (`st4`) the first pen is
   white and the last black (the screen's VDI pens 0 and 1, the strip's black and white while the video holds
   the pens); the median cut chooses the other 14. `st2` can't spare two of its 4: its pens go lightest first,
   darkest last.
@@ -239,8 +239,8 @@ picture has changed so much that it no longer fits (a scene change, with a whole
 - **The window:** a family main window (WINDOWS.md), the picture at the top of its work area, a strip of
   controls under it: EPlay's own, through common's `transport.c` (D1 and the first build's decision:
   Previous, 10 s back, Play/Pause, 10 s forward, Next, the position bar and times, the volume), at EPlay's
-  bar's height (4 character rows and 4 pixels); on 256 colours in pens below 192 (`TPC_PIC`), black and
-  white on 16 and 4 colours (`TPC_MONO`), the info line (time, duration, the phase: guideline 7.3's three phases while the Gateway fetches). Drawn as
+  bar's height (4 character rows and 4 pixels); on 256 colors in pens below 192 (`TPC_PIC`), black and
+  white on 16 and 4 colors (`TPC_MONO`), the info line (time, duration, the phase: guideline 7.3's three phases while the Gateway fetches). Drawn as
   vidbench draws, straight into the screen, when the window is on top and its rectangle list is the whole
   work area; otherwise into an off-screen copy in the screen's format and out through the rectangle list
   with `vro_cpyfm`. The off-screen copy is kept always, so a redraw never asks the Gateway again.
@@ -262,16 +262,16 @@ picture has changed so much that it no longer fits (a scene change, with a whole
 
 ## 5. The settings
 
-Decided 5 Dec 2026: the user sets the picture's size, colours, frame rate and sound, and the route. Built with
+Decided 5 Dec 2026: the user sets the picture's size, colors, frame rate and sound, and the route. Built with
 common's `settings.c` engine (guidelines 6.1); the page names, words and defaults are **open** (D1), with
 the mock-ups. Proposed:
 
-- **Picture:** Size (a pop-up: Auto, 160x96, 240x144, 320x200, 480x300 (decided 10 Dec 2026), 640x400 where the screen has it); Colours
-  (The screen's / Grey / Black and white); Frame rate (Auto, 6.25, 10, 12.5, 25).
+- **Picture:** Size (a pop-up: Auto, 160x96, 240x144, 320x200, 480x300 (decided 10 Dec 2026), 640x400 where the screen has it); Colors
+  (The screen's / Gray / Black and white); Frame rate (Auto, 6.25, 10, 12.5, 25).
   "Auto" picks the largest size and rate that fit what the video measured as it played (below, Auto).
 - **Sound:** Sound (Off / On); Quality (a pop-up of what the machine plays: 8-bit mono 12.5 kHz up to 16-bit
   stereo 49 kHz).
-- **Gateway:** the route, Through the Gateway / Direct (decoded on this Atari), Direct greyed on a machine
+- **Gateway:** the route, Through the Gateway / Direct (decoded on this Atari), Direct grayed on a machine
   that can't (a 68000, a 68030); under it the Gateway's Address and Port (8780).
 
 The family's Gateway page has the tick "Direct connection: TLS on this Atari"; EVideo's Direct means more
@@ -281,10 +281,10 @@ The family's Gateway page has the tick "Direct connection: TLS on this Atari"; E
 
 | Machine | Route | Screen format | Sound | What to expect (12.5 fps, network to be measured) |
 |---|---|---|---|---|
-| ST, ST-1 | Gateway | `mono` (high), `st2` (medium), `st4` (low) | none at first (D7) | mono 320x200; colour 160x96 |
+| ST, ST-1 | Gateway | `mono` (high), `st2` (medium), `st4` (low) | none at first (D7) | mono 320x200; color 160x96 |
 | STE | Gateway | as the ST | 8-bit DMA | as the ST, with sound |
-| TT | Gateway | `st4`, `f6`, `mono` | 8-bit DMA | 160x96 colour; 320x200 at a lower rate |
-| Falcon, stock | Gateway | `st4`, `f6`, `tc16` | 16-bit DMA | 160x96 colour; 320x200 at a lower rate |
+| TT | Gateway | `st4`, `f6`, `mono` | 8-bit DMA | 160x96 color; 320x200 at a lower rate |
+| Falcon, stock | Gateway | `st4`, `f6`, `tc16` | 16-bit DMA | 160x96 color; 320x200 at a lower rate |
 | Falcon, accelerated | Gateway | as the Falcon | 16-bit, the FDI | the network decides, not the CPU |
 | CT63 | Gateway, Direct | its graphics card: `c8`, `c16`; the Falcon's modes | the Falcon's | Direct: 144p |
 | FireBee | Gateway, Direct | its modes: `c8`, `c16`, the Falcon's | XBIOS (EPlay's FireBee path) | Direct: 144p, 240p with corners cut |
@@ -403,9 +403,9 @@ the family's Settings dialog, changed; a throwaway copy, never released):
   back and on, the position bar with its times, the volume; the title in the window's title only, no thumbnail,
   no badges). The menus and the Settings pages Picture, Sound and Gateway as in the mock-ups. The strip is
   shown again in Hatari with 0.2's first build.
-- **D2** On 16- and 4-colour screens the video takes the screen's pens while its window is on top: the tick "The
-  video's own colours", on by default; the screen's colours back the moment it isn't on top. `f8` (all 256
-  pens) is not used: `f6` (pens 192-255) on 256-colour screens.
+- **D2** On 16- and 4-color screens the video takes the screen's pens while its window is on top: the tick "The
+  video's own colors", on by default; the screen's colors back the moment it isn't on top. `f8` (all 256
+  pens) is not used: `f6` (pens 192-255) on 256-color screens.
 - **D3** An address typed or pasted in 0.2; File > Find video... (a search through the Gateway, as EPlay's Find
   station) in 0.4. Direct plays MP4 files and plain MP4 links; YouTube only through the Gateway.
 - **D4** File > Save to disk... in 0.4: the Gateway's stream written to a file and played from the disk.
@@ -414,15 +414,15 @@ the family's Settings dialog, changed; a throwaway copy, never released):
 - **D7** No sound on a plain ST for now (its YM measured later); 8-bit mono at 12.5 kHz the default elsewhere.
 - **The first build** (decided 6 Dec 2026, on its Hatari shots, `docs/mockups/0.2`): the strip a little taller
   with EPlay's own controls (its Play/Pause, its 10 s buttons, its position bar and volume), so the user
-  feels at home; the icon the film strip, refined in 256 colours; the About box's line "Videos on every
-  Atari, just press play" (no network words in it); Auto in colour 160 x 96 at 12.5 frames a second until
+  feels at home; the icon the film strip, refined in 256 colors; the About box's line "Videos on every
+  Atari, just press play" (no network words in it); Auto in color 160 x 96 at 12.5 frames a second until
   0.4 measures the link.
-- **The strip's colours, and 0.2's release** (decided 6 Dec 2026): EPlay's controls in EPlay's colours on 256
-  colours and true colour, and as EPlay's monochrome bar (black and white) on 16- and 4-colour screens, where
+- **The strip's colors, and 0.2's release** (decided 6 Dec 2026): EPlay's controls in EPlay's colors on 256
+  colors and true color, and as EPlay's monochrome bar (black and white) on 16- and 4-color screens, where
   the video holds the pens; 0.2 waits for EPlay's controls in common/ before it goes out.
 - **The Performance window** (decided 6 Dec 2026): as EPlay's (its meters with a 10 s peak), in a regular view
   and a small one (one line; a click switches, and the INF keeps which), with the processor's share in EVideo's turns, the frames a second shown against the video's and
-  those late, the video ready ahead (seconds, the cyan bar), and the picture's size and colours with the
+  those late, the video ready ahead (seconds, the cyan bar), and the picture's size and colors with the
   network's rate. Its mock-up (docs/mockups/0.4-performance, from EPlay's real window) approved as shown
   (6 Dec 2026); its engine is common/ui/loadwin.c (AERA-Atari 332ef189), EVideo's rows ui/perfwin.c.
   Built (0.4): under View > Performance, as EPlay's (EVideo's menu bar gains View for it); the INF's

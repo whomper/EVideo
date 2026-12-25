@@ -3,7 +3,7 @@
 # Copyright (C) 2026 AERA | Erez Yaary
 """The codebook's search on the Gateway, its input: each frame's changed
 groups as studyq.py's vq at 8 finds them (12 floats a group: the four
-cells' average colour), for vqsearch.c to time.
+cells' average color), for vqsearch.c to time.
 
     python3 tools/framestudy/vqfeat.py OUT CASE FMT WxH [--secs 20]
 

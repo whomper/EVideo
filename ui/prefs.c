@@ -128,9 +128,9 @@ void prefs_read(void)
 	nf_on = num("NATFEATS", 0, 1, 0);	/* (the rigs' alone: guidelines 1.2) */
 	nf_log = num("NFLOG", 0, 1, 0);		/* (the EtherNEC rig's: the log's lines on the console, not its floppy) */
 	o.size = (short)inf_size(num("SIZE", 0, 5, SIZE_AUTO));
-	o.colours = (short)num("COLOURS", 0, 2, COL_SCREEN);
+	o.colours = (short)num("COLORS", 0, 2, num("COLOURS", 0, 2, COL_SCREEN));	/* (US English, 25 Dec 2026: the old key read once) */
 	o.fps = (short)num("FPS", 0, 4, FPS_AUTO);
-	o.own = (short)num("OWNCOLOURS", 0, 1, 1);
+	o.own = (short)num("OWNCOLORS", 0, 1, num("OWNCOLOURS", 0, 1, 1));
 	o.log = (short)num("LOG", 0, 1, 0);
 	o.sysfsel = (short)num("SYSFSEL", 0, 1, 0);
 	o.sound = (short)num("SOUND", 0, 1, 1);
@@ -230,12 +230,12 @@ static const char *note(const char *key)
 		return "; The Gateway's video service's port: 8780";
 	if (!strcmp(key, "SIZE"))
 		return "; The picture's size: 0 Auto, 1 160x96, 2 240x144, 3 320x200, 5 480x300, 4 640x400";
-	if (!strcmp(key, "COLOURS"))
-		return "; Colours: 0 the screen's, 1 grey, 2 black and white";
+	if (!strcmp(key, "COLORS"))
+		return "; Colors: 0 the screen's, 1 gray, 2 black and white";
 	if (!strcmp(key, "FPS"))
 		return "; Frames a second: 0 Auto, 1 6.25, 2 10, 3 12.5, 4 25";
-	if (!strcmp(key, "OWNCOLOURS"))
-		return "; With 16 or 4 colours, the video's own while its window is on top: 1 yes, 0 no";
+	if (!strcmp(key, "OWNCOLORS"))
+		return "; With 16 or 4 colors, the video's own while its window is on top: 1 yes, 0 no";
 	if (!strcmp(key, "ADDRESS"))
 		return "; The last video's address";
 	if (!strcmp(key, "URL1"))
@@ -337,9 +337,9 @@ void prefs_flush(void)
 	put(&t, &n, "GATEPORT", o.port);
 #define PUTN(k, x) do { snprintf(v, sizeof(v), "%d", (int)(x)); put(&t, &n, k, v); } while (0)
 	PUTN("SIZE", inf_size(o.size));
-	PUTN("COLOURS", o.colours);
+	PUTN("COLORS", o.colours);
 	PUTN("FPS", o.fps);
-	PUTN("OWNCOLOURS", o.own);
+	PUTN("OWNCOLORS", o.own);
 	PUTN("LOG", o.log);
 	PUTN("SYSFSEL", o.sysfsel);
 	PUTN("SOUND", o.sound);
@@ -540,7 +540,7 @@ void prefs_set_loadwindow_line(int on)
 /* ---- the dialog ---- */
 
 static const char *const size_l[] = { "Auto", "160 x 96", "240 x 144", "320 x 200", "480 x 300", "640 x 400" };
-static const char *const col_l[] = { "The screen's", "Grey", "Black and white" };
+static const char *const col_l[] = { "The screen's", "Gray", "Black and white" };
 static const char *const fps_l[] = { "Auto", "6.25", "10", "12.5", "25" };
 static const char *const route_l[] = { "Gateway", "Direct" };
 static const char *const net_l[] = { "TCP", "UDP" };
@@ -557,13 +557,13 @@ static void page_picture(SETTINGS *s, short x, short y, void *user)
 		set_popup_enable(s, p, SIZE_480, 0);
 		set_popup_enable(s, p, SIZE_640, 0);
 	}
-	set_text(s, x, set_y(s, 1), "Colours:");
+	set_text(s, x, set_y(s, 1), "Colors:");
 	set_popup(s, (short)(x + 18), set_y(s, 1), 17, col_l, 3, &o.colours);
 	set_text(s, x, set_y(s, 2), "Frames a second:");
 	set_popup(s, (short)(x + 18), set_y(s, 2), 8, fps_l, 5, &o.fps);
 	set_text(s, x, set_y(s, 3), "Frames:");
 	set_radio(s, (short)(x + 8), set_y(s, 3), 10, frames_l, 3, &o.codebook);
-	set_tick(s, x, set_y(s, 4), "The video's own colours", &o.own);
+	set_tick(s, x, set_y(s, 4), "The video's own colors", &o.own);
 	set_tick(s, x, set_y(s, 6), "Use the system file selector", &o.sysfsel);
 }
 

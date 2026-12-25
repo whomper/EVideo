@@ -23,9 +23,9 @@ Three cases from [CORPUS.md](CORPUS.md), 20 s of each at 12.5 frames a second, a
 `study.py`'s "today" matches aeravid's own output to within 0.2 KB/s.
 
 **The error** is how far the screen is from the film itself, not from today's screen:
-- it is the mean difference of the average colour of each 4×4 cell (the dither's own cell), 0-255 a gun, over
+- it is the mean difference of the average color of each 4×4 cell (the dither's own cell), 0-255 a gun, over
   every frame;
-- the dither alone, with every group sent, leaves about 2.7 in 256 colours.
+- the dither alone, with every group sent, leaves about 2.7 in 256 colors.
 
 ## 1. The same screen in fewer bytes
 
@@ -55,7 +55,7 @@ What the table shows:
 
 ## 2. A screen near today's, judged against the film
 
-> **Corrected after 0.12 (12 Dec 2026).** The error below, the 4×4 cells' average colour, misses one thing the eye
+> **Corrected after 0.12 (12 Dec 2026).** The error below, the 4×4 cells' average color, misses one thing the eye
 > sees at once: a book's group put on a row of another dither phase (the row & 3). Its dither then lines up with
 > the rows round it as vertical lines, and the cells' averages hardly move. aeravid now finds a group only among
 > those put on rows of its own phase, and within 0.7 of the threshold (videogate 1.4). At threshold 8,
@@ -76,7 +76,7 @@ at the same error, read off today's curve over thresholds 8-32.
 | Idea | Saving at the same error |
 |---|---|
 | Keep a pixel's old pen while it is as near the source | 3-28% **worse** than raising the threshold |
-| The change test on the cells' average colour (no other change) | 4-12% |
+| The change test on the cells' average color (no other change) | 4-12% |
 | **A codebook of groups, at its threshold 8** | **23-56%** |
 | **A codebook of groups, at its threshold 12** | **34-78%** |
 
@@ -84,7 +84,7 @@ at the same error, read off today's curve over thresholds 8-32.
 - A changed group near one in the book goes as that group's u16 number, and the Atari copies the group from its
   book.
 - A group near none goes whole, and joins the book.
-- "Near" is the cells' average colour within the threshold.
+- "Near" is the cells' average color within the threshold.
 
 The codebook at its threshold 8, by case:
 
@@ -156,7 +156,7 @@ heavy f8 320×180 case, 1,400 changed groups a frame):
 | Search | Time a frame (2.1 GHz Xeon) | Groups found in the book |
 |---|---|---|
 | Every entry | 75 ms | 80.6% |
-| By bucket of average colour, ±1 | 3.4 ms | 79.7% |
+| By bucket of average color, ±1 | 3.4 ms | 79.7% |
 
 The bucketed search loses almost nothing. At 12.5 frames a second it is about 4% of this core. My estimate is
 13-21% of one Pi 4 core, to be measured on the Pi in the build phase.
@@ -169,7 +169,7 @@ The codebook would come as a new packet kind, sent only to an EVideo that asks f
 - **An older EVideo never asks,** so it gets today's V packets from any Gateway.
 - **An older Gateway ignores the ask** and sends V packets; a newer EVideo plays them as today.
 
-The change test on the cells' average colour lives only in the Gateway, so any EVideo sees the same packets, in
+The change test on the cells' average color lives only in the Gateway, so any EVideo sees the same packets, in
 fewer bytes.
 
 **Jumps in memory replay from a kept picture.** With the codebook, the replay also needs the book as it was at that
@@ -185,7 +185,7 @@ This is to be chosen and measured in the build phase.
    - It is asked for by EVideo and is a new packet kind, so older programs see no change.
    - Its decoder goes in assembly beside vid_frame (common's vidcopy.S, through the hub).
    - The bucketed search goes in aeravid.
-2. **The change test on the cells' average colour,** in aeravid, with or without the codebook: 4-12% at no cost to
+2. **The change test on the cells' average color,** in aeravid, with or without the codebook: 4-12% at no cost to
    the Atari.
 3. **The change bitmap,** for mono at least (24-34%): it is how the codebook's changed groups would be listed too.
 4. **Dropped:**
@@ -223,7 +223,7 @@ changed tile). A tile is the dither's period (4) twice over, so a book tile put 
 no row-phase rule (section 2's correction) and one number for 64 pixels, not 16.
 
 `tools/framestudy/studytile.py` codes the corpus that way (`tile@T`: the same change test as the groups' book, the
-cells' average colour within T) beside section 2's groups (`vq@T`), 20 s each at 12.5 frames a second, heights of a
+cells' average color within T) beside section 2's groups (`vq@T`), 20 s each at 12.5 frames a second, heights of a
 multiple of 8 (240×136, 320×184). Results: `results/studytile-*.txt`. KB/s at the same error (the error read off
 each curve), tiles against groups:
 
@@ -239,7 +239,7 @@ each curve), tiles against groups:
 | zoom | f8 240×136 | -16% | -49% | -64 to -69% |
 | zoom | f8 320×184 | -22% | -53% | -66 to -71% |
 
-So in 16 colours tiles are smaller at every error measured; in 256 colours they cost 12-18% more only at the very
+So in 16 colors tiles are smaller at every error measured; in 256 colors they cost 12-18% more only at the very
 highest quality of an ordinary film (a tile is 64 bytes whole there) and save a third to two thirds elsewhere,
 most where the link is short and the picture busy.
 
@@ -264,7 +264,7 @@ traps MOVEP and a ColdFire has none, so those take the byte writes (the 060's an
 **The Gateway's search** (`tilefeat.py`, `vqsearch.c` with K = 2048, `results/tilesearch.txt`; f8 320×184, 20 s,
 this machine, a 2.1 GHz Xeon; a Pi 4 core is perhaps four times slower): the changed tiles a frame are 110-270 at
 threshold 12 and 6; the search of every entry costs 3.2-6.5 ms a frame, the bucketed one (±2 buckets of the
-average colour) 0.4-1.1 ms and finds as many tiles in the book. At 12.5 frames a second that is 0.5-1.4% of a
+average color) 0.4-1.1 ms and finds as many tiles in the book. At 12.5 frames a second that is 0.5-1.4% of a
 core here for the bucketed search, so perhaps 2-6% of a Pi core; even the plain search is under a third of one.
 
 What this still does not show: jumps (the book as it was, as section 5 says of the groups' book); the eye (the
@@ -304,10 +304,10 @@ KB/s, against 12.3 KB/s for 8-bit mono.
 aeravid chooses a stream's palette once, by a median cut of the first frame it is given, and videogate gives it
 none (but for black and white, or a `pal=` the Atari asks with, which 1.0's requests do not); STV sends a new palette at each scene (6-51 in the three files studied).
 `tools/framestudy/studypal.py` measures what that costs: 60 s of the film at 12.5 frames a second, 240×136, every
-frame drawn whole with a palette (the palette alone: no threshold), the study's error (4×4 cells' average colour
+frame drawn whole with a palette (the palette alone: no threshold), the study's error (4×4 cells' average color
 against the film), the mean over the frames. Pillow's median cut stands in for aeravid's own. The three stretches
 are the film's start (a dark first frame), 2:00 (typical) and 6:00 (heavy), with 6-15 scenes each (a cut: the mean
-difference of 32×18 greys over 22).
+difference of 32×18 grays over 22).
 
 | Case | `first` (today's) | `global` (one palette, the whole stretch: a file's two passes) | `scene6` (from a scene's first 6 frames) | `lead` (a window of 2 s each 2 s, put in where 25% nearer) | `scene` (the whole scene: the best) |
 |---|---|---|---|---|---|
@@ -321,11 +321,11 @@ difference of 32×18 greys over 22).
 What it shows:
 - **Today's palette is the largest error in this study.** On an ordinary stretch it is 5.4 (f8) and 13.1 (st4)
   against 2.1 and 8.1 with a palette for each scene; where the first frame is not like the rest (a dark title, a
-  fade, a stream started at a scene's start) it is 24-65, a picture in the wrong colours: the 95th percentile
+  fade, a stream started at a scene's start) it is 24-65, a picture in the wrong colors: the 95th percentile
   frame is at 62-155. The threshold and tile ideas of sections 2 and 7.1 move the error by 1-3.
 - **A palette for each scene, found from the lead** (`lead`: the Gateway looks 2 s ahead, as it does for the
   preroll) reaches within 0.3-0.5 of the best (`scene`) in f8 and 0.4-1.8 in st4, with 7-12 palette changes
-  in 60 s. `scene6` (a scene's first 6 frames) is not enough: a fade or a pan changes the colours after them.
+  in 60 s. `scene6` (a scene's first 6 frames) is not enough: a fade or a pan changes the colors after them.
 - **A change costs little:** the registers (st4 32 bytes, f8 717) and the picture sent whole at a cut, which a cut
   mostly is: 0.2-2.3 KB over what the cut sends anyway, of a whole picture's 16 or 32 KB.
 
@@ -333,7 +333,7 @@ What it needs, and does not show:
 - **EVideo already takes a `P` packet at any place** (`got_palette`), but the pens a codebook holds, and the
   pictures a jump replays from, are in the old palette: the book is cleared at a palette change (as the Gateway
   clears it each 5 s now), and a kept picture keeps its palette. To build and test.
-- **f6's** 64 pens and **tc16** (no palette) are not measured; **f8's** 239 colours are shared with the desktop's
+- **f6's** 64 pens and **tc16** (no palette) are not measured; **f8's** 239 colors are shared with the desktop's
   16 as `RES_FIRST` says.
 - **The eye** is not measured: a change of palette at a cut cannot be seen as a flash if the whole picture is sent
   with it in the same frame (the registers set between two frames' picture), which it can be at the Atari's

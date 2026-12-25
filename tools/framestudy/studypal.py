@@ -4,10 +4,10 @@
 """The frame-coding study's fourth part (decided 23 Dec 2026): the palette.
 aeravid chooses a stream's palette once, by a median cut of the first
 frame it is given (and videogate gives it none but for black and white), so
-a scene that looks nothing like that frame is drawn in the wrong colours;
+a scene that looks nothing like that frame is drawn in the wrong colors;
 the STV format sends a new palette at each scene. Each way's picture error
 against the film (studyq's: the mean difference of 4 x 4 pixels' average
-colour, 0-255 a gun), every frame drawn whole (the palette alone, no
+color, 0-255 a gun), every frame drawn whole (the palette alone, no
 threshold), over a stretch of a film with its cuts:
 
   first    today's: the palette of the stream's first frame
@@ -18,9 +18,9 @@ threshold), over a stretch of a film with its cuts:
   scene    a palette for each scene, from the whole scene (the best)
   lead     what a Gateway with its 2 s of lead can do: every 2 s (25 frames) a palette from that window
            (12 of its frames) and the current one's error over it; the new one is put in, whole picture
-           sent again, where it is 25% nearer the film (a cut or a slow change of the picture's colours)
+           sent again, where it is 25% nearer the film (a cut or a slow change of the picture's colors)
 
-A cut: the mean difference of 32 x 18 greys between two frames over CUT.
+A cut: the mean difference of 32 x 18 grays between two frames over CUT.
 A palette change costs its registers (st4: 32 bytes, f8: 239 x 3) and the
 whole picture sent again at the cut; "extra" is what that is over the
 groups that would have changed anyway at the threshold 8.

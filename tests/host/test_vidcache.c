@@ -106,7 +106,7 @@ static void test_big(void)
 	vc_reset(4L << 20, 0);
 	frame(buf, 1000, 0, 1);
 	vc_put(buf, 1000, 0);
-	frame(buf, 128008, 80, 2);	/* (a whole true-colour picture: 320 x 200 x 2) */
+	frame(buf, 128008, 80, 2);	/* (a whole true-color picture: 320 x 200 x 2) */
 	check(vc_put(buf, 128008, 80) == 0, "a packet larger than a chunk: put");
 	n = vc_get(1000, &p);
 	check(n == 128008 && ms_of(p) == 80 && p[128000] == (unsigned char)(2 + 128000), "and read back whole, contiguous");

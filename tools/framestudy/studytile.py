@@ -7,7 +7,7 @@ that both ends keep, against studyq.py's codebook of 16x1 groups.
 
   tile@T   the picture as 8x8 tiles (the dither's period, 4, divides the
            tile, so a tile put anywhere keeps its dither's phase): a tile
-           changed by more than T (its four 4x4 cells' average colour,
+           changed by more than T (its four 4x4 cells' average color,
            studyq's measure) is sent as a u16 number of a tile in the book
            within T of it, else whole, joining the book (K = 2048, the
            oldest replaced first, as STV's). The frame's tiles are a
@@ -16,7 +16,7 @@ that both ends keep, against studyq.py's codebook of 16x1 groups.
   vq@T     studyq's groups, for the same clip, size and T
 
 For each: KB/s at 12.5 frames a second and the error against the film
-(studyq's: the mean difference of 4 x 4 pixels' average colour, over every
+(studyq's: the mean difference of 4 x 4 pixels' average color, over every
 frame), so a column compares at one error. Sizes have heights of a
 multiple of 8 (STV's tiles), the study's 240x135 and 320x180 as 240x136
 and 320x184.

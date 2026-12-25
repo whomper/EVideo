@@ -13,11 +13,11 @@ the same screen as today in fewer bytes; these send a screen near it:
            its u16 number, the Atari copying the group from its book; one
            near none goes whole and joins the book
   vq+hyst  the two together
-  cell     today's, a group changed by its cells' average colour (as vq
+  cell     today's, a group changed by its cells' average color (as vq
            judges), not pixel by pixel
 
 Each: the bytes a second at 12.5 frames a second, and the screen's error
-against the film: the mean difference of 4 x 4 pixels' average colour
+against the film: the mean difference of 4 x 4 pixels' average color
 (the dither's cell), 0-255 a gun, over every frame (the dither alone, at
 threshold 0, leaves about 2-3).
 
@@ -44,7 +44,7 @@ def box4(a):
 
 
 def cells(rgb, upr):
-    """each group's four 4-pixel cells' mean colour: (h, upr, 12)"""
+    """each group's four 4-pixel cells' mean color: (h, upr, 12)"""
     h = rgb.shape[0]
     return rgb.reshape(h, upr, 4, 4, 3).astype(np.float32).mean(3).reshape(h, upr, 12)
 
@@ -83,7 +83,7 @@ def run(clip, fmt, mode, thresh=8.0, bodies=None, feats=None, reset=0):
         elif fmt == "mono" and not vq:
             ch = (gr != shown).any(-1)
         elif vq or mode == "cell":
-            # (as the book matches: the cells' average colour)
+            # (as the book matches: the cells' average color)
             ch = np.abs(cells(rgb, upr) - cells(shown_rgb, upr)).mean(-1) > thresh
         else:
             ch = study.group_err(rgb, shown_rgb, upr) > thresh

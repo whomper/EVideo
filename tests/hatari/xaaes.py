@@ -59,7 +59,7 @@ def rect(line):
     return tuple(int(v) for v in m.groups()) if m else None
 
 
-# Settings is centred: where it opens is its line's, learnt by a first boot (its place moves with the
+# Settings is centerd: where it opens is its line's, learnt by a first boot (its place moves with the
 # machine's screen and the dialog's height: a drag from a place fixed for one of them took the tree, not
 # the title, and moved nothing, 8 Dec 2026); its title bar is the 19 pixels above its tree (XaAES's
 # window). Moved straight down by DY, as far as the screen lets it, it uncovers its top DY rows

@@ -6,9 +6,9 @@ Everything below is for the 68000 to Falcon family; none of it is timed on real 
 ## 1. A palette for each scene (look; no new format)
 
 - **Problem:** the palette is chosen once, from the stream's first frame. Where that frame is not like the rest
-  (a dark title, a fade, a stream started in a scene) the picture is in the wrong colours: error 24-65, against
-  2.1-8.7 with a palette for each scene. On an ordinary stretch: 5.4 against 2.1 (256 colours), 13.1 against 8.1
-  (16 colours). It is larger than any other error in the study.
+  (a dark title, a fade, a stream started in a scene) the picture is in the wrong colors: error 24-65, against
+  2.1-8.7 with a palette for each scene. On an ordinary stretch: 5.4 against 2.1 (256 colors), 13.1 against 8.1
+  (16 colors). It is larger than any other error in the study.
 - **Change:** the Gateway looks 2 s ahead (it already holds that lead), makes a palette from the window and puts it in
   where it is 25% nearer the film: 7-12 changes a minute, within 0.3-1.8 of the best case. A change costs 0.2-2.3 KB.
 - **Work:** Gateway (videogate and aeravid), and in EVideo clearing the codebook at a palette change and keeping a
@@ -19,14 +19,14 @@ Everything below is for the 68000 to Falcon family; none of it is timed on real 
 
 - **Idea:** from the STV format. A tile is the dither's period twice over, so a book tile keeps its dither wherever it
   is put, and one number covers 64 pixels, not 16.
-- **Gain:** at the same error, 18-74% fewer bytes in 16 colours at every quality, and in 256 colours a third to two
+- **Gain:** at the same error, 18-74% fewer bytes in 16 colors at every quality, and in 256 colors a third to two
   thirds fewer, except 12-18% more at the very highest quality of an ordinary film.
-- **Cost:** unpacking is 1.1-1.6 times the groups' book (Falcon-4, 256 colours: 8-13 ms a frame; ST, 16 colours: 22-35 ms; a
+- **Cost:** unpacking is 1.1-1.6 times the groups' book (Falcon-4, 256 colors: 8-13 ms a frame; ST, 16 colors: 22-35 ms; a
   frame is 80 ms) with MOVEP, 1.4-1.5 times that with byte writes (060, ColdFire). The Gateway's search is under 1.1 ms
   a frame on this host (bucketed).
 - **Work:** a tile decoder beside `vid_frame` in common (through the hub), the tile coder in aeravid, a packet kind EVideo
   asks for (older programs unchanged), the book replayed at jumps.
-- **Decide:** the format, and whether the 256-colour highest-quality loss matters (the Gateway can keep the groups' book
+- **Decide:** the format, and whether the 256-color highest-quality loss matters (the Gateway can keep the groups' book
   there). Recommended after 1, to be built behind a setting.
 
 ## 3. Sound

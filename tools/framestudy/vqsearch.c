@@ -5,7 +5,7 @@
  * vqfeat.py's changed groups, frame by frame, each matched in a book of
  * 4096 (the oldest replaced first) or put in it, as studyq.py's vq:
  *   brute     every entry looked at
- *   buckets   the entries kept by their average colour (a cube of 8s a
+ *   buckets   the entries kept by their average color (a cube of 8s a
  *             gun); only the buckets within R of the group's looked at
  * Each: milliseconds a frame on this machine, and how many groups were
  * found in the book (the buckets may miss a few the brute finds).
