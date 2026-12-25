@@ -21,6 +21,8 @@ machines: the CT60/CT63, the V4SA and the FireBee, which also play MP4s all by t
   itself, from its disk or the web (`https://` too), without the Gateway.
 - **Looks right on your screen:** monochrome on an SM124, 16 colours on an ST, 256 colours or true
   colour on a Falcon, a graphics card's 16, 24 or 32 bits; each picture made for that screen.
+- **Colours chosen for each scene,** not once from a film's first picture: a dark opening no longer
+  leaves the rest of the film with the wrong colours (with the AERA Gateway 2.10).
 - **Auto plays the best your Atari can:** it finds the largest picture and the most frames a second
   your machine and network keep up with, and changes without a pause.
 - **Back and on without waiting:** what has come stays in memory, so a jump back is instant, and a
