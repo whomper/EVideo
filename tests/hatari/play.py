@@ -47,7 +47,7 @@ ap.add_argument("--clip", default=None, help="a film instead of the test card (b
 ap.add_argument("--inf", default="", help="more INF lines, as KEY=VALUE;KEY=VALUE (with --auto: AUTO=2,1;FPS=1)")
 ap.add_argument("--perf", action="store_true", help="also: the Performance window (open from the INF): its figures while "
                 "it plays, a click to its small view, the INF's LOADWINDOW at the end")
-ap.add_argument("--tiles", action="store_true", help="TILES=1 and the Gateway's gauge verdict said tiles (aeravid's "
+ap.add_argument("--tiles", action="store_true", help="Frames: Tiles (CODEBOOK=2) and the Gateway's gauge verdict said tiles (aeravid's "
                 "AERAVID_GAUGE_VERDICT=1): T frames from about 5 s of the video, the screen then compared with a V stream's")
 ap.add_argument("--back", action="store_true", help="after the end: Left (10 s back, in memory) and its picture in the palette it was shown in "
                 "(use with a clip of scenes: a palette each, videogate 1.11)")
@@ -67,7 +67,7 @@ if a.ui and "UDP=" not in a.inf:
     a.inf = (a.inf + ";" if a.inf else "") + "UDP=0"
 
 if a.tiles:
-    a.inf = (a.inf + ";" if a.inf else "") + "TILES=1"
+    a.inf = (a.inf + ";" if a.inf else "") + "CODEBOOK=2"
     os.environ["AERAVID_GAUGE_VERDICT"] = "1"
 work = os.path.abspath(a.work)
 shutil.rmtree(work, ignore_errors=True)
@@ -205,7 +205,7 @@ try:
     q = any("the codebook's frames" in l for l in lines())
     old_vg = subprocess.run(["git", "-C", ROOT, "show", "%s:video/videogate.py" % a.old_aeravid], stdout=subprocess.PIPE,
                             check=True).stdout if a.old_aeravid else b""
-    want_q = ("CODEBOOK=1" in a.inf and r.m.screen in ("256", "16", "low", "ttmed", "65536") and
+    want_q = (("CODEBOOK=1" in a.inf or "CODEBOOK=2" in a.inf) and r.m.screen in ("256", "16", "low", "ttmed", "65536") and
               (not a.old_aeravid or b"vq=1" in old_vg))
     check(q == want_q, "the stream's frames: %s" % ("the codebook's (Q)" if q else "V"))
     playing = r.shot("playing")

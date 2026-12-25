@@ -69,7 +69,12 @@ an ST. STinG looks at the network card that often, and a video needs every byte 
   Auto reached.
 - **Fewer bytes for the same picture:** with the AERA Gateway 1.91 or later, the pictures in 16 and
   256 colours, ST low and true colour come as a codebook: a group of dots seen before is sent as its
-  number. Nothing to set: EVideo asks for it, and an older Gateway sends the pictures as before.
+  number. **Settings > Picture > Frames: Codebook** asks for it, and an older Gateway sends the pictures as
+  before.
+- **Tiles, fewer bytes still:** **Frames: Tiles** (with the AERA Gateway 2.10 or later; 16 and 256
+  colours) sends the picture as 8 x 8 tiles seen before where the Gateway finds, from the film's first
+  seconds and again each half minute, that they serve it better than the codebook; where they don't,
+  the codebook's frames. Frames: Original, the default, is the picture as always.
 
 ## Windows and menus
 
@@ -222,9 +227,10 @@ default button.
   of the network on a screen of 16 or 256 colours.
 - **Frames a second:** Auto, 6.25, 10, 12.5 or 25. With one of the two on Auto and the other chosen,
   Auto chooses only the one.
-- **Frames:** **Original** (the default) or **Codebook**. Codebook sends a picture's repeated
+- **Frames:** **Original** (the default), **Codebook** or **Tiles**. Codebook sends a picture's repeated
   parts once and needs fewer bytes of the network, but its picture is coarser; Original's looks more
-  natural.
+  natural. Tiles sends 8 x 8 tiles seen before where the Gateway finds they serve the film better,
+  the codebook's frames elsewhere (16 and 256 colours; with the AERA Gateway 2.10 or later).
 - **The video's own colours:** with 16 or 4 colours, the picture takes the screen's colours while
   its window is on top, and the desktop's come back as soon as another window is on top. Untick it
   to keep the desktop's colours: the picture is then dotted in them.
@@ -352,8 +358,7 @@ note above each. Settings writes it; it can also be edited by hand while EVideo 
 | SOUND, SOUNDQUALITY, VOLUME | sound on (1) or off (0); its quality, 0 to 10 as the Quality list; the volume, 0 silent to 24 full |
 | ROUTE | play through: 0 the Gateway, 1 Direct |
 | UDP | Network: 1 (the default) the video by UDP where it works, else TCP; 0 TCP always |
-| CODEBOOK | Frames: 0 Original (the default), 1 Codebook |
-| TILES | 1: 8 x 8 tiles in the video where the Gateway finds they suit the film (16 and 256 colours); 0 (the default) never. Not in Settings yet |
+| CODEBOOK | Frames: 0 Original (the default), 1 Codebook, 2 Tiles (EVideo 1.3's own key TILES=1 is read as 2) |
 | SOUNDAUTO | 1 (the default): Lower it when the network is short |
 | LOG | 1: Write a log |
 | SYSFSEL | 1: Use the system file selector |

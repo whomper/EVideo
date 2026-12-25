@@ -50,9 +50,8 @@ static struct {
 					   (decided 13 Dec 2026: the original looked more natural) */
 	short sauto;			/* SOUNDAUTO: the quality taken down when the network is short (decided
 					   13 Dec 2026: the picture comes before the sound), on */
-	short tiles;			/* TILES: the tiles' frames (1) where the Gateway's gauge says they serve; an INF key only (Settings' place and words are decided later) */
 } o = { SIZE_AUTO, COL_SCREEN, FPS_AUTO, 1, 0, 0, "", "8780", "", 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 1, -1, SND_VOL_MAX, 0, 0, 1, 0,
-	1, 0 };
+	1 };
 
 /* the library (File > Library..., vlib.c): its platform (0 none, 1
    Jellyfin: ml_adapter's number), the account (EPlay's keys: LIBRARY,
@@ -136,8 +135,9 @@ void prefs_read(void)
 	o.sysfsel = (short)num("SYSFSEL", 0, 1, 0);
 	o.sound = (short)num("SOUND", 0, 1, 1);
 	o.udp = (short)num("UDP", 0, 1, 1);
-	o.codebook = (short)num("CODEBOOK", 0, 1, 0);
-	o.tiles = (short)num("TILES", 0, 1, 0);
+	o.codebook = (short)num("CODEBOOK", 0, 2, 0);
+	if (num("TILES", 0, 1, 0))
+		o.codebook = 2;		/* (1.3's own key for the tiles: now Frames, Tiles) */
 	o.sauto = (short)num("SOUNDAUTO", 0, 1, 1);
 	o.direct = (short)num("ROUTE", 0, 1, 0);
 	/* (SOUNDQUALITY in the list's order since 0.9, 12-bit first; 0.8's
@@ -253,9 +253,7 @@ static const char *note(const char *key)
 	if (!strcmp(key, "UDP"))
 		return "; Network: 1 UDP where it works (else TCP), the default; 0 TCP always";
 	if (!strcmp(key, "CODEBOOK"))
-		return "; Frames: 0 Original, the default; 1 Codebook (fewer bytes)";
-	if (!strcmp(key, "TILES"))
-		return "; 8 x 8 tiles in the stream where the Gateway finds they serve the film: 1 yes; 0 no, the default";
+		return "; Frames: 0 Original, the default; 1 Codebook (fewer bytes); 2 Tiles (8 x 8 tiles where they suit the film, else the codebook's)";
 	if (!strcmp(key, "SOUNDAUTO"))
 		return "; The sound's quality lowered when the network is short: 1 yes, the default; 0 no";
 	if (!strcmp(key, "ROUTE"))
@@ -347,7 +345,6 @@ void prefs_flush(void)
 	PUTN("SOUND", o.sound);
 	PUTN("UDP", o.udp);
 	PUTN("CODEBOOK", o.codebook);
-	PUTN("TILES", o.tiles);
 	PUTN("SOUNDAUTO", o.sauto);
 	PUTN("ROUTE", o.direct);
 	if (o.quality >= 0)
@@ -409,8 +406,8 @@ int prefs_log(void) { return o.log; }
 int prefs_sysfsel(void) { return o.sysfsel; }
 int prefs_sound(void) { return o.sound; }
 int prefs_udp(void) { return o.udp; }
-int prefs_codebook(void) { return o.codebook; }
-int prefs_tiles(void) { return o.tiles; }
+int prefs_codebook(void) { return o.codebook >= 1; }
+int prefs_tiles(void) { return o.codebook == 2; }
 int prefs_sound_auto(void) { return o.sauto; }
 int nf_log;
 int prefs_direct(void) { return o.direct; }
@@ -547,7 +544,7 @@ static const char *const col_l[] = { "The screen's", "Grey", "Black and white" }
 static const char *const fps_l[] = { "Auto", "6.25", "10", "12.5", "25" };
 static const char *const route_l[] = { "Gateway", "Direct" };
 static const char *const net_l[] = { "TCP", "UDP" };
-static const char *const frames_l[] = { "Original", "Codebook" };
+static const char *const frames_l[] = { "Original", "Codebook", "Tiles" };
 static short f_port;
 
 static void page_picture(SETTINGS *s, short x, short y, void *user)
@@ -565,7 +562,7 @@ static void page_picture(SETTINGS *s, short x, short y, void *user)
 	set_text(s, x, set_y(s, 2), "Frames a second:");
 	set_popup(s, (short)(x + 18), set_y(s, 2), 8, fps_l, 5, &o.fps);
 	set_text(s, x, set_y(s, 3), "Frames:");
-	set_radio(s, (short)(x + 18), set_y(s, 3), 10, frames_l, 2, &o.codebook);
+	set_radio(s, (short)(x + 8), set_y(s, 3), 10, frames_l, 3, &o.codebook);
 	set_tick(s, x, set_y(s, 4), "The video's own colours", &o.own);
 	set_tick(s, x, set_y(s, 6), "Use the system file selector", &o.sysfsel);
 }

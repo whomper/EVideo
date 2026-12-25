@@ -34,12 +34,12 @@ ap.add_argument("--display", default=os.environ.get("RIG_DISPLAY", ":93"))
 ap.add_argument("--nvdi", action="store_true")
 ap.add_argument("--log", action="store_true", help="Write a log on (LOG=1): evideo.log written as it goes")
 ap.add_argument("--inf", default="", help="more INF lines, as KEY=VALUE;KEY=VALUE (UDP=0: the TCP way)")
-ap.add_argument("--tiles", action="store_true", help="TILES=1 and the gauge's verdict said tiles (AERAVID_GAUGE_VERDICT=1): T frames from about 5 s")
+ap.add_argument("--tiles", action="store_true", help="Frames: Tiles (CODEBOOK=2) and the gauge's verdict said tiles (AERAVID_GAUGE_VERDICT=1): T frames from about 5 s")
 ap.add_argument("--secs", type=int, default=120, help="the test card's length: longer where the rows outlast it "
                 "(Falcon-4, a menu tried again: the video ended before the last row, 8 Dec 2026)")
 a = ap.parse_args()
 if a.tiles:
-    a.inf = (a.inf + ";" if a.inf else "") + "TILES=1"
+    a.inf = (a.inf + ";" if a.inf else "") + "CODEBOOK=2"
     os.environ["AERAVID_GAUGE_VERDICT"] = "1"
 
 work = os.path.abspath(a.work)

@@ -195,8 +195,8 @@ picture has changed so much that it no longer fits (a scene change, with a whole
   "unsure" where the groups' error lies outside the tiles' points. The line goes in the Gateway's log
   ("8x8 tiles gauge: ..."), never to the Atari. It agrees with the study on its cases: st4 favours tiles
   (0.57 and 0.78 of the groups' bytes), f8 at the highest quality does not (1.02, 0.91).
-- The tiles in the stream (decided 24 Dec 2026, videogate 1.12): `tiles=1` (the INF key TILES=1 on the Atari; its
-  place in Settings is the owner's to decide) asks for T frames for st4, f6 and f8. aeravid `--tiles auto` starts as
+- The tiles in the stream (decided 24 Dec 2026, videogate 1.12): `tiles=1` (Settings > Picture > Frames: Tiles on the Atari, decided 25 Dec 2026, default Original; Frames: Original,
+  Codebook, Tiles; Tiles asks for the codebook's frames too, where the gauge says no) asks for T frames for st4, f6 and f8. aeravid `--tiles auto` starts as
   V (or Q), runs the gauge on the first 40 frames and again each 24 s, and goes over to T where the verdict says
   tiles, back where it says anything else: each way a whole picture with the book cleared (flags 1 and 2), so the
   Atari's screen and book are right at the switch. The tiles' threshold is the gauge's equal-error ratio of the
@@ -393,7 +393,9 @@ Each phase starts once it is approved (guidelines, Who decides what); each ends 
 palette per scene (videogate 1.11) goes in; the 8x8 tiles go in after it, behind a setting, the Gateway's gauge
 (3.4) saying where they suit; the sound keeps the 12-bit as its default, with no 8-bit direct step. The palette
 and the tiles ship as one body of work (a feature ships whole), through the gate and the hub's family check.
-The setting's place and words are the owner's to decide; until then it is a plain INF key, not shown in Settings.
+The setting (decided 25 Dec 2026): Settings > Picture > Frames, a third radio beside Original and Codebook, **Tiles**,
+the default staying Original. Tiles asks for the codebook's frames too, where the gauge says tiles don't serve. The INF
+key is CODEBOOK=2 (1.3's TILES=1 is read as the same).
 
 **Decisions** (6 Dec 2026; the mock-ups they were taken on: `docs/mockups/`, Hatari shots of EPlay's window and
 the family's Settings dialog, changed; a throwaway copy, never released):
