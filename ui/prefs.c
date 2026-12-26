@@ -704,7 +704,7 @@ void prefs_dialog(void)
 	d.title = "Settings";
 	d.pages = pages;
 	d.npages = 4;
-	d.height = 16;		/* (the guidelines' 16 rows: with 14 the Picture page's last tick sat on the buttons' row) */
+	d.height = 16;		/* (the guidelines' 16 rows: with 14 the Picture page's last check box sat on the buttons' row) */
 	d.check = check;
 	settings_drawn = drawn;
 	if (!settings_dialog(&d)) {

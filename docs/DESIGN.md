@@ -274,7 +274,7 @@ the mock-ups. Proposed:
 - **Gateway:** the route, Through the Gateway / Direct (decoded on this Atari), Direct grayed on a machine
   that can't (a 68000, a 68030); under it the Gateway's Address and Port (8780).
 
-The family's Gateway page has the tick "Direct connection: TLS on this Atari"; EVideo's Direct means more
+The family's Gateway page has the check box "Direct connection: TLS on this Atari"; EVideo's Direct means more
 (fetch and decode here), so its words differ (D1).
 
 ## 6. The machines
@@ -403,7 +403,7 @@ the family's Settings dialog, changed; a throwaway copy, never released):
   back and on, the position bar with its times, the volume; the title in the window's title only, no thumbnail,
   no badges). The menus and the Settings pages Picture, Sound and Gateway as in the mock-ups. The strip is
   shown again in Hatari with 0.2's first build.
-- **D2** On 16- and 4-color screens the video takes the screen's pens while its window is on top: the tick "The
+- **D2** On 16- and 4-color screens the video takes the screen's pens while its window is on top: the check box "The
   video's own colors", on by default; the screen's colors back the moment it isn't on top. `f8` (all 256
   pens) is not used: `f6` (pens 192-255) on 256-color screens.
 - **D3** An address typed or pasted in 0.2; File > Find video... (a search through the Gateway, as EPlay's Find

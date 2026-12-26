@@ -21,7 +21,7 @@
  *
  * Colours: on 256 colours the picture takes the family's picture pens
  * 192-255 while its window is on top (picpens.c, guidelines 5.2); on 16
- * and 4, the screen's pens when "The video's own colors" is ticked
+ * and 4, the screen's pens when "The video's own colors" is checked
  * (decided 6 Dec 2026), else the Gateway is sent the screen's colours
  * and dithers to them. Given back the moment the window isn't on top.
  */

@@ -232,7 +232,7 @@ default button.
   natural. Tiles sends 8 x 8 tiles seen before where the Gateway finds they serve the film better,
   the codebook's frames elsewhere (16 and 256 colors; with the AERA Gateway 2.10 or later).
 - **The video's own colors:** with 16 or 4 colors, the picture takes the screen's colors while
-  its window is on top, and the desktop's come back as soon as another window is on top. Untick it
+  its window is on top, and the desktop's come back as soon as another window is on top. Uncheck it
   to keep the desktop's colors: the picture is then dotted in them.
 - **Use the system file selector:** File > Open... and Save as... through the system's file selector
   in place of the family's file dialog.
@@ -314,7 +314,7 @@ says "The video stopped at the site:" and why.
 - **The picture stops and goes on:** the network can't carry the picture as it is. Choose a smaller
   Size or fewer Frames a second in Settings, or Gray.
 - **The desktop's colors change while a video plays:** in 16 or 4 colors the picture takes them
-  while its window is on top. Untick "The video's own colors" in Settings to keep them.
+  while its window is on top. Uncheck "The video's own colors" in Settings to keep them.
 - **"No video at that address"** The Gateway can't find a video there: check the address.
 - **The Gateway's other reasons**, shown as it gives them: "Not a video's address" (not a video
   site's page or a video file), "The address is on the home network" (the Gateway fetches only from
